@@ -26,12 +26,10 @@ npm run snapshot:reset
 
 The reset command preserves the original bytes in a timestamped archive; it does not migrate or reset Prisma or CAD storage. A fresh snapshot retains writes across ordinary restarts in development and production.
 
-Current snapshots use schema version 2. Teams require an explicit supported
-`icon` and `#RRGGBB` `color`; creation requires both and omitted PATCH fields
-retain their saved values. Bootstrap contract version 2 carries the same
-required identity. Older snapshots need an explicit reviewed upgrade or the
-archive/reseed command above; startup never infers identity from team names or
-work types. See [contract migration notes](contracts/platform/README.md).
+Current snapshots and the bootstrap contract use version 3. Stock balances
+are derived from material transactions. The public demo uses the synthetic
+tutorial seed. Older snapshots need an explicit reviewed upgrade or the
+archive/reseed command above. See the [contract migration notes](contracts/platform/README.md).
 
 ## Validation
 

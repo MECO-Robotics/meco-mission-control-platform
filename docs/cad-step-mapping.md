@@ -15,6 +15,8 @@ Mission Control treats STEP uploads as repeatable CAD iterations. STEP parsing d
 ## API Surface
 
 - `POST /api/cad/step-imports/debug-parse` parses an uploaded STEP payload and returns parser diagnostics without creating durable import records.
+- A STEP multipart upload can include an `optimizedModel` binary glTF preview. The import stores it with the original STEP source. Preview and source downloads require a session when authentication is enabled.
+- Apply the updated Prisma schema with `npm run prisma:deploy` to enable CAD asset storage on a configured local PostgreSQL database.
 - `POST /api/cad/step-imports` creates an import run, snapshot, assembly nodes, part definitions, part instances, warnings, and initial mapping proposals.
 - `GET /api/cad/import-runs` lists import runs, with query handling in `src/cad/routes/cadRouteQueries.ts`.
 - `GET /api/cad/import-runs/:importRunId` returns one import run with its snapshot and warnings.

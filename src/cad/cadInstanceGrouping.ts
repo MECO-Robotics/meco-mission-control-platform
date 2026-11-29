@@ -1,6 +1,4 @@
 import type { CadPartDefinition, CadPartInstance, CadSnapshotMapping } from "./cadTypes";
-import { normalizeCadName } from "./cadUtils";
-
 export interface CadGroupedPartInstance {
   kind: "part_instance_group";
   groupId: string;
@@ -12,6 +10,12 @@ export interface CadGroupedPartInstance {
   instanceIds: string[];
   sourceIds: string[];
   instancePaths: string[];
+  instances: Array<{
+    id: string;
+    instancePath: string;
+    quantity: number;
+    mapping: CadSnapshotMapping | null;
+  }>;
   stableSignatures: string[];
   mapping: CadSnapshotMapping | null;
   mappings: CadSnapshotMapping[];
@@ -30,13 +34,15 @@ function instanceDisplayName(instance: CadPartInstance, partDefinition: CadPartD
 }
 
 function partDefinitionKey(instance: CadPartInstance, partDefinition: CadPartDefinition | null) {
-  if (instance.partDefinitionId) {
+  if (instance.partDefinitionId && partDefinition) {
     return `part-definition:${instance.partDefinitionId}`;
   }
   if (partDefinition?.stableSignature) {
     return `part-signature:${partDefinition.stableSignature}`;
   }
-  return `part-name:${normalizeCadName(instanceDisplayName(instance, partDefinition)) || instance.sourceId}`;
+  // Names are not a safe identity for geometry. Keep unknown definitions
+  // separate until the import provides a stable definition/signature.
+  return `part-instance:${instance.id}`;
 }
 
 function groupMetadata(instance: CadPartInstance, partDefinition: CadPartDefinition | null) {
@@ -70,12 +76,12 @@ export function groupPartInstances(args: {
   for (const instance of args.instances) {
     const partDefinition = instance.partDefinitionId ? args.definitionsById.get(instance.partDefinitionId) ?? null : null;
     const metadata = groupMetadata(instance, partDefinition);
-    const key = [
+    const key = JSON.stringify([
       instance.parentAssemblyNodeId ?? "root",
       partDefinitionKey(instance, partDefinition),
       metadata.configuration,
       metadata.material,
-    ].join("|");
+    ]);
     const group = groups.get(key) ?? { metadataKeys: new Set<string>(), instances: [] };
     group.metadataKeys.add(JSON.stringify(metadata));
     group.instances.push(instance);
@@ -91,7 +97,7 @@ export function groupPartInstances(args: {
     const mappingKeys = new Set(group.instances.map((instance) => mappingComparisonKey(args.mappingsBySourceId?.get(instance.id))));
     return {
       kind: "part_instance_group",
-      groupId: `part-instance-group:${key}`,
+      groupId: `part-instance-group:${encodeURIComponent(key)}`,
       parentAssemblyNodeId: first.parentAssemblyNodeId,
       partDefinitionId: first.partDefinitionId,
       partDefinition,
@@ -100,6 +106,12 @@ export function groupPartInstances(args: {
       instanceIds: group.instances.map((instance) => instance.id),
       sourceIds: group.instances.map((instance) => instance.id),
       instancePaths: group.instances.map((instance) => instance.instancePath),
+      instances: group.instances.map((instance) => ({
+        id: instance.id,
+        instancePath: instance.instancePath,
+        quantity: Math.max(instance.quantity, 1),
+        mapping: args.mappingsBySourceId?.get(instance.id) ?? null,
+      })),
       stableSignatures: group.instances.map((instance) => instance.stableSignature),
       mapping: mappingKeys.size === 1 ? args.mappingsBySourceId?.get(first.id) ?? null : null,
       mappings,

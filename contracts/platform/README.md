@@ -24,10 +24,13 @@ both fields; PATCH omission retains the saved identity. The generated
 `x_commands.responsibleGroup` and `responsibleGroupPatch` describe these inputs.
 Identity is explicit and does not follow the team's name or task work types.
 
-Platform snapshots now use schema version 2 and require those same fields.
-Earlier snapshots fail startup without modification. Disposable local data can
-be archived with `npm run snapshot:reset` while the API is stopped, then reseeded
-on restart. A reviewed one-off local snapshot upgrade may instead assign
-explicit identities to existing team IDs and set `snapshotSchemaVersion` to 2;
-validate the complete copy before atomically replacing the stopped API's file.
-There is no automatic legacy snapshot importer or identity inference.
+Contract version 3 adds a material transaction ledger, tool categorization,
+vendor part numbers, and explicit unknown quantities and dates. Update stock
+through material transactions rather than editing the derived balance.
+Work logs distinguish recorded hours from source evidence and reconstructed
+coverage. Only recorded hours contribute to worked time.
+
+Platform snapshots use schema version 3 and require material transactions and
+vendor part number maps. Earlier snapshots fail startup without modification.
+Stop the API and run `npm run snapshot:reset` to archive disposable local data
+and reseed on restart. The reset does not modify PostgreSQL or CAD storage.

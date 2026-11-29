@@ -487,7 +487,8 @@ test("unsigned users can read only the demo season bootstrap", async () => {
       assert.equal(demoBody.qaRequests.every((request) => request.taskId !== null), true);
       assert.equal("manufacturingItems" in demoBody, false);
       assert.equal("taskBlockers" in demoBody, false);
-      assert.ok(demoBody.risks.some((risk: { id: string }) => risk.id === staleReferenceRisk.id));
+      assert.ok(!demoBody.risks.some((risk: { id: string }) => risk.id === staleReferenceRisk.id));
+      assert.ok(!demoResponse.body.includes("Demo roster reference probe"));
       const memberReferences = [
         ...demoBody.subsystems.flatMap((subsystem) => [
           subsystem.responsibleEngineerId,
