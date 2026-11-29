@@ -1,6 +1,7 @@
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
 import { FastifyInstance, type FastifyRequest } from "fastify";
+import { createTutorialSnapshot } from "../data/tutorialSnapshot";
 import { requestLimitConfig } from "../config/env";
 import { createRequestLimitGuard } from "../security/requestLimits";
 import {
@@ -675,10 +676,10 @@ export async function registerRoutes(
       return;
     }
 
-    const snapshot = getSnapshot();
     const session = isAuthEnabled() ? getSessionFromRequest(request) : null;
     const isPublicDemoBootstrap = session?.isPublicDemo === true ||
       (!session && (isAuthEnabled() || selection.seasonId === PUBLIC_DEMO_SEASON_ID));
+    const snapshot = isPublicDemoBootstrap ? createTutorialSnapshot() : getSnapshot();
     const selectedBootstrap = buildBootstrapResponse(snapshot, selection);
     const responseBootstrap = isPublicDemoBootstrap
       ? sanitizePublicDemoBootstrap(selectedBootstrap)
