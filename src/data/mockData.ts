@@ -1,9 +1,11 @@
-import type { PlatformSnapshot } from "../domain/types";
+import type { PartDefinition, PlatformSnapshot } from "../domain/types";
 import { INITIAL_WORK_TYPES } from "../domain/taskDisciplines";
 
 // Restored from the pre-compaction development seed and mapped to the canonical FRC model.
-export const snapshot: PlatformSnapshot = {
-  "snapshotSchemaVersion": 2,
+const seed: Omit<PlatformSnapshot, "partDefinitions" | "materialTransactions"> & {
+  partDefinitions: Omit<PartDefinition, "vendorPartNumbers">[];
+} = {
+  "snapshotSchemaVersion": 3,
   "seasons": [
     {
       "id": "default-season",
@@ -5851,6 +5853,21 @@ export const snapshot: PlatformSnapshot = {
   ],
   "escalations": [],
   "actions": []
+};
+
+export const snapshot: PlatformSnapshot = {
+  ...seed,
+  partDefinitions: seed.partDefinitions.map((part) => ({ ...part, vendorPartNumbers: {} })),
+  materialTransactions: seed.materials.flatMap((material) => material.onHandQuantity === 0 ? [] : [{
+    id: `opening-balance-${material.id}`,
+    operationId: `opening-balance-${material.id}`,
+    materialId: material.id,
+    movementType: "opening-balance",
+    quantityDelta: material.onHandQuantity,
+    reason: "Synthetic seed inventory",
+    recordedAt: "2026-01-06T00:00:00.000Z",
+    actorMemberId: null,
+  }]),
 };
 
 const demoPlannedWeeklyHours: Record<string, number> = {

@@ -17,7 +17,15 @@ function runReceiptProcess(snapshotPath: string, retry: boolean) {
       mutation.enter();
       try {
         ${retry ? "" : `
-        store.updateMaterial("mat-onyx-filament", { onHandQuantity: 0 });
+        const material = store.getSnapshot().materials.find((item) => item.id === "mat-onyx-filament");
+        if (!material || typeof material.onHandQuantity !== "number") throw new Error("Missing synthetic stock fixture");
+        if (material.onHandQuantity !== 0) {
+          const adjustment = store.createMaterialTransaction(material.id, {
+            operationId: "fixture-opening-stock", movementType: "adjustment", adjustmentDirection: "decrease",
+            quantity: material.onHandQuantity, reason: "Start receiving test with zero stock",
+          });
+          if ("error" in adjustment) throw new Error("Could not prepare receipt fixture: " + adjustment.error);
+        }
         store.updatePurchaseItem("ferrule-kit", { kind: "cots-goods", partDefinitionId: null, materialId: "mat-onyx-filament", quantity: 1.3, approvalStatus: "approved", orderStatus: "ordered" });
         `}
         const beforeAuditCount = store.getSnapshot().actions.length;
