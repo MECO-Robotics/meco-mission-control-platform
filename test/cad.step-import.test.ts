@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2118,5 +2119,17 @@ test("STEP uploads reject nonexistent project metadata before creating import st
     assert.equal(response.statusCode, 400, response.body);
     assert.match(response.body, /project does not exist/);
     assert.equal((await app.cadStore.listImportRuns({})).length, 0);
+  });
+});
+
+test("optimized CAD previews report database initialization failures without connection details", async () => {
+  await withIntegrationApp(async ({ app }) => {
+    app.cadStore.findLatestOptimizedPreview = async () => {
+      throw new Prisma.PrismaClientInitializationError("private database endpoint", "test", "P1001");
+    };
+
+    const response = await app.inject({ method: "GET", url: "/api/cad/optimized-preview" });
+    assert.equal(response.statusCode, 503);
+    assert.deepEqual(response.json(), { message: "CAD file storage is unavailable." });
   });
 });
