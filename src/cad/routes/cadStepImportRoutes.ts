@@ -73,13 +73,12 @@ export function registerCadStepImportRoutes(app: FastifyInstance, requireApiSess
   app.post("/api/cad/step-imports", stepUploadRouteOptions, async (request, reply) => {
     try {
       const payload = await readStepImportPayload(request);
-      if (!payload.optimizedModel) {
-        throw new CadImportError("Upload a binary glTF preview with the STEP source file.");
-      }
-      if (!payload.optimizedModel.filename.toLowerCase().endsWith(".glb")
+      if (payload.optimizedModel && (
+        !payload.optimizedModel.filename.toLowerCase().endsWith(".glb")
         || payload.optimizedModel.contentType !== "model/gltf-binary"
         || payload.optimizedModel.bytes.byteLength < 20
-        || payload.optimizedModel.bytes.toString("ascii", 0, 4) !== "glTF") {
+        || payload.optimizedModel.bytes.toString("ascii", 0, 4) !== "glTF"
+      )) {
         throw new CadImportError("The optimized CAD preview must be a valid binary glTF (.glb) file.");
       }
       const project = payload.projectId ? findProject(payload.projectId) : undefined;
@@ -102,11 +101,7 @@ export function registerCadStepImportRoutes(app: FastifyInstance, requireApiSess
         input: {
           fileText: payload.fileText,
           originalFileBytes: payload.originalFileBytes,
-          optimizedModel: {
-            filename: payload.optimizedModel.filename,
-            contentType: payload.optimizedModel.contentType,
-            bytes: payload.optimizedModel.bytes,
-          },
+          optimizedModel: payload.optimizedModel,
           originalFilename: payload.fileName,
           label: payload.label,
           projectId: payload.projectId,

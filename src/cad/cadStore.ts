@@ -72,9 +72,6 @@ export function createCadRuntimeStore(): CadStore & { reset(): void } {
   const state = buildInitialState();
   let finalizeSnapshotFailureForTest: Error | null = null;
   const store: CadStore & { reset(): void } = {
-    async transaction(action) {
-      return action(store);
-    },
     createUploadedFile(input) {
       const item: CadUploadedFile = {
         ...input,

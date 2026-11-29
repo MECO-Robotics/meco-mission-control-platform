@@ -434,6 +434,7 @@ function multipartStepPayload(input: {
   fileBuffer: Buffer;
   fileFirst?: boolean;
   fileContentType?: string;
+  optimizedPreview?: Buffer;
   projectId?: string;
   seasonId?: string;
   requestedBy?: string;
@@ -471,6 +472,13 @@ function multipartStepPayload(input: {
   } else {
     appendFields();
     appendFile();
+  }
+  if (input.optimizedPreview) {
+    append(`--${input.boundary}\r\n`);
+    append('Content-Disposition: form-data; name="optimizedModel"; filename="assembly.glb"\r\n');
+    append("Content-Type: model/gltf-binary\r\n\r\n");
+    chunks.push(input.optimizedPreview);
+    append("\r\n");
   }
   append(`--${input.boundary}--\r\n`);
 
@@ -2132,4 +2140,45 @@ test("optimized CAD previews report database initialization failures without con
     assert.equal(response.statusCode, 503);
     assert.deepEqual(response.json(), { message: "CAD file storage is unavailable." });
   });
+});
+
+test("STEP upload serves its optimized GLB and original source bytes", async () => {
+  await withIntegrationApp(async ({ app, resetLimits }) => {
+    const original = Buffer.from(stepEntityFixture());
+    const glbJson = '{"asset":{"version":"2.0"}}  ';
+    const preview = Buffer.alloc(20 + Buffer.byteLength(glbJson));
+    preview.write("glTF");
+    preview.writeUInt32LE(2, 4);
+    preview.writeUInt32LE(preview.length, 8);
+    preview.writeUInt32LE(Buffer.byteLength(glbJson), 12);
+    preview.write("JSON", 16);
+    preview.write(glbJson, 20);
+    const boundary = "cad-preview-fixture-boundary";
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/cad/step-imports",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: multipartStepPayload({
+        boundary, fileName: "assembly.step", label: "Preview fixture", fileBuffer: original,
+        optimizedPreview: preview,
+      }),
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    const assetId = response.json().snapshot.uploadedFileId;
+    assert.ok(assetId);
+
+    resetLimits();
+    const optimized = await app.inject({
+      method: "GET",
+      url: "/api/cad/optimized-preview?projectId=project-robot-2026&seasonId=default-season",
+    });
+    assert.equal(optimized.statusCode, 200, optimized.body);
+    assert.equal(optimized.headers["content-type"], "model/gltf-binary");
+    assert.deepEqual(optimized.rawPayload, preview);
+
+    resetLimits();
+    const source = await app.inject({ method: "GET", url: `/api/cad/assets/${assetId}/source` });
+    assert.equal(source.statusCode, 200, source.body);
+    assert.deepEqual(source.rawPayload, original);
+  }, { env: { CAD_STEP_PARSER_MODE: "step_text" } });
 });
