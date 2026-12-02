@@ -252,11 +252,12 @@ test("QA workflow submission requires task mutation authority independently of a
     const mentorToken = await signTestToken({ email: "jordan.lee@mecorobotics.org", role: "mentor" });
     const missingEvidenceApproval = await app.inject({ method: "POST", url, payload: { ...payload, status: "reviewed", reviewedById: "marco" }, headers: { authorization: `Bearer ${mentorToken}` } });
     assert.equal(missingEvidenceApproval.statusCode, 201, missingEvidenceApproval.body);
-    assert.equal(getSnapshot().tasks.find((item) => item.id === task.id)?.status, "waiting-for-qa", "reviewed pass remains waiting when required work evidence is missing");
+    assert.equal(getSnapshot().tasks.find((item) => item.id === task.id)?.status, "in-progress", "a reviewed pass without required evidence returns the task to work");
     resetLimits();
     const { createArtifact, createWorkLog } = require("../src/data/store") as typeof import("../src/data/store");
     createWorkLog({ taskId: task.id, date: "2026-10-15", hours: 1, participantIds: ["ava"], notes: "Required QA work" });
     createArtifact({ projectId: task.projectId, kind: "document", title: "QA evidence", summary: "Synthetic required documentation.", status: "published", uri: "https://example.invalid/qa-evidence", updatedAt: new Date().toISOString(), targetRefs: [{ kind: "task", id: task.id }] });
+    updateTask(task.id, { status: "waiting-for-qa" });
     const approved = await app.inject({ method: "POST", url, payload: { ...payload, status: "reviewed", reviewedById: "marco" }, headers: { authorization: `Bearer ${mentorToken}` } });
     assert.equal(approved.statusCode, 201, approved.body);
     assert.equal(getSnapshot().tasks.find((item) => item.id === task.id)?.status, "complete");
