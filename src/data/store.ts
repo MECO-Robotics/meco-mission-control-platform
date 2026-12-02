@@ -3602,11 +3602,16 @@ export function submitQaReport(input: QaReportInput & { followUpTaskTitle?: stri
   if (taskIds.length > 1) return { error: "Submit QA for one task at a time." };
   const taskId = input.targetRefs.find((ref) => ref.kind === "task")?.id;
   const task = currentSnapshot.tasks.find((item) => item.id === taskId);
-  const requestedQaId = input.targetRefs.find((ref) => ref.kind === "qa-request")?.id;
-  const request = requestedQaId
-    ? getQaRequests().find((item) => item.id === requestedQaId)
-    : getQaRequests().find((item) => item.targetRefs.some((ref) => input.targetRefs.some((target) => target.kind === ref.kind && target.id === ref.id)));
-  if (requestedQaId && !request) {
+  const requestIds = new Set(input.targetRefs.filter((ref) => ref.kind === "qa-request").map((ref) => ref.id));
+  const activeRequest = getQaRequests().find((request) => {
+    if (request.status !== "requested" && request.status !== "in-review") return false;
+    if (request.projectId !== input.projectId || (requestIds.size && !requestIds.has(request.id))) return false;
+    const requestTask = request.targetRefs.find((ref) => ref.kind === "task");
+    if (requestTask || taskId) return requestTask?.id === taskId;
+    if (requestIds.size) return true;
+    return request.targetRefs.some((ref) => input.targetRefs.some((target) => target.kind === ref.kind && target.id === ref.id));
+  });
+  if (requestIds.size > 1 || (requestIds.size && !activeRequest)) {
     return { error: "The selected QA request is no longer available for these targets." };
   }
   if (approval && task && input.result === "pass" && (task.status !== "waiting-for-qa" ||
@@ -3614,8 +3619,8 @@ export function submitQaReport(input: QaReportInput & { followUpTaskTitle?: stri
     return { error: "A pass requires a task waiting for QA with no blocking risks or unfinished dependencies." };
   }
   let report = createQaReportRecord({ ...input, status: approval ? "reviewed" : input.status,
-    mentorId: request?.mentorId ?? task?.mentorId ?? input.mentorId,
-    requestedById: request?.requestedById ?? null }, approval);
+    mentorId: activeRequest?.mentorId ?? task?.mentorId ?? input.mentorId,
+    requestedById: activeRequest?.requestedById ?? null }, approval);
   let followUpTaskId: string | null = null;
   let followUpRiskId: string | null = null;
   if (task && input.result === "pass") {
@@ -3671,8 +3676,8 @@ export function submitQaReport(input: QaReportInput & { followUpTaskTitle?: stri
       spawnedRiskId: linkedRisk?.id ?? null,
     });
   }
-  if (approval && request) replaceCurrentSnapshot({ ...currentSnapshot,
-    qaRequests: getQaRequests().map((item) => ({ ...item, targetRefs: item.targetRefs.map((ref) => ({ ...ref })) })).filter((item) => item.id !== request.id) });
+  if (approval && activeRequest) replaceCurrentSnapshot({ ...currentSnapshot,
+    qaRequests: getQaRequests().map((item) => ({ ...item, targetRefs: item.targetRefs.map((ref) => ({ ...ref })) })).filter((item) => item.id !== activeRequest.id) });
   return { item: report };
 }
 

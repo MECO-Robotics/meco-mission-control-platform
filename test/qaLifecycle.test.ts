@@ -95,10 +95,25 @@ test("reviewed nonpass closes only its request and creates genuinely linked corr
     const task = snapshot.tasks.find((item) => item.status === "in-progress" && !item.isBlocked && !snapshot.taskDependencies.some((edge) => edge.taskId === item.id))!;
     const mentorMember = snapshot.members.find((item) => item.role === "mentor")!;
     const request = createQaRequest({ projectId: task.projectId, targetRefs: [{ kind: "task", id: task.id }], subject: "Reviewed request closure", mentorId: mentorMember.id, requestedById: task.ownerId });
+    const cancelled = { ...request, id: "previous-qa-request", status: "cancelled" as const };
+    const otherTask = snapshot.tasks.find((candidate) => candidate.id !== task.id && candidate.projectId === task.projectId)!;
+    const unrelated = { ...request, id: "other-task-review", targetRefs: [{ kind: "task" as const, id: otherTask.id }] };
+    const current = getSnapshot();
+    resetStore({ ...current, qaRequests: [cancelled, unrelated, ...(current.qaRequests ?? [])] });
     const mentor = await createWorkflowAuthHeaders("mentor");
-    const response = await app.inject({ method: "POST", url: "/api/qa-reports/submit", headers: mentor, payload: { reportType: "qa", projectId: task.projectId, targetRefs: [{ kind: "task", id: task.id }, { kind: "qa-request", id: request.id }], createdByMemberId: task.ownerId, participantIds: [task.ownerId], mentorId: mentorMember.id, requestedById: task.ownerId, result: "iteration-worthy", summary: "Reviewed failure", notes: "Synthetic reviewed failure", status: "reviewed", createdAt: "2099-01-01T00:00:00.000Z", reviewedById: "spoof", reviewedAt: "2099-01-01T00:00:00.000Z" } });
+    const payload = { reportType: "qa", projectId: task.projectId, targetRefs: [{ kind: "task", id: task.id }], createdByMemberId: task.ownerId, participantIds: [task.ownerId], mentorId: mentorMember.id, requestedById: task.ownerId, result: "iteration-worthy", summary: "Reviewed failure", notes: "Synthetic reviewed failure", status: "reviewed", createdAt: "2099-01-01T00:00:00.000Z", reviewedById: "spoof", reviewedAt: "2099-01-01T00:00:00.000Z" };
+    for (const stale of [cancelled, unrelated]) {
+      const rejected = await app.inject({ method: "POST", url: "/api/qa-reports/submit", headers: mentor, payload: {
+        ...payload, targetRefs: [...payload.targetRefs, { kind: "qa-request", id: stale.id }],
+      } });
+      assert.equal(rejected.statusCode, 409, rejected.body);
+      assert.equal(getSnapshot().qaReports.length, current.qaReports.length);
+    }
+    const response = await app.inject({ method: "POST", url: "/api/qa-reports/submit", headers: mentor, payload });
     assert.equal(response.statusCode, 201, response.body);
     const report = response.json().item;
+    assert.ok(getSnapshot().qaRequests?.some((item) => item.id === cancelled.id));
+    assert.ok(getSnapshot().qaRequests?.some((item) => item.id === unrelated.id));
     assert.equal(getSnapshot().qaRequests?.some((item) => item.id === request.id), false);
     const finding = getSnapshot().qaFindings.find((item) => item.reportId === report.id)!;
     const followUp = getSnapshot().tasks.find((item) => item.id === finding.correctiveTaskId)!;
