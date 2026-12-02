@@ -30,6 +30,8 @@ through material transactions rather than editing the derived balance.
 Work logs distinguish recorded hours from source evidence and reconstructed
 coverage. Only recorded hours contribute to worked time.
 
+Revision 4 types bootstrap rows for seasons, workstreams, members, work logs, attendance, actions, and project-scoped design iterations. Recorded work logs can carry an actor-scoped submission ID for offline retries. The published artifact family stays at v1.
+
 Platform snapshots use schema version 3 and require material transactions and
 vendor part number maps. Earlier snapshots fail startup without modification.
 Stop the API and run `npm run snapshot:reset` to archive disposable local data

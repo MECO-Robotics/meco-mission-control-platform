@@ -6,10 +6,45 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "season",
+              "offseason",
+              "initiative"
+            ]
+          },
+          "startDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "name",
+          "type",
+          "startDate",
+          "endDate"
+        ],
+        "additionalProperties": false
       }
     },
     "projects": {
@@ -192,10 +227,34 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "isArchived": {
+            "type": "boolean"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "description",
+          "isArchived"
+        ],
+        "additionalProperties": false
       }
     },
     "vendors": {
@@ -235,12 +294,59 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "student",
+              "lead",
+              "mentor",
+              "admin",
+              "external",
+              "unknown"
+            ]
+          },
+          "seasonId": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "elevated": {
+            "type": "boolean"
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "activeSeasonIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plannedWeeklyAttendanceHours": {
+            "type": "number"
+          },
+          "plannedAttendanceDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plannedAttendanceNotes": {
+            "type": "string"
           }
         },
         "required": [
-          "id"
+          "id",
+          "name",
+          "role",
+          "seasonId"
         ],
-        "additionalProperties": {}
+        "additionalProperties": false
       }
     },
     "subsystems": {
@@ -2963,10 +3069,78 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "participantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          },
+          "recordType": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "source-evidence",
+              "reconstructed"
+            ]
+          },
+          "dateBasis": {
+            "type": "string",
+            "enum": [
+              "source",
+              "planned-start",
+              "planned-due",
+              "meeting-date",
+              "created-at",
+              "unknown"
+            ]
+          },
+          "sourceReference": {
+            "type": "string"
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "createdById": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "taskId",
+          "date",
+          "hours",
+          "participantIds",
+          "notes"
+        ],
+        "additionalProperties": false
       }
     },
     "meetings": {
@@ -3147,10 +3321,27 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "memberId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "totalHours": {
+            "type": "number"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "memberId",
+          "date",
+          "totalHours"
+        ],
+        "additionalProperties": false
       }
     },
     "purchaseItems": {
@@ -3495,20 +3686,219 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "delete"
+            ]
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "entityType": {
+            "type": "string"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "entityLabel": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "changedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "beforeJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "afterJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "detailsJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subsystemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorMemberId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "operation",
+          "timestamp",
+          "entityType",
+          "entityId",
+          "entityLabel",
+          "message",
+          "changedFields",
+          "requestId",
+          "projectId",
+          "taskId",
+          "subsystemId",
+          "actorMemberId",
+          "memberIds"
+        ],
+        "additionalProperties": false
       }
     },
     "designIterations": {
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "qa",
+              "test"
+            ]
+          },
+          "findingId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "targetRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "project",
+                    "workstream",
+                    "responsible-group",
+                    "task",
+                    "subsystem",
+                    "mechanism",
+                    "part-definition",
+                    "part-instance",
+                    "material",
+                    "vendor",
+                    "manufacturing-details",
+                    "purchase-item",
+                    "meeting",
+                    "event",
+                    "milestone",
+                    "qa-request",
+                    "test-result",
+                    "report",
+                    "artifact",
+                    "qa-finding",
+                    "test-finding",
+                    "task-dependency",
+                    "risk",
+                    "design-iteration"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "in-progress",
+              "complete"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "sourceType",
+          "findingId",
+          "projectId",
+          "targetRefs",
+          "notes",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
       }
     }
   },
@@ -3543,7 +3933,8 @@
     "manufacturingProcesses",
     "attendanceRecords",
     "purchaseItems",
-    "actions"
+    "actions",
+    "designIterations"
   ],
   "additionalProperties": false,
   "$id": "https://contracts.meco.ai/platform/bootstrap-v1.schema.json",
@@ -3551,7 +3942,7 @@
   "description": "Current bootstrap contract with target FRC domain identities and strict domain-owned collections.",
   "x_contract": {
     "contractName": "meco-mission-control-platform-bootstrap",
-    "contractVersion": 3,
+    "contractVersion": 4,
     "resource": "/api/bootstrap",
     "migrationPolicy": "Prototype contracts are replaced in coordination with both clients; no legacy payload support."
   },

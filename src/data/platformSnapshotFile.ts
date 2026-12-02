@@ -138,18 +138,6 @@ export function archivePlatformSnapshotFile(path: string, suffix = "reset") {
   return archive;
 }
 
-export function loadOrArchiveIncompatibleSnapshot(path: string): PlatformSnapshot | null {
-  try {
-    return loadPlatformSnapshotFile(path);
-  } catch (error) {
-    if (!(error instanceof IncompatibleSnapshotError)) throw error;
-    const archivedPath = archivePlatformSnapshotFile(path, `incompatible-v${String(error.reportedVersion).replace(/[^a-zA-Z0-9_-]/g, "-")}`);
-    if (!archivedPath) throw error;
-    console.error(`${error.message} Archived unchanged at ${archivedPath}. Startup is continuing with a clean canonical seed; run npm run snapshot:reset to reset it explicitly.`);
-    return null;
-  }
-}
-
 export function assertSnapshotTaskTargets(snapshot: Pick<PlatformSnapshot, "tasks">) {
   if (!snapshot.tasks.every((task) => taskRecordTargetsSchema.safeParse(task).success)) {
     throw new Error("Unsupported task targets in platform snapshot. Stop the app and run npm run snapshot:reset to archive it and bootstrap canonical development state.");

@@ -12,7 +12,7 @@ title: Bootstrap API Contract
 ## Versioning
 
 - Contract version is tracked by `BOOTSTRAP_CONTRACT_VERSION` in `src/contracts/bootstrap.ts`.
-- Current version: `v1`, encoded in `x_contract.contractVersion`.
+- The numeric payload revision is recorded in `x_contract.contractVersion` and in the published manifest’s `contractVersion`. The directory and tag prefix `v1` identify the artifact family, recorded as `artifactFamily`.
 - This undeployed prototype replaces contracts in coordination with both clients.
   Regenerate the artifact with `npm run contracts:generate`, update copied artifacts
   in web and mobile, and run `npm run verify` in each touched repository. No legacy
@@ -38,10 +38,7 @@ manifest; no source secrets or credentials are included in the image.
 
 ## Migration notes
 
-- **v1** intentionally excludes `designIterations` from the runtime payload despite it existing in
-  `PlatformSnapshot`. Clients must treat this field as optional and default to `[]` if missing.
-- If `designIterations` is added to `GET /api/bootstrap` in a later release, treat that as a contract-capable
-  field change and update the contract together with client bootstrap defaults and normalization helpers.
+- Bootstrap includes project-scoped design iterations, their findings and typed target references.
 - PM object records in `subsystems`, `mechanisms`, `partDefinitions`, and `partInstances` must include
   `cadSource`, `cadImportSource`, and `cadEditedAfterImport`. `cadSource` is the client-facing normalized bucket
   (`manual`, `step`, or `onshape`), while `cadImportSource` preserves the backend import source enum

@@ -3,6 +3,28 @@ import { test } from "node:test";
 
 import { withIntegrationApp } from "./helpers/appIntegrationHarness";
 
+test("work log submission IDs distinguish independent entries and collapse retries", async () => {
+  await withIntegrationApp(async ({ app, resetLimits }) => {
+    const post = (submissionId: string, notes = "Offline work") => {
+      resetLimits();
+      return app.inject({ method: "POST", url: "/api/work-logs", payload: {
+        submissionId, taskId: "swerve-sensor-bundle", date: "2026-04-23", hours: 1.5, participantIds: ["ava"], notes,
+      } });
+    };
+    const first = await post("operation-one");
+    const replay = await post("operation-one");
+    const conflicting = await post("operation-one", "Different work");
+    assert.equal(conflicting.statusCode, 409, conflicting.body);
+    const independent = await post("operation-two");
+    assert.equal(first.statusCode, 201, first.body);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.deepEqual(replay.json(), first.json());
+    assert.equal(independent.statusCode, 201, independent.body);
+    assert.notEqual(independent.json().item.id, first.json().item.id);
+    assert.equal(first.json().item.submissionId, "operation-one");
+  });
+});
+
 test("work log endpoints filter by participant and support create update delete flows", async () => {
   await withIntegrationApp(async ({ app, resetLimits }) => {
     const filteredBootstrapResponse = await app.inject({

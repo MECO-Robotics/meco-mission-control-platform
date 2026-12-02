@@ -659,6 +659,7 @@ export const mediaUploadRequestSchema = z.object({
 });
 
 export const workLogSchema = z.object({
+  submissionId: z.string().trim().min(1).max(200).optional(),
   taskId: z.string().trim().min(1),
   date: z.string().date().nullable(),
   hours: z.union([z.coerce.number().min(0.5), z.null()]),

@@ -318,13 +318,6 @@ export function buildBootstrapResponse(
       return true;
     })
     .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
-  const scopedMaterialIds = new Set(
-    [
-      ...scopedPartDefinitions.map((partDefinition) => partDefinition.materialId),
-      ...scopedTasks.flatMap((task) => task.manufacturingDetails?.material.kind === "inventory-material" ? [task.manufacturingDetails.material.materialId] : []),
-    ].filter((materialId): materialId is string => Boolean(materialId)),
-  );
-  const scopedMaterials = snapshot.materials;
   return {
     seasons: scopedSeasons,
     projects: seasonScopedProjects,
@@ -335,7 +328,7 @@ export function buildBootstrapResponse(
     members: scopedMembers,
     subsystems: scopedSubsystems,
     mechanisms: scopedMechanisms,
-    materials: scopedMaterials,
+    materials: snapshot.materials,
     materialTransactions: snapshot.materialTransactions,
     artifacts: scopedArtifacts,
     partDefinitions: scopedPartDefinitions,
@@ -347,6 +340,7 @@ export function buildBootstrapResponse(
     qaFindings: snapshot.qaFindings.filter((finding) => activeProjectIds.has(finding.projectId)),
     testResults: scopedTestResults.map((result) => ({ ...result, ...(result.verificationOrder === undefined || result.targetRevisions === undefined || result.inspectedPartInstanceIds === undefined ? { needsReverification: true } : {}) })),
     testFindings: snapshot.testFindings.filter((finding) => activeProjectIds.has(finding.projectId)),
+    designIterations: snapshot.designIterations.filter((iteration) => activeProjectIds.has(iteration.projectId)),
     risks: scopedRisks,
     tasks: scopedTasks.map((task) => ({
         id: task.id,

@@ -348,6 +348,7 @@ export interface Task extends TaskTargets {
 }
 
 export interface WorkLog {
+  submissionId?: string;
   id: string;
   taskId: string;
   date: string | null;

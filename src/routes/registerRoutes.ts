@@ -1437,6 +1437,22 @@ export async function registerRoutes(
       return reply;
     }
 
+    const actorId = getTaskActionMember(request)?.id ?? null;
+    const participantIds = Array.from(new Set(parsed.data.participantIds));
+    if (parsed.data.submissionId) {
+      if (parsed.data.recordType !== "recorded") return reply.code(400).send({ message: "Submission IDs apply to recorded work." });
+      if (!actorId) return reply.code(403).send({ message: "A linked member is required for an identified submission." });
+      const existing = getSnapshot().workLogs.find((entry) => entry.submissionId === parsed.data.submissionId && entry.createdById === actorId);
+      if (existing) {
+        const samePayload = existing.taskId === parsed.data.taskId && existing.date === parsed.data.date &&
+          existing.hours === parsed.data.hours && existing.notes === parsed.data.notes &&
+          (existing.photoUrl ?? "") === parsed.data.photoUrl && existing.sourceReference === parsed.data.sourceReference &&
+          existing.dateBasis === parsed.data.dateBasis && existing.participantIds.length === participantIds.length &&
+          participantIds.every(id => existing.participantIds.includes(id));
+        if (!samePayload) return reply.code(409).send({ message: "Submission ID already belongs to another work log payload." });
+        return reply.code(200).send({ item: existing });
+      }
+    }
     const validationError = validateWorkLogLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
@@ -1463,9 +1479,9 @@ export async function registerRoutes(
     const workLog = createWorkLog({
       ...parsed.data,
       notes: parsed.data.notes.trim(),
-      participantIds: Array.from(new Set(parsed.data.participantIds)),
-      createdById: getTaskActionMember(request)?.id ?? null,
-    }, buildTaskAuditContext(request));
+      participantIds,
+      createdById: actorId,
+    }, buildTaskAuditContext(request, actorId));
 
     return reply.code(201).send({
       item: workLog,
@@ -2346,7 +2362,7 @@ export async function registerRoutes(
         return;
       }
 
-      const task = removeTask(request.params.taskId);
+      const task = removeTask(request.params.taskId, buildTaskAuditContext(request));
       if (!task) {
         return reply.code(404).send({
           message: "Task not found.",
