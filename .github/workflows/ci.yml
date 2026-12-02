@@ -33,6 +33,7 @@ on:
       - "package-lock.json"
       - "prisma/**"
       - "prisma.config.ts"
+      - "contracts/**"
       - "deploy/**"
       - "docs/**"
       - "scripts/**"
@@ -45,6 +46,7 @@ on:
 permissions:
   contents: read
   checks: read
+  actions: read
 
 concurrency:
   group: meco-mission-control-platform-ci-${{ github.workflow }}-${{ github.ref }}
@@ -242,18 +244,20 @@ jobs:
               throw new Error(`Could not resolve ${promotionSourceRef} HEAD SHA for ${owner}/${repo}.`);
             }
 
-            const checks = await gh(`/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`);
-            const successful = new Set(
-              (checks.check_runs ?? [])
-                .filter((check) => check.conclusion === 'success')
-                .map((check) => check.name),
-            );
-
-            for (const checkName of requiredChecks[repo]) {
-              if (!successful.has(checkName)) {
-                throw new Error(
-                  `${owner}/${repo}@${sha} is missing successful check: ${checkName}.`,
-                );
+            const repoPath = `/repos/${owner}/${repo}`;
+            const query = new URLSearchParams({ head_sha: sha, branch: promotionSourceRef, event: 'push', per_page: '100' });
+            const { workflow_runs } = await gh(`${repoPath}/actions/workflows/ci.yml/runs?${query}`);
+            const run = workflow_runs
+              .filter(run => run.head_sha === sha && run.head_branch === promotionSourceRef && run.event === 'push')
+              .sort((a, b) => b.run_number - a.run_number)[0];
+            if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error(`Latest branch CI is missing, pending or unsuccessful for ${repo}@${sha}`);
+            }
+            const { jobs } = await gh(`${repoPath}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
+            for (const name of requiredChecks[repo]) {
+              const matches = jobs.filter(job => job.name === name);
+              if (matches.length !== 1 || matches[0].conclusion !== 'success') {
+                throw new Error(`Missing successful ${name} on run ${run.id} attempt ${run.run_attempt}`);
               }
             }
 

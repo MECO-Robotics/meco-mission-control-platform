@@ -128,6 +128,17 @@ test("material stock movements are idempotent, append-only, and reject negative 
   assert.equal(getSnapshot().materialTransactions.filter((transaction) => transaction.materialId === material.id).length, 2);
 });
 
+test("risk resolution timestamps change only on transitions", () => {
+  const risk = getSnapshot().risks[0]!;
+  updateRisk(risk.id, { status: "open" });
+  const first = "2026-03-14T12:00:00.000Z";
+  assert.equal(updateRisk(risk.id, { status: "resolved", resolvedAt: first })?.resolvedAt, first);
+  assert.equal(updateRisk(risk.id, { status: "resolved" })?.resolvedAt, first);
+  assert.equal(updateRisk(risk.id, { title: "Updated risk title" })?.resolvedAt, first);
+  assert.equal(updateRisk(risk.id, { status: "open" })?.resolvedAt, null);
+  assert.notEqual(updateRisk(risk.id, { status: "resolved" })?.resolvedAt, first);
+});
+
 test("readiness ignores stale QA and test outcomes after a part revision changes", () => {
   const seed = getSnapshot();
   const part = seed.partInstances.find((item) => item.id === "pi-swerve-encoder-bracket-front-left")!;
@@ -1347,7 +1358,12 @@ test("task removal removes attributed help and retains missing hard dependency t
     purchaseItems: before.purchaseItems.map((item) => item.taskId === task.id ? { ...item, taskId: remaining.id } : item),
     taskDependencies: [{ id: "missing-blocker", taskId: remaining.id, kind: "task", refId: task.id, requiredState: "complete", dependencyType: "hard", createdAt: new Date().toISOString() }],
   });
-  removeTask(task.id);
+  removeTask(task.id, { actorMemberId: "deleting-mentor", requestId: "delete-request" });
+  const action = getSnapshot().actions!.at(-1)!;
+  assert.equal(action.actorMemberId, "deleting-mentor");
+  assert.equal(action.requestId, "delete-request");
+  const replacement = createTask({ ...JSON.parse(JSON.stringify(task)), title: task.title, status: "not-started" });
+  assert.notEqual(replacement.id, task.id);
   assert.ok(!getSnapshot().risks.some((risk) => risk.source.kind === "task" && risk.source.id === task.id));
   assert.equal(getSnapshot().taskDependencies[0]?.refId, task.id);
 });

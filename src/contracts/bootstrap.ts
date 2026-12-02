@@ -3,7 +3,7 @@ import { hexColorSchema, responsibleGroupIconSchema, responsibleGroupSchema as r
 import { subsystemLayoutSchema, taskDependencySchema, taskSchema, taskPatchSchema, subsystemSchema, subsystemPatchSchema, reportSchema, qaReportSchema, qaSubmitSchema, riskSchema, purchaseItemRecordSchema, purchaseReceiptRecordSchema, purchaseItemSchema, artifactSchema, qaRequestSchema, testResultSchema, domainReferenceSchema, manufacturingProcessCreateSchema, manufacturingProcessArchiveSchema } from "../routes/routeSchemas";
 
 export const BOOTSTRAP_CONTRACT_NAME = "meco-mission-control-platform-bootstrap";
-export const BOOTSTRAP_CONTRACT_VERSION = 3;
+export const BOOTSTRAP_CONTRACT_VERSION = 4;
 
 const [taskDependencyOption, milestoneDependencyOption, partDependencyOption] = taskDependencySchema.options;
 const dependencyRecordFields = { id: z.string(), createdAt: z.string() };
@@ -13,7 +13,29 @@ const taskDependencyRecordSchema = z.discriminatedUnion("kind", [
   partDependencyOption.extend(dependencyRecordFields),
 ]);
 
-const bootstrapCollectionSchema = z.array(z.record(z.string(), z.unknown()));
+const id = z.string();
+const nullableId = id.nullable();
+const ids = z.array(id);
+const seasonRecord = z.object({ id, name: z.string(), type: z.enum(["season", "offseason", "initiative"]), startDate: z.string().nullable(), endDate: z.string().nullable(), description: z.string().optional() });
+const workstreamRecord = z.object({ id, projectId: id, name: z.string(), description: z.string(), color: z.string().optional(), isArchived: z.boolean() });
+const attendanceRecord = z.object({ id, memberId: id, date: z.string(), totalHours: z.number() });
+const workLogRecord = z.object({
+  id, taskId: id, date: z.string().nullable(), hours: z.number().nullable(), participantIds: ids, notes: z.string(),
+  submissionId: id.optional(), recordType: z.enum(["recorded", "source-evidence", "reconstructed"]).optional(),
+  dateBasis: z.enum(["source", "planned-start", "planned-due", "meeting-date", "created-at", "unknown"]).optional(),
+  sourceReference: z.string().optional(), photoUrl: z.string().optional(), createdById: nullableId.optional(),
+});
+const auditMetadata = z.record(z.string(), z.unknown()).optional();
+const auditRecord = z.object({
+  id, operation: z.enum(["create", "update", "delete"]), timestamp: z.string(), entityType: z.string(), entityId: id,
+  entityLabel: z.string(), message: z.string(), changedFields: ids, beforeJson: auditMetadata, afterJson: auditMetadata,
+  detailsJson: auditMetadata, requestId: nullableId, projectId: nullableId, projectIds: ids.optional(), taskId: nullableId,
+  subsystemId: nullableId, actorMemberId: nullableId, memberIds: ids,
+});
+export const designIterationRecord = z.object({
+  id, sourceType: z.enum(["qa", "test"]), findingId: id, projectId: id, targetRefs: z.array(domainReferenceSchema),
+  notes: z.string(), status: z.enum(["planned", "in-progress", "complete"]), createdAt: z.string(), updatedAt: z.string(),
+}).strict();
 const pmCadSourceValues = ["manual", "step", "onshape"] as const;
 const pmCadImportSourceValues = [
   "MANUAL",
@@ -36,7 +58,11 @@ const projectTypeSchema = z.enum(["robot", "media", "outreach", "operations", "s
 const projectNameSchema = z.enum(["Robot", "Media", "Outreach", "Operations", "Strategy", "Training"]);
 const workTypeSchema = z.object({ id: z.string(), projectType: projectTypeSchema, code: z.string(), name: z.string(), isActive: z.boolean() }).strict();
 const responsibleGroupSchema = z.object({ id: z.string(), seasonId: z.string(), name: z.string(), icon: responsibleGroupIconSchema, color: hexColorSchema, projectIds: z.array(z.string()), workTypeIds: z.array(z.string()), memberIds: z.array(z.string()), primaryMemberIds: z.array(z.string()), isArchived: z.boolean() }).strict();
-const memberBootstrapSchema = z.object({ id: z.string() }).passthrough();
+const memberBootstrapSchema = z.object({
+  id, name: z.string(), role: z.enum(["student", "lead", "mentor", "admin", "external", "unknown"]), seasonId: id,
+  email: z.string().optional(), elevated: z.boolean().optional(), photoUrl: z.string().optional(), activeSeasonIds: ids.optional(),
+  plannedWeeklyAttendanceHours: z.number().optional(), plannedAttendanceDays: z.array(z.string()).optional(), plannedAttendanceNotes: z.string().optional(),
+});
 const vendorSchema = z.object({ id: z.string(), name: z.string(), website: z.string().nullable(), isArchived: z.boolean() }).strict();
 const manufacturingProcessRecordSchema = z.object({ id: z.string(), code: z.string(), name: z.string(), isActive: z.boolean() }).strict();
 const partInstanceLocationSchema = z.discriminatedUnion("kind", [
@@ -116,11 +142,11 @@ const milestoneRequirementBootstrapSchema = z.object({
 
 export const bootstrapPayloadSchema = z
   .object({
-    seasons: bootstrapCollectionSchema,
+    seasons: z.array(seasonRecord),
     projects: z.array(z.object({ id: z.string(), teamId: z.string(), seasonId: z.string(), name: projectNameSchema, projectType: projectTypeSchema, description: z.string(), status: z.enum(["planned", "active", "paused", "complete"]) }).strict()),
     workTypes: z.array(workTypeSchema),
     responsibleGroups: z.array(responsibleGroupSchema),
-    workstreams: bootstrapCollectionSchema,
+    workstreams: z.array(workstreamRecord),
     vendors: z.array(vendorSchema),
     members: z.array(memberBootstrapSchema),
     subsystems: z.array(pmCadProvenanceRecordSchema.extend({ id: z.string(), ...subsystemLayoutSchema.shape })),
@@ -140,14 +166,14 @@ export const bootstrapPayloadSchema = z
     risks: z.array(riskSchema.extend({ id: z.string(), createdAt: z.string(), updatedAt: z.string(), resolvedAt: z.string().nullable() }).strict()),
     tasks: z.array(taskBootstrapSchema),
     taskDependencies: z.array(taskDependencyRecordSchema),
-    workLogs: bootstrapCollectionSchema,
+    workLogs: z.array(workLogRecord),
     meetings: z.array(meetingBootstrapSchema),
     events: z.array(eventBootstrapSchema),
     manufacturingProcesses: z.array(manufacturingProcessRecordSchema),
-    attendanceRecords: bootstrapCollectionSchema,
+    attendanceRecords: z.array(attendanceRecord),
     purchaseItems: z.array(purchaseItemRecordSchema.extend({ id: z.string(), receipts: z.array(purchaseReceiptRecordSchema).optional() }).strict()),
-    actions: bootstrapCollectionSchema,
-    designIterations: bootstrapCollectionSchema.optional(),
+    actions: z.array(auditRecord),
+    designIterations: z.array(designIterationRecord),
   })
   .strict();
 

@@ -6,6 +6,7 @@ import { uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 
@@ -1122,9 +1123,8 @@ function createMechanismWiringTask(mechanism: Mechanism, auditContext: AuditMuta
   );
   if (!subsystem) throw Object.assign(new Error("The selected subsystem does not exist."), { statusCode: 400 });
 
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const task: Task = {
-    id: uniqueId(toSlug(`Wire ${mechanism.name}`) || "wire-task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     projectId: subsystem.projectId,
     workTypeId: requireGeneratedTaskWorkTypeId(subsystem.projectId, "electrical-wiring"),
@@ -1173,9 +1173,8 @@ function createSubsystemIntegrationTask(subsystem: Subsystem, auditContext: Audi
     throw Object.assign(new Error("The selected parent subsystem must exist in the selected project."), { statusCode: 400 });
   }
 
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const task: Task = {
-    id: uniqueId(toSlug(`Integrate ${subsystem.name}`) || "integration-task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     projectId: parentSubsystem.projectId,
     workTypeId: requireGeneratedTaskWorkTypeId(parentSubsystem.projectId, "testing"),
@@ -2143,7 +2142,7 @@ export function updateRisk(riskId: string, input: Partial<Omit<RiskInput, "creat
     ...input,
     createdByMemberId: previousRisk.createdByMemberId,
     updatedAt: new Date().toISOString(),
-    resolvedAt: input.status === "resolved" ? input.resolvedAt ?? new Date().toISOString() : input.status ? null : previousRisk.resolvedAt,
+    resolvedAt: input.status === "resolved" ? previousRisk.resolvedAt ?? input.resolvedAt ?? new Date().toISOString() : input.status ? null : previousRisk.resolvedAt,
     mitigationTaskId:
       input.mitigationTaskId === undefined
         ? previousRisk.mitigationTaskId
@@ -2318,7 +2317,8 @@ export function createMaterialTransaction(
   if (input.taskId && !currentSnapshot.tasks.some((task) => task.id === input.taskId)) return { error: "invalid-reference" as const };
   if (input.projectId && !currentSnapshot.projects.some((project) => project.id === input.projectId)) return { error: "invalid-reference" as const };
   if (material.onHandQuantity === null && quantityDelta < 0) return { error: "unknown-stock" as const };
-  if (material.onHandQuantity !== null && material.onHandQuantity + quantityDelta < -1e-9) return { error: "insufficient-stock" as const };
+  const nextBalance = material.onHandQuantity === null ? null : Number((material.onHandQuantity + quantityDelta).toFixed(12));
+  if (nextBalance !== null && nextBalance < 0) return { error: "insufficient-stock" as const };
   const transaction: MaterialTransaction = {
     id: uniqueId(`material-transaction-${toSlug(input.operationId) || "movement"}`, new Set(currentSnapshot.materialTransactions.map((row) => row.id))),
     operationId: input.operationId, materialId, movementType: input.movementType, quantityDelta,
@@ -2327,7 +2327,7 @@ export function createMaterialTransaction(
   };
   replaceCurrentSnapshot({
     ...currentSnapshot,
-    materials: currentSnapshot.materials.map((candidate) => candidate.id === materialId ? { ...candidate, onHandQuantity: candidate.onHandQuantity === null ? null : Number((candidate.onHandQuantity + quantityDelta).toFixed(12)) } : candidate),
+    materials: currentSnapshot.materials.map((candidate) => candidate.id === materialId ? { ...candidate, onHandQuantity: nextBalance } : candidate),
     materialTransactions: [...currentSnapshot.materialTransactions, transaction],
   });
   recordAuditAction({ operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: material.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null });
@@ -2650,7 +2650,7 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
-  assertTasksHaveNoLinkedPurchaseItems(taskIdsToRemove);
+  assertTasksHaveNoInventoryReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
   const risksToRemove = currentSnapshot.risks.filter((risk) =>
     ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
@@ -2700,7 +2700,10 @@ export function removeSubsystem(subsystemId: string) {
   return subsystem;
 }
 
-function assertTasksHaveNoLinkedPurchaseItems(taskIds: ReadonlySet<string>) {
+function assertTasksHaveNoInventoryReferences(taskIds: ReadonlySet<string>) {
+  if (currentSnapshot.materialTransactions.some((entry) => entry.taskId && taskIds.has(entry.taskId))) {
+    throw Object.assign(new Error("Tasks referenced by material history cannot be deleted."), { statusCode: 409 });
+  }
   const linkedItems = currentSnapshot.purchaseItems.filter((item) => item.taskId !== null && taskIds.has(item.taskId));
   if (linkedItems.length > 0) {
     throw Object.assign(
@@ -3308,7 +3311,6 @@ function assertTaskLinks(task: ReadonlyData<Task>, allowArchivedResponsibleGroup
 
 export function createTask(input: TaskInput, auditContext: AuditMutationContext = {}): ReadonlyData<Task> {
   if (input.status === "complete") throw Object.assign(new Error("A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence."), { statusCode: 409 });
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const nextSerialNumber =
     currentSnapshot.tasks.reduce((max, task) => {
       if (task.subsystemIds[0] !== input.subsystemIds[0]) {
@@ -3319,7 +3321,7 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
       return Number.isFinite(serialNumber) ? Math.max(max, serialNumber) : max;
     }, 0) + 1;
   const task: Task = {
-    id: uniqueId(toSlug(input.title) || "task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     serialNumber: nextSerialNumber,
     projectId: input.projectId,
@@ -4303,6 +4305,7 @@ export function createWorkLog(
 ) {
   const workLog: WorkLog = {
     id: nextWorkLogId(),
+    ...(input.submissionId ? { submissionId: input.submissionId } : {}),
     taskId: input.taskId,
     date: input.date,
     hours: input.hours,
@@ -4555,12 +4558,12 @@ export function updateTask(
   return activeSnapshotState().current.tasks.find((record) => record.id === savedTask.id)!;
 }
 
-export function removeTask(taskId: string) {
+export function removeTask(taskId: string, auditContext: AuditMutationContext = {}) {
   const task = currentSnapshot.tasks.find((candidate) => candidate.id === taskId);
   if (!task) {
     return null;
   }
-  assertTasksHaveNoLinkedPurchaseItems(new Set([taskId]));
+  assertTasksHaveNoInventoryReferences(new Set([taskId]));
   assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
   const riskIdsToRemove = new Set(currentSnapshot.risks
     .filter((risk) => risk.mitigationTaskId === taskId || (
@@ -4594,7 +4597,8 @@ export function removeTask(taskId: string) {
     subsystemId: task.subsystemIds[0] ?? "",
     taskId: task.id,
     memberIds: [task.ownerId, ...task.assigneeIds, task.mentorId],
-    actorMemberId: task.ownerId,
+    actorMemberId: auditContext.actorMemberId ?? null,
+    requestId: auditContext.requestId ?? null,
   });
 
   return task;
@@ -4977,6 +4981,9 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
+  if (currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
+    throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
+  }
   const cancelledQaTaskIds = new Set(getQaRequests()
     .filter((request) => request.mentorId === memberId && (request.status === "requested" || request.status === "in-review"))
     .flatMap((request) => request.targetRefs.filter((ref) => ref.kind === "task").map((ref) => ref.id)));
