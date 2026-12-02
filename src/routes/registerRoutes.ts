@@ -1,3 +1,4 @@
+import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
 import { FastifyInstance, type FastifyRequest } from "fastify";
@@ -2332,25 +2333,22 @@ export async function registerRoutes(
         });
       }
 
-      const targetIds = normalizeTaskTargets(parsed.data, currentTask);
-      const nextProjectId = resolveProjectId({
-        projectId: parsed.data.projectId,
-        subsystemId: targetIds.subsystemIds[0],
-      }) ?? currentTask.projectId;
-      const updatedTask = updateTask(request.params.taskId, {
-        ...parsed.data,
-        projectId: nextProjectId,
-        ...targetIds,
-      }, buildTaskAuditContext(request));
-      return {
-        item: updatedTask
-          ? {
-              ...updatedTask,
-              isBlocked: Boolean(updatedTask.isBlocked),
-              isWaitingOnDependency: isTaskWaitingOnDependencies(updatedTask, getSnapshot()),
-            }
-          : updatedTask,
-      };
+      const { expected, dependencyEdit, ...fields } = parsed.data;
+      const patch = pendingTaskFields(currentTask, fields, expected);
+      const audit = buildTaskAuditContext(request);
+      // Remove obsolete blockers before completing a task; reopen an already complete task before adding blockers.
+      if (dependencyEdit && currentTask.status !== "complete") {
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+      }
+      if (Object.keys(patch).length) {
+        const targets = normalizeTaskTargets(patch, currentTask);
+        const projectId = patch.projectId ?? (!expected && patch.subsystemIds?.length ? resolveProjectId({ subsystemId: targets.subsystemIds[0] }) : currentTask.projectId);
+        updateTask(currentTask.id, { ...patch, projectId: projectId ?? currentTask.projectId, ...targets }, audit);
+      }
+      if (dependencyEdit && currentTask.status === "complete") {
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+      }
+      return { item: buildTaskActionItem(currentTask.id) };
     },
   );
 
