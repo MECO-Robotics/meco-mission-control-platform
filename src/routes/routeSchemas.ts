@@ -612,13 +612,18 @@ const materialFieldsSchema = z.object({
   photoUrl: z.string().trim().url().optional(),
 });
 
-export const materialCreateSchema = materialFieldsSchema.extend({
+// Clearing the photo is an explicit editor command. Stored records omit absent photos.
+const materialCommandFields = materialFieldsSchema.extend({
+  photoUrl: materialFieldsSchema.shape.photoUrl.or(z.literal("")),
+});
+
+export const materialCreateSchema = materialCommandFields.extend({
   notes: materialFieldsSchema.shape.notes.default(""),
 }).strict();
 
 export const materialSchema = materialFieldsSchema.extend({ onHandQuantity: z.number().min(0).nullable() }).strict();
 
-export const materialPatchSchema = materialFieldsSchema.partial().strict();
+export const materialPatchSchema = materialCommandFields.partial().strict();
 
 export const materialTransactionSchema = z.object({
   operationId: z.string().trim().min(1).max(200),

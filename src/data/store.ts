@@ -2270,7 +2270,7 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     location: input.location ?? previousMaterial.location,
     preferredVendorId: input.preferredVendorId === undefined ? previousMaterial.preferredVendorId : input.preferredVendorId,
     notes: input.notes ?? previousMaterial.notes,
-    photoUrl: input.photoUrl ?? previousMaterial.photoUrl,
+    photoUrl: input.photoUrl === "" ? undefined : input.photoUrl ?? previousMaterial.photoUrl,
   };
 
   replaceCurrentSnapshot({
