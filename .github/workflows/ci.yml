@@ -253,13 +253,20 @@ jobs:
             if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
               throw new Error(`Latest branch CI is missing, pending or unsuccessful for ${repo}@${sha}`);
             }
-            const { jobs } = await gh(`${repoPath}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
-            for (const name of requiredChecks[repo]) {
-              const matches = jobs.filter(job => job.name === name);
-              if (matches.length !== 1 || matches[0].conclusion !== 'success') {
-                throw new Error(`Missing successful ${name} on run ${run.id} attempt ${run.run_attempt}`);
+            const pending = new Set(requiredChecks[repo]);
+            // A partial rerun contains only the retried jobs. Use the newest result for each job in this run.
+            for (let attempt = run.run_attempt; attempt > 0 && pending.size > 0; attempt--) {
+              const { jobs } = await gh(`${repoPath}/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
+              for (const name of pending) {
+                const matches = jobs.filter(job => job.name === name);
+                if (!matches.length) continue;
+                if (matches.length !== 1 || matches[0].conclusion !== 'success') {
+                  throw new Error(`Unsuccessful or ambiguous ${name} on run ${run.id} attempt ${attempt}`);
+                }
+                pending.delete(name);
               }
             }
+            if (pending.size) throw new Error(`Missing ${[...pending].join(', ')} on run ${run.id}`);
 
             console.log(`Validated ${owner}/${repo}@${sha} (${promotionSourceRef})`);
           }
