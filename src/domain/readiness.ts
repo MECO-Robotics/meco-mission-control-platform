@@ -13,8 +13,11 @@ function hasTarget(targets: readonly { kind: string; id: string }[], kind: strin
   return targets.some((target) => target.kind === kind && target.id === id);
 }
 
-export function derivePartInstanceReadiness(part: ReadonlyData<PartInstance>, snapshot: SnapshotView): ReadinessStatus {
-  const relatedTasks = snapshot.tasks.filter((task) => task.partInstanceIds.includes(part.id));
+export function derivePartInstanceReadiness(
+  part: ReadonlyData<PartInstance>,
+  snapshot: SnapshotView,
+  relatedTasks: SnapshotView["tasks"] = snapshot.tasks.filter((task) => task.partInstanceIds.includes(part.id)),
+): ReadinessStatus {
   const taskIds = new Set(relatedTasks.map((task) => task.id));
   const matchesPartOrDefinition = (refs: readonly { kind: string; id: string }[]) =>
     hasTarget(refs, "part-instance", part.id) || hasTarget(refs, "part-definition", part.partDefinitionId);

@@ -52,6 +52,13 @@ test("members and part definitions activate per season in matching bootstrap sco
     });
 
     assert.equal(inactiveBootstrapResponse.statusCode, 200);
+    resetLimits();
+    const repeat = await app.inject({ method: "GET", url: `/api/bootstrap?seasonId=${encodeURIComponent(seasonId)}` });
+    assert.equal(repeat.body, inactiveBootstrapResponse.body);
+    assert.equal(repeat.headers["cache-control"], "no-store");
+    resetLimits();
+    const full = await app.inject({ method: "GET", url: "/api/bootstrap" });
+    assert.ok(full.json().partDefinitions.some((candidate: { id: string }) => candidate.id === partDefinition.id));
     assert.equal(
       inactiveBootstrapResponse
         .json()
