@@ -1173,6 +1173,27 @@ test("seeded list endpoints and auth fallbacks stay healthy on mock data", async
   });
 });
 
+test("season creation preserves unknown dates and defaults only omitted boundaries", async () => {
+  await withIntegrationApp(async ({ app, resetLimits }) => {
+    const year = new Date().getUTCFullYear();
+    for (const [input, expected] of [
+      [{}, [`${year}-01-01`, `${year}-12-31`]],
+      [{ startDate: null, endDate: null }, [null, null]],
+      [{ endDate: null }, [`${year}-01-01`, null]],
+      [{ startDate: null, endDate: "2000-01-01" }, [null, "2000-01-01"]],
+    ] as const) {
+      resetLimits();
+      const response = await app.inject({ method: "POST", url: "/api/seasons", payload: { name: "Season dates", ...input } });
+      assert.equal(response.statusCode, 201, response.body);
+      const season = getSnapshot().seasons.find(item => item.id === response.json().item.id)!;
+      assert.deepEqual([season.startDate, season.endDate], expected);
+    }
+    resetLimits();
+    const invalid = await app.inject({ method: "POST", url: "/api/seasons", payload: { name: "Reversed bounds", startDate: "2026-04-02", endDate: "2026-04-01" } });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+  });
+});
+
 test("report derivations retain bootstrap scope and photo policy", async () => {
   const { snapshot: seed } = await import("../src/data/mockData");
   const { buildReports } = await import("../src/data/store/reportDerivations");

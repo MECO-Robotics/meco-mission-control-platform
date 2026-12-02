@@ -839,10 +839,9 @@ export async function registerRoutes(
     }
 
     const currentYear = new Date().toISOString().slice(0, 4);
-    const startDate = parsed.data.startDate ?? `${currentYear}-01-01`;
-    const endDate = parsed.data.endDate ?? `${currentYear}-12-31`;
+    const { startDate = `${currentYear}-01-01`, endDate = `${currentYear}-12-31` } = parsed.data;
 
-    if (startDate > endDate) {
+    if (startDate !== null && endDate !== null && startDate > endDate) {
       return reply.code(400).send({
         message: "Season start date must be on or before the end date.",
       });
