@@ -1,12 +1,12 @@
 import { isActiveInSeason } from "../domain/seasonMembership";
-import { normalizeTaskTargetIds } from "../domain/taskTargets";
+import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
 import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 
@@ -560,6 +560,8 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
     milestones: normalizedMilestones,
     milestoneRequirements: clonedSnapshot.milestoneRequirements,
     qaRequests: clonedSnapshot.qaRequests ?? [],
+    workLogSubmissions: clonedSnapshot.workLogSubmissions ?? clonedSnapshot.workLogs.flatMap((log) =>
+      log.submissionId && log.createdById ? [{ id: log.submissionId, actorId: log.createdById, payloadHash: workLogPayloadHash(log) }] : []),
     workLogs: clonedSnapshot.workLogs.map((workLog) => ({
       ...workLog,
       createdById: workLog.createdById ?? null,
@@ -943,14 +945,13 @@ function resolvePartNumberForNewPartDefinition(
 }
 
 function normalizeTaskTargets(task: Task): Task {
-  const assigneeIds = Array.isArray(task.assigneeIds) ? task.assigneeIds : [];
   return {
     ...task,
     workstreamIds: uniqueIds(task.workstreamIds),
     subsystemIds: uniqueIds(task.subsystemIds),
     mechanismIds: uniqueIds(task.mechanismIds),
     partInstanceIds: uniqueIds(task.partInstanceIds),
-    assigneeIds: uniqueIds(assigneeIds.length > 0 ? assigneeIds : [task.ownerId]),
+    assigneeIds: normalizeTaskAssigneeIds(task.assigneeIds, task.ownerId),
   };
 }
 
@@ -2315,7 +2316,6 @@ export function createMaterialTransaction(
 ) {
   const material = currentSnapshot.materials.find((candidate) => candidate.id === materialId);
   if (!material) return { error: "not-found" as const };
-  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
   const prior = currentSnapshot.materialTransactions.find((transaction) => transaction.materialId === materialId && transaction.operationId === input.operationId);
   const sign = input.movementType === "consumption" || (input.movementType === "adjustment" && input.adjustmentDirection === "decrease") ? -1 : 1;
   const quantityDelta = Number((input.quantity * sign).toFixed(12));
@@ -2324,6 +2324,7 @@ export function createMaterialTransaction(
     const same = prior.movementType === input.movementType && prior.quantityDelta === quantityDelta && prior.reason === input.reason.trim() && prior.taskId === input.taskId && prior.projectId === input.projectId;
     return same ? { material, transaction: prior, replayed: true as const } : { error: "operation-conflict" as const };
   }
+  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
   if (input.taskId && !currentSnapshot.tasks.some((task) => task.id === input.taskId)) return { error: "invalid-reference" as const };
   if (input.projectId && !currentSnapshot.projects.some((project) => project.id === input.projectId)) return { error: "invalid-reference" as const };
   if (material.onHandQuantity === null && quantityDelta < 0) return { error: "unknown-stock" as const };
@@ -4314,6 +4315,23 @@ export function removeMeeting(meetingId: string) {
   return meeting;
 }
 
+function workLogPayloadHash(input: ReadonlyData<WorkLogInput>) {
+  const fields = [input.taskId, input.date, input.hours, [...new Set(input.participantIds)].sort(),
+    input.notes.trim(), input.photoUrl ?? "", input.sourceReference ?? null, input.dateBasis ?? null];
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+// A receipt survives edits and deletion. Return the current record (or null) so a
+// delayed retry cannot overwrite later work or re-create a deleted entry.
+export function replayWorkLogSubmission(actorId: string, submissionId: string, input: WorkLogInput) {
+  const receipt = currentSnapshot.workLogSubmissions?.find((row) => row.id === submissionId && row.actorId === actorId);
+  if (!receipt) return undefined;
+  if (receipt.payloadHash !== workLogPayloadHash(input)) {
+    throw Object.assign(new Error("Submission ID already belongs to another work log payload."), { statusCode: 409 });
+  }
+  return currentSnapshot.workLogs.find((log) => log.submissionId === submissionId && log.createdById === actorId) ?? null;
+}
+
 export function createWorkLog(
   input: WorkLogInput,
   auditContext: AuditMutationContext = {},
@@ -4336,6 +4354,11 @@ export function createWorkLog(
   replaceCurrentSnapshot({
     ...currentSnapshot,
     workLogs: [...currentSnapshot.workLogs, workLog],
+    ...(workLog.submissionId && workLog.createdById ? {
+      workLogSubmissions: [...(currentSnapshot.workLogSubmissions ?? []), {
+        id: workLog.submissionId, actorId: workLog.createdById, payloadHash: workLogPayloadHash(workLog),
+      }],
+    } : {}),
   });
 
   const task = currentSnapshot.tasks.find((candidate) => candidate.id === workLog.taskId);

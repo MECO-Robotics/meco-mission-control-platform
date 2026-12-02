@@ -823,6 +823,7 @@ export interface PlatformSnapshot {
   designIterations: DesignIteration[];
   risks: Risk[];
   workLogs: WorkLog[];
+  workLogSubmissions?: { id: string; actorId: string; payloadHash: string }[];
   meetings: Meeting[];
   events: ScheduleEvent[];
   attendanceRecords: AttendanceRecord[];

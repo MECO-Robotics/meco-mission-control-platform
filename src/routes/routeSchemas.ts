@@ -143,7 +143,6 @@ export const taskSchema = taskFieldsSchema.extend({
   requiresDocumentation: taskFieldsSchema.shape.requiresDocumentation.default(false),
 });
 
-export const taskPatchSchema = taskFieldsSchema.partial();
 export const taskClaimSchema = z.object({
   start: z.boolean().optional().default(false),
 });
@@ -331,6 +330,10 @@ export const taskDependencySchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("derived-readiness"), value: dependencyReadinessStateSchema }).strict(),
   ]) }).strict(),
 ]);
+export const taskPatchSchema = taskFieldsSchema.partial().extend({
+  expected: z.record(z.string(), z.unknown()).optional(),
+  dependencyEdit: z.object({ before: z.array(taskDependencySchema), after: z.array(taskDependencySchema) }).strict().optional(),
+});
 export const taskDependencyPatchSchema = z.object({
   ...taskDependencyFields,
   kind: z.enum(["task", "milestone", "part-instance"]),
