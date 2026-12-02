@@ -126,3 +126,28 @@ test("conditional task edits merge separate fields, replay once and reject confl
     assert.equal(getSnapshot(), afterTitle);
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });
+
+test("a guarded retry recognizes canonical target, parent and assignment arrays", async () => {
+  await withIntegrationApp(async ({ app }) => {
+    const task = getSnapshot().tasks.find(item => item.status !== "complete" && item.ownerId && item.subsystemIds.length)!;
+    const extraSubsystem = getSnapshot().subsystems.find(item => item.projectId === task.projectId && !task.subsystemIds.includes(item.id))!;
+    const payload = { subsystemIds: [extraSubsystem.id, extraSubsystem.id], expected: { subsystemIds: task.subsystemIds } };
+    const patch = (command: object) => app.inject({ method: "PATCH", url: `/api/tasks/${task.id}`, payload: command });
+    const first = await patch(payload);
+    assert.equal(first.statusCode, 200, first.body);
+    const canonical = first.json().item.subsystemIds;
+    assert.equal(canonical[0], extraSubsystem.id);
+    assert.equal(canonical.filter((id: string) => id === extraSubsystem.id).length, 1);
+    const published = getSnapshot();
+    assert.equal((await patch(payload)).statusCode, 200);
+    assert.equal(getSnapshot(), published);
+
+    const ids = task.assigneeIds;
+    const change = { assigneeIds: [task.ownerId!, task.ownerId!], expected: { assigneeIds: ids } };
+    assert.equal((await patch(change)).statusCode, 200);
+    const afterAssign = getSnapshot();
+    assert.equal((await patch(change)).statusCode, 200);
+    assert.equal((await patch({ assigneeIds: [], expected: { assigneeIds: ids } })).statusCode, 200);
+    assert.equal(getSnapshot(), afterAssign);
+  }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
+});

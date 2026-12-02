@@ -1,5 +1,5 @@
 import { isActiveInSeason } from "../domain/seasonMembership";
-import { normalizeTaskTargetIds } from "../domain/taskTargets";
+import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
 import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { uniqueIds } from "../domain/ids";
@@ -945,14 +945,13 @@ function resolvePartNumberForNewPartDefinition(
 }
 
 function normalizeTaskTargets(task: Task): Task {
-  const assigneeIds = Array.isArray(task.assigneeIds) ? task.assigneeIds : [];
   return {
     ...task,
     workstreamIds: uniqueIds(task.workstreamIds),
     subsystemIds: uniqueIds(task.subsystemIds),
     mechanismIds: uniqueIds(task.mechanismIds),
     partInstanceIds: uniqueIds(task.partInstanceIds),
-    assigneeIds: uniqueIds(assigneeIds.length > 0 ? assigneeIds : [task.ownerId]),
+    assigneeIds: normalizeTaskAssigneeIds(task.assigneeIds, task.ownerId),
   };
 }
 

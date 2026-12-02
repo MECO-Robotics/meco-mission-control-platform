@@ -22,6 +22,10 @@ export const taskRecordTargetsSchema = taskTargetsSchema.loose().extend({
 );
 
 
+export function normalizeTaskAssigneeIds(ids: readonly string[] | undefined, ownerId: string | null) {
+  return uniqueIds(ids?.length ? ids : [ownerId]);
+}
+
 export function normalizeTaskTargetIds(
   snapshot: SnapshotView,
   input: Partial<ReadonlyData<TaskTargets>>,
