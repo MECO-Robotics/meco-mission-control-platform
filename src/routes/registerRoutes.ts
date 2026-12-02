@@ -2128,7 +2128,7 @@ export async function registerRoutes(
       projectId,
       ...targetIds,
       assigneeIds: uniqueIds(parsed.data.assigneeIds ?? []),
-      startDate: parsed.data.startDate ?? parsed.data.dueDate,
+      startDate: parsed.data.startDate === undefined ? parsed.data.dueDate : parsed.data.startDate,
       requiresDocumentation: parsed.data.requiresDocumentation ?? false,
     };
 

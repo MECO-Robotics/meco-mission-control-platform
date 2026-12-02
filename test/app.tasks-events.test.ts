@@ -501,3 +501,29 @@ test("task reassign preserves collaborators and removes stale owner assignees", 
     assert.deepEqual(unassignBody.item.assigneeIds, []);
   });
 });
+
+test("task start and meeting calendar dates default on omission and retain explicit null", async () => {
+  await withIntegrationApp(async ({ app, resetLimits }) => {
+    const task = await app.inject({ method: "POST", url: "/api/tasks", payload: {
+      title: "Unknown start", summary: "Known deadline only", subsystemIds: ["drive"], projectId: "project-robot-2026", workTypeId: "robot:design",
+      ownerId: "ava", mentorId: "marco", startDate: null, dueDate: "2027-06-01", priority: "medium", status: "not-started", estimatedHours: 1,
+    } });
+    assert.equal(task.statusCode, 201, task.body);
+    assert.equal(task.json().item.startDate, null);
+    assert.equal(task.json().item.dueDate, "2027-06-01");
+    const startAt = "2027-06-01T12:00:00Z";
+    for (const [fields, expected] of [[{}, "2027-06-01"], [{ date: null }, null]] as const) {
+      resetLimits();
+      const response = await app.inject({ method: "POST", url: "/api/meetings", payload: { title: "Calendar date", startAt, ...fields } });
+      assert.equal(response.statusCode, 201, response.body);
+      assert.equal(response.json().item.date, expected);
+      const url = `/api/meetings/${response.json().item.id}`;
+      const cleared = await app.inject({ method: "PATCH", url, payload: { date: null } });
+      assert.equal(cleared.statusCode, 200, cleared.body);
+      assert.equal(cleared.json().item.date, null);
+      const renamed = await app.inject({ method: "PATCH", url, payload: { title: "Renamed meeting" } });
+      assert.equal(renamed.statusCode, 200, renamed.body);
+      assert.equal(renamed.json().item.date, null);
+    }
+  }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
+});
