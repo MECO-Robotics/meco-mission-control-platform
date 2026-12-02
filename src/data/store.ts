@@ -2317,7 +2317,6 @@ export function createMaterialTransaction(
 ) {
   const material = currentSnapshot.materials.find((candidate) => candidate.id === materialId);
   if (!material) return { error: "not-found" as const };
-  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
   const prior = currentSnapshot.materialTransactions.find((transaction) => transaction.materialId === materialId && transaction.operationId === input.operationId);
   const sign = input.movementType === "consumption" || (input.movementType === "adjustment" && input.adjustmentDirection === "decrease") ? -1 : 1;
   const quantityDelta = Number((input.quantity * sign).toFixed(12));
@@ -2326,6 +2325,7 @@ export function createMaterialTransaction(
     const same = prior.movementType === input.movementType && prior.quantityDelta === quantityDelta && prior.reason === input.reason.trim() && prior.taskId === input.taskId && prior.projectId === input.projectId;
     return same ? { material, transaction: prior, replayed: true as const } : { error: "operation-conflict" as const };
   }
+  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
   if (input.taskId && !currentSnapshot.tasks.some((task) => task.id === input.taskId)) return { error: "invalid-reference" as const };
   if (input.projectId && !currentSnapshot.projects.some((project) => project.id === input.projectId)) return { error: "invalid-reference" as const };
   if (material.onHandQuantity === null && quantityDelta < 0) return { error: "unknown-stock" as const };
