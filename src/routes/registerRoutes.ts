@@ -35,6 +35,7 @@ import {
   createTaskDependency,
   createTestResult,
   createWorkLog,
+  replayWorkLogSubmission,
   reconstructMissingWorkLogCoverage,
   createWorkstream,
   findMilestone,
@@ -1451,16 +1452,8 @@ export async function registerRoutes(
     if (parsed.data.submissionId) {
       if (parsed.data.recordType !== "recorded") return reply.code(400).send({ message: "Submission IDs apply to recorded work." });
       if (!actorId) return reply.code(403).send({ message: "A linked member is required for an identified submission." });
-      const existing = getSnapshot().workLogs.find((entry) => entry.submissionId === parsed.data.submissionId && entry.createdById === actorId);
-      if (existing) {
-        const samePayload = existing.taskId === parsed.data.taskId && existing.date === parsed.data.date &&
-          existing.hours === parsed.data.hours && existing.notes === parsed.data.notes &&
-          (existing.photoUrl ?? "") === parsed.data.photoUrl && existing.sourceReference === parsed.data.sourceReference &&
-          existing.dateBasis === parsed.data.dateBasis && existing.participantIds.length === participantIds.length &&
-          participantIds.every(id => existing.participantIds.includes(id));
-        if (!samePayload) return reply.code(409).send({ message: "Submission ID already belongs to another work log payload." });
-        return reply.code(200).send({ item: existing });
-      }
+      const replay = replayWorkLogSubmission(actorId, parsed.data.submissionId, parsed.data);
+      if (replay !== undefined) return reply.code(200).send({ item: replay, replayed: true });
     }
     const validationError = validateWorkLogLinks(parsed.data);
     if (validationError) {

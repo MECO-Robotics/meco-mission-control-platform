@@ -6,7 +6,7 @@ import { uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 
@@ -560,6 +560,8 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
     milestones: normalizedMilestones,
     milestoneRequirements: clonedSnapshot.milestoneRequirements,
     qaRequests: clonedSnapshot.qaRequests ?? [],
+    workLogSubmissions: clonedSnapshot.workLogSubmissions ?? clonedSnapshot.workLogs.flatMap((log) =>
+      log.submissionId && log.createdById ? [{ id: log.submissionId, actorId: log.createdById, payloadHash: workLogPayloadHash(log) }] : []),
     workLogs: clonedSnapshot.workLogs.map((workLog) => ({
       ...workLog,
       createdById: workLog.createdById ?? null,
@@ -4314,6 +4316,23 @@ export function removeMeeting(meetingId: string) {
   return meeting;
 }
 
+function workLogPayloadHash(input: ReadonlyData<WorkLogInput>) {
+  const fields = [input.taskId, input.date, input.hours, [...new Set(input.participantIds)].sort(),
+    input.notes.trim(), input.photoUrl ?? "", input.sourceReference ?? null, input.dateBasis ?? null];
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+// A receipt survives edits and deletion. Return the current record (or null) so a
+// delayed retry cannot overwrite later work or re-create a deleted entry.
+export function replayWorkLogSubmission(actorId: string, submissionId: string, input: WorkLogInput) {
+  const receipt = currentSnapshot.workLogSubmissions?.find((row) => row.id === submissionId && row.actorId === actorId);
+  if (!receipt) return undefined;
+  if (receipt.payloadHash !== workLogPayloadHash(input)) {
+    throw Object.assign(new Error("Submission ID already belongs to another work log payload."), { statusCode: 409 });
+  }
+  return currentSnapshot.workLogs.find((log) => log.submissionId === submissionId && log.createdById === actorId) ?? null;
+}
+
 export function createWorkLog(
   input: WorkLogInput,
   auditContext: AuditMutationContext = {},
@@ -4336,6 +4355,11 @@ export function createWorkLog(
   replaceCurrentSnapshot({
     ...currentSnapshot,
     workLogs: [...currentSnapshot.workLogs, workLog],
+    ...(workLog.submissionId && workLog.createdById ? {
+      workLogSubmissions: [...(currentSnapshot.workLogSubmissions ?? []), {
+        id: workLog.submissionId, actorId: workLog.createdById, payloadHash: workLogPayloadHash(workLog),
+      }],
+    } : {}),
   });
 
   const task = currentSnapshot.tasks.find((candidate) => candidate.id === workLog.taskId);
