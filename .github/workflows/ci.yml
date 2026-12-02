@@ -14,34 +14,6 @@ on:
       - staging
       - "staging/**"
       - main
-    paths:
-      - "AGENTS.md"
-      - "CONTRIBUTING.md"
-      - "README.md"
-      - ".nvmrc"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
-      - ".editorconfig"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/deploy-vps.yml"
-      - ".github/workflows/publish-bootstrap-contract.yml"
-      - ".gitignore"
-      - ".dockerignore"
-      - ".nvmrc"
-      - "Dockerfile"
-      - "docker-compose.prod.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "prisma/**"
-      - "prisma.config.ts"
-      - "contracts/**"
-      - "deploy/**"
-      - "docs/**"
-      - "scripts/**"
-      - "src/**"
-      - "test/**"
-      - "tsconfig.json"
-      - "tsconfig.test.json"
-      - ".env.production.example"
 
 permissions:
   contents: read
