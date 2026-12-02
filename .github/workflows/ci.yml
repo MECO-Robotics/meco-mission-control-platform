@@ -131,6 +131,16 @@ jobs:
           cp .env.production.example .env.production
           docker compose --env-file .env.production.example -f docker-compose.prod.yml config > snapshot/docker-compose.rendered.yml
 
+      - name: Verify the production app reaches its health check
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file .env.production.example -f docker-compose.prod.yml)
+          if ! "${compose[@]}" up --build --wait --wait-timeout 90; then
+            "${compose[@]}" logs app
+            exit 1
+          fi
+
       - name: Build sanitized production-like snapshot
         shell: bash
         run: |
@@ -147,6 +157,7 @@ jobs:
               'npm run verify',
               'npx prisma validate',
               'docker compose --env-file .env.production.example -f docker-compose.prod.yml config',
+              'production app and PostgreSQL health checks',
             ],
             artifacts: [
               'dist/**',
