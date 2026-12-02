@@ -591,8 +591,16 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
   }));
 }
 
-function ownSnapshot(snapshot: PlatformSnapshot): PlatformSnapshot {
-  const owned = structuredClone(snapshot);
+function ownSnapshot(snapshot: PlatformSnapshot, previous?: PlatformSnapshot): PlatformSnapshot {
+  // Only reuse roots from our deeply frozen publication. New input, even when
+  // externally frozen, must still be detached and validated before publication.
+  const changes = { ...snapshot };
+  if (previous) {
+    for (const key of Object.keys(changes) as (keyof PlatformSnapshot)[]) {
+      if (changes[key] === previous[key]) delete changes[key];
+    }
+  }
+  const owned = structuredClone(changes);
   const ancestors = new WeakSet<object>();
   const freeze = (value: unknown): void => {
     if (value === null || value === undefined || typeof value === "string" || typeof value === "boolean") {
@@ -619,7 +627,7 @@ function ownSnapshot(snapshot: PlatformSnapshot): PlatformSnapshot {
     ancestors.delete(value);
   };
   freeze(owned);
-  return owned;
+  return Object.freeze({ ...snapshot, ...owned });
 }
 
 interface SnapshotState {
@@ -700,8 +708,10 @@ function replaceCurrentSnapshot(snapshot: PlatformSnapshot) {
   if (state === activeOwner().global && activeOwner().durable) {
     throw new Error("Durable platform mutations require a request transaction.");
   }
-  assertCompletedTaskDependenciesDoNotBecomeUnresolved(state.current, snapshot);
-  state.current = ownSnapshot(deriveTaskSummaries(snapshot));
+  const previous = state.current;
+  assertCompletedTaskDependenciesDoNotBecomeUnresolved(previous, snapshot);
+  const summariesUnchanged = snapshot.tasks === previous.tasks && snapshot.workLogs === previous.workLogs && snapshot.risks === previous.risks;
+  state.current = ownSnapshot(summariesUnchanged ? snapshot : deriveTaskSummaries(snapshot), previous);
   if (state.mutation) {
     state.mutation.dirty = true;
   }

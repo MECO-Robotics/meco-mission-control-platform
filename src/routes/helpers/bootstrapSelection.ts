@@ -126,6 +126,14 @@ export function buildBootstrapResponse(
   const scopedArtifacts = snapshot.artifacts.filter((artifact) =>
     activeProjectIds.has(artifact.projectId),
   );
+  const tasksByPartInstance = new Map<string, ReadonlyData<Task>[]>();
+  for (const task of snapshot.tasks) {
+    for (const id of task.partInstanceIds) {
+      const related = tasksByPartInstance.get(id);
+      if (related) related.push(task);
+      else tasksByPartInstance.set(id, [task]);
+    }
+  }
   const scopedPartInstances = snapshot.partInstances
     .filter(
       (partInstance) =>
@@ -134,7 +142,7 @@ export function buildBootstrapResponse(
     )
     .map((partInstance) => ({
       ...normalizePmCadProvenance(partInstance),
-      readinessStatus: derivePartInstanceReadiness(partInstance, snapshot),
+      readinessStatus: derivePartInstanceReadiness(partInstance, snapshot, tasksByPartInstance.get(partInstance.id) ?? []),
     }));
   const scopedPartInstanceIds = new Set(
     scopedPartInstances.map((partInstance) => partInstance.id),

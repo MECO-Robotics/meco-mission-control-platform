@@ -675,6 +675,9 @@ export async function registerRoutes(
     });
   });
 
+  // A single entry bounds memory across arbitrary scopes. Snapshot identity
+  // changes on publication and distinguishes each interactive tutorial owner.
+  let lastBootstrap: { snapshot: ReturnType<typeof getSnapshot>; scope: string; body: Buffer } | undefined;
   app.get("/api/bootstrap", async (request, reply) => {
     const selection = readBootstrapSelection(request.query);
     if (!allowDemoBootstrapRequest(request, reply, selection)) {
@@ -685,6 +688,10 @@ export async function registerRoutes(
     const isPublicDemoBootstrap = session?.isPublicDemo === true ||
       (!session && (isAuthEnabled() || selection.seasonId === PUBLIC_DEMO_SEASON_ID));
     const snapshot = isPublicDemoBootstrap ? createTutorialSnapshot() : getSnapshot();
+    const scope = JSON.stringify(selection);
+    if (!isPublicDemoBootstrap && lastBootstrap?.snapshot === snapshot && lastBootstrap.scope === scope) {
+      return reply.type("application/json; charset=utf-8").send(lastBootstrap.body);
+    }
     const selectedBootstrap = buildBootstrapResponse(snapshot, selection);
     const responseBootstrap = isPublicDemoBootstrap
       ? sanitizePublicDemoBootstrap(selectedBootstrap)
@@ -698,7 +705,10 @@ export async function registerRoutes(
       });
     }
 
-    return bootstrapPayload.data;
+    if (isPublicDemoBootstrap) return bootstrapPayload.data;
+    const body = Buffer.from(JSON.stringify(bootstrapPayload.data));
+    lastBootstrap = { snapshot, scope, body };
+    return reply.type("application/json; charset=utf-8").send(body);
   });
 
   app.get("/api/audit/export", async (request, reply) => {
