@@ -118,7 +118,7 @@ Retention policy:
 
 ## Work Logs And Meetings
 
-- `POST /api/work-logs`: create a work log. Any internal user may create; the authenticated member is recorded as `createdById` when a matching roster profile exists.
+- `POST /api/work-logs`: create a work log. Any internal user may create; the authenticated member is recorded as `createdById` when a matching roster profile exists. For recorded work, a linked member may send a stable `submissionId`. An identical retry returns 200 with `replayed: true` and the current `item`, or `item: null` if it was deleted. Reusing that ID with a different original payload returns 409. The server retains the actor, submission ID, and original payload digest for the lifetime of that workspace snapshot, including after deleting the log. Tutorial workspaces have separate receipts. Bootstrap omits this internal collection.
 - `PATCH /api/work-logs/:workLogId`: update a work log. Requires mentor or admin; leads are excluded.
 - `DELETE /api/work-logs/:workLogId`: delete a work log. Requires mentor or admin; leads are excluded.
 - `GET /api/meetings`: list meeting-focused workflow data.

@@ -4703,6 +4703,369 @@
         },
         "requiresDocumentation": {
           "type": "boolean"
+        },
+        "expected": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "dependencyEdit": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "task"
+                      },
+                      "requiredState": {
+                        "type": "string",
+                        "enum": [
+                          "not-started",
+                          "in-progress",
+                          "waiting-for-qa",
+                          "complete"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredState"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "milestone"
+                      },
+                      "requiredState": {
+                        "type": "string",
+                        "enum": [
+                          "not-ready",
+                          "blocked",
+                          "qa",
+                          "ready"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredState"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "part-instance"
+                      },
+                      "requiredCondition": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "physical-location"
+                              },
+                              "value": {
+                                "type": "string",
+                                "enum": [
+                                  "stock",
+                                  "installed",
+                                  "repair",
+                                  "retired",
+                                  "lost",
+                                  "unlocated"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "derived-readiness"
+                              },
+                              "value": {
+                                "type": "string",
+                                "enum": [
+                                  "not-ready",
+                                  "blocked",
+                                  "qa",
+                                  "ready"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredCondition"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "after": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "task"
+                      },
+                      "requiredState": {
+                        "type": "string",
+                        "enum": [
+                          "not-started",
+                          "in-progress",
+                          "waiting-for-qa",
+                          "complete"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredState"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "milestone"
+                      },
+                      "requiredState": {
+                        "type": "string",
+                        "enum": [
+                          "not-ready",
+                          "blocked",
+                          "qa",
+                          "ready"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredState"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "refId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dependencyType": {
+                        "type": "string",
+                        "enum": [
+                          "hard",
+                          "soft"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "part-instance"
+                      },
+                      "requiredCondition": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "physical-location"
+                              },
+                              "value": {
+                                "type": "string",
+                                "enum": [
+                                  "stock",
+                                  "installed",
+                                  "repair",
+                                  "retired",
+                                  "lost",
+                                  "unlocated"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "derived-readiness"
+                              },
+                              "value": {
+                                "type": "string",
+                                "enum": [
+                                  "not-ready",
+                                  "blocked",
+                                  "qa",
+                                  "ready"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "refId",
+                      "dependencyType",
+                      "kind",
+                      "requiredCondition"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

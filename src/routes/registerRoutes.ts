@@ -1,3 +1,4 @@
+import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
 import { FastifyInstance, type FastifyRequest } from "fastify";
@@ -35,6 +36,7 @@ import {
   createTaskDependency,
   createTestResult,
   createWorkLog,
+  replayWorkLogSubmission,
   reconstructMissingWorkLogCoverage,
   createWorkstream,
   findMilestone,
@@ -1451,16 +1453,8 @@ export async function registerRoutes(
     if (parsed.data.submissionId) {
       if (parsed.data.recordType !== "recorded") return reply.code(400).send({ message: "Submission IDs apply to recorded work." });
       if (!actorId) return reply.code(403).send({ message: "A linked member is required for an identified submission." });
-      const existing = getSnapshot().workLogs.find((entry) => entry.submissionId === parsed.data.submissionId && entry.createdById === actorId);
-      if (existing) {
-        const samePayload = existing.taskId === parsed.data.taskId && existing.date === parsed.data.date &&
-          existing.hours === parsed.data.hours && existing.notes === parsed.data.notes &&
-          (existing.photoUrl ?? "") === parsed.data.photoUrl && existing.sourceReference === parsed.data.sourceReference &&
-          existing.dateBasis === parsed.data.dateBasis && existing.participantIds.length === participantIds.length &&
-          participantIds.every(id => existing.participantIds.includes(id));
-        if (!samePayload) return reply.code(409).send({ message: "Submission ID already belongs to another work log payload." });
-        return reply.code(200).send({ item: existing });
-      }
+      const replay = replayWorkLogSubmission(actorId, parsed.data.submissionId, parsed.data);
+      if (replay !== undefined) return reply.code(200).send({ item: replay, replayed: true });
     }
     const validationError = validateWorkLogLinks(parsed.data);
     if (validationError) {
@@ -2339,25 +2333,22 @@ export async function registerRoutes(
         });
       }
 
-      const targetIds = normalizeTaskTargets(parsed.data, currentTask);
-      const nextProjectId = resolveProjectId({
-        projectId: parsed.data.projectId,
-        subsystemId: targetIds.subsystemIds[0],
-      }) ?? currentTask.projectId;
-      const updatedTask = updateTask(request.params.taskId, {
-        ...parsed.data,
-        projectId: nextProjectId,
-        ...targetIds,
-      }, buildTaskAuditContext(request));
-      return {
-        item: updatedTask
-          ? {
-              ...updatedTask,
-              isBlocked: Boolean(updatedTask.isBlocked),
-              isWaitingOnDependency: isTaskWaitingOnDependencies(updatedTask, getSnapshot()),
-            }
-          : updatedTask,
-      };
+      const { expected, dependencyEdit, ...fields } = parsed.data;
+      const patch = pendingTaskFields(currentTask, fields, expected);
+      const audit = buildTaskAuditContext(request);
+      // Remove obsolete blockers before completing a task; reopen an already complete task before adding blockers.
+      if (dependencyEdit && currentTask.status !== "complete") {
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+      }
+      if (Object.keys(patch).length) {
+        const targets = normalizeTaskTargets(patch, currentTask);
+        const projectId = patch.projectId ?? (!expected && patch.subsystemIds?.length ? resolveProjectId({ subsystemId: targets.subsystemIds[0] }) : currentTask.projectId);
+        updateTask(currentTask.id, { ...patch, projectId: projectId ?? currentTask.projectId, ...targets }, audit);
+      }
+      if (dependencyEdit && currentTask.status === "complete") {
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+      }
+      return { item: buildTaskActionItem(currentTask.id) };
     },
   );
 

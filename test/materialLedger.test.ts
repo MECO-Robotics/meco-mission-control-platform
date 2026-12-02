@@ -43,12 +43,17 @@ test("material routes record idempotent stock movements and reject direct balanc
     assert.equal(consumption.json().item.onHandQuantity, initialQuantity + 3);
 
     resetLimits();
+    const reclassify = await app.inject({ method: "PATCH", url: `/api/materials/${material.id}`, payload: { category: "tool" } });
+    assert.equal(reclassify.statusCode, 200, reclassify.body);
     const replay = await app.inject({
       method: "POST", url: `/api/materials/${material.id}/transactions`,
       payload: { operationId: "ledger-route-consumption", movementType: "consumption", quantity: 2, reason: "Build use" },
     });
     assert.equal(replay.statusCode, 200, replay.body);
     assert.equal(replay.json().replayed, true);
+    const newConsumption = await app.inject({ method: "POST", url: `/api/materials/${material.id}/transactions`,
+      payload: { operationId: "new-tool-consumption", movementType: "consumption", quantity: 2, reason: "Build use" } });
+    assert.equal(newConsumption.statusCode, 400);
 
     resetLimits();
     const directEdit = await app.inject({ method: "PATCH", url: `/api/materials/${material.id}`, payload: { onHandQuantity: 99 } });
