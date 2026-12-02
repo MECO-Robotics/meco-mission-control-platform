@@ -22,6 +22,7 @@ COPY prisma ./prisma
 COPY prisma.config.ts ./
 COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
 RUN npm ci
+COPY --from=build /app/node_modules/.prisma/client ./node_modules/.prisma/client
 COPY --chown=node:node --from=build /app/dist ./dist
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
