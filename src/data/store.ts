@@ -4189,7 +4189,7 @@ export function createMeeting(input: MeetingInput) {
       meetingType: input.meetingType ?? "general",
       seasonId,
       projectIds,
-      date: input.date ?? null,
+      date: input.date,
       ...(input.dateLabel ? { dateLabel: input.dateLabel } : {}),
       startAt: input.startAt,
       endAt: input.endAt ?? null,
@@ -4242,7 +4242,7 @@ export function updateMeeting(meetingId: string, input: Partial<MeetingInput>) {
       ...input,
       seasonId,
       projectIds,
-      date: input.date === undefined ? currentMeeting.date ?? null : input.date,
+      date: input.date === undefined ? currentMeeting.date : input.date,
       dateLabel: input.dateLabel === undefined ? currentMeeting.dateLabel : input.dateLabel,
       startAt,
       endAt:

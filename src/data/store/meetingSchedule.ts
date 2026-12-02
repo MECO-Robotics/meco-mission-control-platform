@@ -13,7 +13,7 @@ export function normalizeMeetingSchedule(meeting: Meeting, fallbackSeasonId: str
     meetingType: meeting.meetingType ?? "general",
     seasonId: meeting.seasonId ?? fallbackSeasonId,
     projectIds: uniqueIds(meeting.projectIds ?? []),
-    date: meeting.date ?? (meeting.startAt ? meeting.startAt.slice(0, 10) : null),
+    date: meeting.date === undefined ? meeting.startAt?.slice(0, 10) ?? null : meeting.date,
     startAt: meeting.startAt,
     endAt: meeting.endAt ?? null,
     location: meeting.location ?? "",
