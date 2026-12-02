@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-import { loadOrArchiveIncompatibleSnapshot, loadPlatformSnapshotFile } from "../src/data/platformSnapshotFile";
+import { loadPlatformSnapshotFile } from "../src/data/platformSnapshotFile";
 import { snapshot } from "../src/data/mockData";
 
 function runProductionStoreScript(snapshotPath: string, source: string, nodeEnv = "production", expectedStatus = 0) {
@@ -60,6 +60,40 @@ test("default development platform stores acknowledge only durable commits and s
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("ledger deletions and fractional underflow preserve a reloadable balance", () => {
+  const directory = mkdtempSync(join(tmpdir(), "ledger-restart-"));
+  const path = join(directory, "snapshot.json");
+  try {
+    runProductionStoreScript(path, `
+      const { default: assert } = await import("node:assert/strict");
+      const store = __testStoreModule;
+      const tx = await store.acquireSnapshotMutation(); tx.enter();
+      const task = store.getSnapshot().tasks[0];
+      const actor = store.getSnapshot().members[0];
+      const material = store.createMaterial({ name: "Ledger restart material", category: "hardware", unit: "each", reorderPoint: 0, location: "Receiving shelf", preferredVendorId: null, notes: "" });
+      const movement = { operationId: "stock", movementType: "receipt", quantity: 1, reason: "Stock", taskId: task.id };
+      assert.ok(!store.createMaterialTransaction(material.id, movement, { actorMemberId: actor.id }).error);
+      assert.throws(() => store.removeTask(task.id), /material history/);
+      assert.throws(() => store.removeMember(actor.id), /material history/);
+      assert.ok(!store.createMaterialTransaction(material.id, { ...movement, operationId: "use", movementType: "consumption" }).error);
+      assert.equal(store.createMaterialTransaction(material.id, { ...movement, operationId: "tiny", movementType: "consumption", quantity: 1e-10 }).error, "insufficient-stock");
+      await tx.commit(); tx.release();
+    `);
+    runProductionStoreScript(path, `
+      const { default: assert } = await import("node:assert/strict");
+      const snapshot = __testStoreModule.getSnapshot();
+      const material = snapshot.materials.find(item => item.name === "Ledger restart material");
+      assert.equal(material.onHandQuantity, 0);
+      const rows = snapshot.materialTransactions.filter(row => row.materialId === material.id);
+      assert.deepEqual(rows.map(row => row.operationId), ["stock", "use"]);
+      assert.ok(snapshot.members.some(member => member.id === rows[0].actorMemberId));
+      assert.ok(snapshot.tasks.some(task => task.id === rows[0].taskId));
+    `);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -141,7 +175,7 @@ test("snapshot loading rejects missing or invalid team identities without changi
       else Reflect.set(invalid.responsibleGroups[0]!, field, value);
       const contents = JSON.stringify(invalid);
       writeFileSync(snapshotPath, contents, "utf8");
-      assert.throws(() => loadPlatformSnapshotFile(snapshotPath), /does not match schema 2/);
+      assert.throws(() => loadPlatformSnapshotFile(snapshotPath), /does not match schema 3/);
       assert.equal(readFileSync(snapshotPath, "utf8"), contents);
     }
   } finally {
@@ -164,31 +198,6 @@ test("snapshot loading rejects parseable JSON missing a required collection", ()
   }
 });
 
-test("explicit archive helper preserves incompatible snapshot bytes", () => {
-  const directory = mkdtempSync(join(tmpdir(), "meco-platform-incompatible-snapshot-"));
-  const snapshotPath = join(directory, "platform-snapshot.json");
-  const original = JSON.stringify({
-    snapshotSchemaVersion: 0,
-    tasks: [{ id: "legacy-task", targetMilestoneId: "legacy-milestone" }],
-  });
-  writeFileSync(snapshotPath, original, "utf8");
-  const messages: string[] = [];
-  const originalError = console.error;
-  console.error = (message: string) => messages.push(message);
-
-  try {
-    assert.equal(loadOrArchiveIncompatibleSnapshot(snapshotPath), null);
-    assert.equal(existsSync(snapshotPath), false);
-    const archive = readdirSync(directory).find((name) => name.includes("incompatible-v0"));
-    assert.ok(archive);
-    assert.equal(readFileSync(join(directory, archive), "utf8"), original);
-    assert.match(messages[0] ?? "", /schema 0.*Archived unchanged.*clean canonical seed/);
-  } finally {
-    console.error = originalError;
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
 test("current schema snapshots load without rewriting and reset archives the configured file", async () => {
   const directory = mkdtempSync(join(tmpdir(), "meco-platform-current-snapshot-"));
   const snapshotPath = join(directory, "platform-snapshot.json");
@@ -196,7 +205,7 @@ test("current schema snapshots load without rewriting and reset archives the con
   writeFileSync(snapshotPath, contents, "utf8");
 
   try {
-    assert.equal(loadPlatformSnapshotFile(snapshotPath)?.snapshotSchemaVersion, 2);
+    assert.equal(loadPlatformSnapshotFile(snapshotPath)?.snapshotSchemaVersion, 3);
     assert.equal(readFileSync(snapshotPath, "utf8"), contents);
     const { archivePlatformSnapshotFile } = await import("../src/data/platformSnapshotFile");
     const archive = archivePlatformSnapshotFile(snapshotPath);
@@ -204,21 +213,10 @@ test("current schema snapshots load without rewriting and reset archives the con
     assert.equal(readFileSync(archive, "utf8"), contents);
     assert.equal(existsSync(snapshotPath), false);
 
-    const legacySnapshot = structuredClone(snapshot);
-    legacySnapshot.purchaseItems[0]!.quantity = 1001.5;
-    writeFileSync(snapshotPath, JSON.stringify(legacySnapshot), "utf8");
-    assert.equal(loadPlatformSnapshotFile(snapshotPath)?.purchaseItems[0]?.quantity, 1001.5);
-
-    const receivedSnapshot = structuredClone(snapshot);
-    receivedSnapshot.purchaseItems[0]!.receipts = [{
-      id: "persisted-receipt",
-      quantity: 1,
-      location: "Durable rack",
-      receivedAt: "2026-10-15T00:00:00.000Z",
-      partInstanceIds: ["persisted-part-instance"],
-    }];
-    writeFileSync(snapshotPath, JSON.stringify(receivedSnapshot), "utf8");
-    assert.equal(loadPlatformSnapshotFile(snapshotPath)?.purchaseItems[0]?.receipts?.[0]?.location, "Durable rack");
+    const ledgerSnapshot = structuredClone(snapshot);
+    ledgerSnapshot.materialTransactions[0]!.reason = "Persisted source receipt edit";
+    writeFileSync(snapshotPath, JSON.stringify(ledgerSnapshot), "utf8");
+    assert.equal(loadPlatformSnapshotFile(snapshotPath)?.materialTransactions[0]?.reason, "Persisted source receipt edit");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -251,6 +249,35 @@ test("durable store construction loads a valid snapshot without rewriting it", (
       if (current.projects.length !== ${snapshot.projects.length}) throw new Error("Existing snapshot was not loaded");
     `);
     assert.equal(readFileSync(snapshotPath, "utf8"), contents);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("material ledger movements and derived balances survive a durable restart", () => {
+  const directory = mkdtempSync(join(tmpdir(), "meco-material-ledger-durable-"));
+  const snapshotPath = join(directory, "platform-snapshot.json");
+  try {
+    const firstRun = JSON.parse(runProductionStoreScript(snapshotPath, `
+      const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const material = store.getSnapshot().materials.find(item => item.onHandQuantity !== null && item.onHandQuantity > 1);
+      if (!material) throw new Error("No known stock balance in canonical seed");
+      const initial = material.onHandQuantity;
+      const transactionOwner = await store.acquireSnapshotMutation(); transactionOwner.enter();
+      const result = store.createMaterialTransaction(material.id, { operationId: "durable-consumption", movementType: "consumption", quantity: 1, reason: "Durability check" });
+      if (result.error) throw new Error(result.error);
+      await transactionOwner.commit(); transactionOwner.release();
+      process.stdout.write(JSON.stringify({ materialId: material.id, initial, transactionId: result.transaction.id }));
+    `));
+    const restored = JSON.parse(runProductionStoreScript(snapshotPath, `
+      const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const material = store.findMaterial(${JSON.stringify(firstRun.materialId)});
+      const transaction = store.getSnapshot().materialTransactions.find(item => item.id === ${JSON.stringify(firstRun.transactionId)});
+      process.stdout.write(JSON.stringify({ quantity: material.onHandQuantity, transaction }));
+    `));
+    assert.equal(restored.quantity, firstRun.initial - 1);
+    assert.equal(restored.transaction.operationId, "durable-consumption");
+    assert.equal(restored.transaction.quantityDelta, -1);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -6,10 +6,45 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "season",
+              "offseason",
+              "initiative"
+            ]
+          },
+          "startDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "name",
+          "type",
+          "startDate",
+          "endDate"
+        ],
+        "additionalProperties": false
       }
     },
     "projects": {
@@ -192,10 +227,34 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "isArchived": {
+            "type": "boolean"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "description",
+          "isArchived"
+        ],
+        "additionalProperties": false
       }
     },
     "vendors": {
@@ -235,12 +294,59 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "student",
+              "lead",
+              "mentor",
+              "admin",
+              "external",
+              "unknown"
+            ]
+          },
+          "seasonId": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "elevated": {
+            "type": "boolean"
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "activeSeasonIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plannedWeeklyAttendanceHours": {
+            "type": "number"
+          },
+          "plannedAttendanceDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plannedAttendanceNotes": {
+            "type": "string"
           }
         },
         "required": [
-          "id"
+          "id",
+          "name",
+          "role",
+          "seasonId"
         ],
-        "additionalProperties": {}
+        "additionalProperties": false
       }
     },
     "subsystems": {
@@ -421,6 +527,7 @@
               "electronics",
               "hardware",
               "consumable",
+              "tool",
               "other"
             ]
           },
@@ -428,10 +535,16 @@
             "type": "string"
           },
           "onHandQuantity": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "reorderPoint": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "location": {
             "type": "string"
@@ -459,6 +572,88 @@
           "location",
           "preferredVendorId",
           "notes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "materialTransactions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "materialId": {
+            "type": "string"
+          },
+          "movementType": {
+            "type": "string",
+            "enum": [
+              "opening-balance",
+              "receipt",
+              "consumption",
+              "adjustment"
+            ]
+          },
+          "quantityDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string"
+          },
+          "actorMemberId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "purchaseItemId": {
+            "type": "string"
+          },
+          "purchaseReceiptId": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceReference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "operationId",
+          "materialId",
+          "movementType",
+          "quantityDelta",
+          "reason",
+          "recordedAt",
+          "actorMemberId"
         ],
         "additionalProperties": false
       }
@@ -593,6 +788,16 @@
           "partNumber": {
             "type": "string"
           },
+          "vendorPartNumbers": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "revision": {
             "type": "string"
           },
@@ -665,6 +870,7 @@
           "activeSeasonIds",
           "name",
           "partNumber",
+          "vendorPartNumbers",
           "revision",
           "iteration",
           "isArchived",
@@ -877,8 +1083,26 @@
           "title": {
             "type": "string"
           },
-          "startAt": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dateLabel": {
             "type": "string"
+          },
+          "startAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "endAt": {
             "type": [
@@ -2411,10 +2635,28 @@
             ]
           },
           "startDate": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dueDate": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "priority": {
             "type": "string",
@@ -2431,7 +2673,8 @@
               "not-started",
               "in-progress",
               "waiting-for-qa",
-              "complete"
+              "complete",
+              "unrecorded"
             ]
           },
           "checklistItems": {
@@ -2826,10 +3069,78 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "participantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          },
+          "recordType": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "source-evidence",
+              "reconstructed"
+            ]
+          },
+          "dateBasis": {
+            "type": "string",
+            "enum": [
+              "source",
+              "planned-start",
+              "planned-due",
+              "meeting-date",
+              "created-at",
+              "unknown"
+            ]
+          },
+          "sourceReference": {
+            "type": "string"
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "createdById": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "taskId",
+          "date",
+          "hours",
+          "participantIds",
+          "notes"
+        ],
+        "additionalProperties": false
       }
     },
     "meetings": {
@@ -2843,8 +3154,26 @@
           "title": {
             "type": "string"
           },
-          "startAt": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dateLabel": {
             "type": "string"
+          },
+          "startAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "endAt": {
             "type": [
@@ -2903,8 +3232,26 @@
           "title": {
             "type": "string"
           },
-          "startAt": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dateLabel": {
             "type": "string"
+          },
+          "startAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "endAt": {
             "type": [
@@ -2974,10 +3321,27 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "memberId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "totalHours": {
+            "type": "number"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "memberId",
+          "date",
+          "totalHours"
+        ],
+        "additionalProperties": false
       }
     },
     "purchaseItems": {
@@ -2986,8 +3350,15 @@
         "type": "object",
         "properties": {
           "taskId": {
-            "type": "string",
-            "minLength": 1
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "kind": {
             "type": "string",
@@ -3023,8 +3394,15 @@
             ]
           },
           "quantity": {
-            "type": "number",
-            "minimum": 1
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quotes": {
             "type": "array",
@@ -3207,6 +3585,30 @@
               "null"
             ]
           },
+          "seasonId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceReference": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -3232,7 +3634,10 @@
                   "type": "string"
                 },
                 "receivedAt": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "partInstanceIds": {
                   "type": "array",
@@ -3281,20 +3686,219 @@
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "delete"
+            ]
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "entityType": {
+            "type": "string"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "entityLabel": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "changedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "beforeJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "afterJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "detailsJson": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subsystemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorMemberId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "operation",
+          "timestamp",
+          "entityType",
+          "entityId",
+          "entityLabel",
+          "message",
+          "changedFields",
+          "requestId",
+          "projectId",
+          "taskId",
+          "subsystemId",
+          "actorMemberId",
+          "memberIds"
+        ],
+        "additionalProperties": false
       }
     },
     "designIterations": {
       "type": "array",
       "items": {
         "type": "object",
-        "propertyNames": {
-          "type": "string"
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "qa",
+              "test"
+            ]
+          },
+          "findingId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "targetRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "project",
+                    "workstream",
+                    "responsible-group",
+                    "task",
+                    "subsystem",
+                    "mechanism",
+                    "part-definition",
+                    "part-instance",
+                    "material",
+                    "vendor",
+                    "manufacturing-details",
+                    "purchase-item",
+                    "meeting",
+                    "event",
+                    "milestone",
+                    "qa-request",
+                    "test-result",
+                    "report",
+                    "artifact",
+                    "qa-finding",
+                    "test-finding",
+                    "task-dependency",
+                    "risk",
+                    "design-iteration"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "in-progress",
+              "complete"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
         },
-        "additionalProperties": {}
+        "required": [
+          "id",
+          "sourceType",
+          "findingId",
+          "projectId",
+          "targetRefs",
+          "notes",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
       }
     }
   },
@@ -3309,6 +3913,7 @@
     "subsystems",
     "mechanisms",
     "materials",
+    "materialTransactions",
     "artifacts",
     "partDefinitions",
     "partInstances",
@@ -3328,7 +3933,8 @@
     "manufacturingProcesses",
     "attendanceRecords",
     "purchaseItems",
-    "actions"
+    "actions",
+    "designIterations"
   ],
   "additionalProperties": false,
   "$id": "https://contracts.meco.ai/platform/bootstrap-v1.schema.json",
@@ -3336,7 +3942,7 @@
   "description": "Current bootstrap contract with target FRC domain identities and strict domain-owned collections.",
   "x_contract": {
     "contractName": "meco-mission-control-platform-bootstrap",
-    "contractVersion": 2,
+    "contractVersion": 4,
     "resource": "/api/bootstrap",
     "migrationPolicy": "Prototype contracts are replaced in coordination with both clients; no legacy payload support."
   },
@@ -3659,14 +4265,28 @@
           ]
         },
         "startDate": {
-          "type": "string",
-          "format": "date",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dueDate": {
-          "type": "string",
-          "format": "date",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "priority": {
           "type": "string",
@@ -3683,7 +4303,8 @@
             "not-started",
             "in-progress",
             "waiting-for-qa",
-            "complete"
+            "complete",
+            "unrecorded"
           ]
         },
         "estimatedHours": {
@@ -4028,14 +4649,28 @@
           ]
         },
         "startDate": {
-          "type": "string",
-          "format": "date",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dueDate": {
-          "type": "string",
-          "format": "date",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "priority": {
           "type": "string",

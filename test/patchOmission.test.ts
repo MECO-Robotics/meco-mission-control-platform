@@ -19,9 +19,9 @@ test("PATCH schemas preserve omission and supplied values without create default
   assert.deepEqual(schemas.meetingPatchSchema.parse({ projectIds: [], endAt: null }), {
     projectIds: [], endAt: null,
   });
-  assert.deepEqual(schemas.materialPatchSchema.parse({ onHandQuantity: "4" }), { onHandQuantity: 4 });
+  assert.equal(schemas.materialPatchSchema.safeParse({ onHandQuantity: "4" }).success, false);
   assert.equal(schemas.taskPatchSchema.safeParse({ unexpected: true }).success, false);
-  assert.deepEqual(schemas.materialPatchSchema.parse({ unexpected: true }), {});
+  assert.equal(schemas.materialPatchSchema.safeParse({ unexpected: true }).success, false);
   assert.equal(schemas.partDefinitionPatchSchema.safeParse({ partNumber: " " }).success, false);
   assert.equal(schemas.partDefinitionPatchSchema.safeParse({ iteration: 0 }).success, false);
   assert.deepEqual(schemas.projectPatchSchema.parse({ projectType: "robot", seasonId: "another-season" }), {});
@@ -52,7 +52,7 @@ test("unrelated HTTP patches retain saved fields; explicit clears apply and inva
     fixture.tasks[0].status = "in-progress";
     Object.assign(fixture.subsystems[0], { photoUrl: "subsystem-photo", iteration: 4 });
     Object.assign(fixture.mechanisms[0], { googleSheetsUrl: "sheet-link", photoUrl: "mechanism-photo", iteration: 3, isArchived: true });
-    Object.assign(fixture.partDefinitions[0], { iteration: 5 });
+    Object.assign(fixture.partDefinitions[0], { iteration: 5, vendorPartNumbers: { vendor: "TEST-001" } });
     Object.assign(fixture.partInstances[0], { photoUrl: "instance-photo" });
     Object.assign(fixture.workstreams[0], { isArchived: true });
     Object.assign(fixture.meetings[0], { meetingType: "review", projectIds: [fixture.projects[0].id], location: "Workshop", description: "Keep agenda" });
@@ -63,12 +63,12 @@ test("unrelated HTTP patches retain saved fields; explicit clears apply and inva
       ["tasks", "tasks", { title: "Renamed task" }, ["assigneeIds", "checklistItems", "requiresDocumentation"]],
       ["subsystems", "subsystems", { name: "Renamed subsystem" }, ["photoUrl", "iteration", "mentorIds"]],
       ["mechanisms", "mechanisms", { name: "Renamed mechanism" }, ["googleSheetsUrl", "photoUrl", "iteration", "isArchived"]],
-      ["partDefinitions", "part-definitions", { name: "Renamed part" }, ["iteration"]],
+      ["partDefinitions", "part-definitions", { name: "Renamed part" }, ["iteration", "vendorPartNumbers"]],
       ["partInstances", "part-instances", { location: { kind: "repair", location: "repair cart" } }, ["photoUrl"]],
       ["workstreams", "workstreams", { name: "Renamed workstream" }, ["isArchived"]],
       ["meetings", "meetings", { title: "Renamed meeting" }, ["meetingType", "projectIds", "location", "description"]],
       ["artifacts", "artifacts", { title: "Renamed artifact" }, ["summary", "status", "uri"]],
-      ["materials", "materials", { onHandQuantity: 4 }, ["notes"]],
+      ["materials", "materials", { name: "Renamed material" }, ["notes", "onHandQuantity"]],
       ["workLogs", "work-logs", { hours: 4 }, ["notes", "photoUrl", "participantIds"]],
       ["risks", "risks", { severity: "low" }, ["title", "detail", "source", "relatedTargets", "mitigationTaskId"]],
     ] as const;

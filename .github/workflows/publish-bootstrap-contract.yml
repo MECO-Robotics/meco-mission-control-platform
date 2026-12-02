@@ -51,7 +51,8 @@ jobs:
           CHANNEL="${GITHUB_REF_NAME}" SOURCE_REVISION="${GITHUB_SHA}" SHA256="${sha256}" \
             node <<'NODE' > "${artifact_dir}/manifest.json"
           const manifest = {
-            contractVersion: "v1",
+            artifactFamily: "v1",
+            contractVersion: JSON.parse(require("node:fs").readFileSync("contracts/platform/bootstrap/v1/contract.json", "utf8")).x_contract.contractVersion,
             channel: process.env.CHANNEL,
             sourceRevision: process.env.SOURCE_REVISION.toLowerCase(),
             sha256: process.env.SHA256.toLowerCase(),

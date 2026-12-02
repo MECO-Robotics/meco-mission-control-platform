@@ -3,7 +3,9 @@ import { isTaskWaitingOnDependencies } from "./taskDependencyState";
 import { partInstanceMechanismId } from "./partInstanceLocation";
 
 export function evaluateTaskCompletion(task: ReadonlyData<Task>, snapshot: SnapshotView) {
-  const workLogs = snapshot.workLogs.filter((workLog) => workLog.taskId === task.id);
+  const workLogs = snapshot.workLogs.filter((workLog) =>
+    workLog.taskId === task.id && workLog.recordType !== "reconstructed",
+  );
   const qaReports = snapshot.qaReports.filter((report) =>
     report.reportType === "qa" && report.targetRefs.some((ref) => ref.kind === "task" && ref.id === task.id),
   );
@@ -35,7 +37,7 @@ export function evaluateTaskCompletion(task: ReadonlyData<Task>, snapshot: Snaps
 
 export function buildDashboard(snapshot: SnapshotView) {
   const totalHours = snapshot.workLogs.reduce((sum, workLog) => {
-    return sum + workLog.hours;
+    return sum + (workLog.recordType === "reconstructed" ? 0 : workLog.hours ?? 0);
   }, 0);
 
   const openTasks = snapshot.tasks.filter((task) => task.status !== "complete");
@@ -93,11 +95,11 @@ export function buildMetrics(snapshot: SnapshotView) {
   snapshot.workLogs.forEach((workLog) => {
     workHoursByTaskId.set(
       workLog.taskId,
-      (workHoursByTaskId.get(workLog.taskId) ?? 0) + workLog.hours,
+      (workHoursByTaskId.get(workLog.taskId) ?? 0) + (workLog.recordType === "reconstructed" ? 0 : workLog.hours ?? 0),
     );
   });
 
-  const totalHours = snapshot.workLogs.reduce((sum, workLog) => sum + workLog.hours, 0);
+  const totalHours = snapshot.workLogs.reduce((sum, workLog) => sum + (workLog.recordType === "reconstructed" ? 0 : workLog.hours ?? 0), 0);
   const qaPasses = snapshot.qaReports.filter(
     (report) => report.result === "pass" && report.status === "reviewed" && report.reviewedById !== null,
   ).length;
@@ -105,7 +107,7 @@ export function buildMetrics(snapshot: SnapshotView) {
     (purchase) => purchase.orderStatus === "delivered",
   ).length;
   const lowStockMaterials = snapshot.materials.filter(
-    (material) => material.onHandQuantity <= material.reorderPoint,
+    (material) => material.onHandQuantity === null || (material.reorderPoint !== null && material.onHandQuantity <= material.reorderPoint),
   ).length;
   const subsystemMetrics = buildSubsystemMetrics(snapshot, workHoursByTaskId);
   const mechanismMetrics = buildMechanismMetrics(snapshot, workHoursByTaskId);
@@ -145,7 +147,11 @@ export function formatTaskStatus(status: TaskStatus) {
     return "QA";
   }
 
-  return "Complete";
+  if (status === "complete") {
+    return "Complete";
+  }
+
+  return "Unrecorded";
 }
 
 function hasMentorPass(qaReports: SnapshotView["qaReports"], task: ReadonlyData<Task>, snapshot: SnapshotView) {

@@ -1173,6 +1173,27 @@ test("seeded list endpoints and auth fallbacks stay healthy on mock data", async
   });
 });
 
+test("season creation preserves unknown dates and defaults only omitted boundaries", async () => {
+  await withIntegrationApp(async ({ app, resetLimits }) => {
+    const year = new Date().getUTCFullYear();
+    for (const [input, expected] of [
+      [{}, [`${year}-01-01`, `${year}-12-31`]],
+      [{ startDate: null, endDate: null }, [null, null]],
+      [{ endDate: null }, [`${year}-01-01`, null]],
+      [{ startDate: null, endDate: "2000-01-01" }, [null, "2000-01-01"]],
+    ] as const) {
+      resetLimits();
+      const response = await app.inject({ method: "POST", url: "/api/seasons", payload: { name: "Season dates", ...input } });
+      assert.equal(response.statusCode, 201, response.body);
+      const season = getSnapshot().seasons.find(item => item.id === response.json().item.id)!;
+      assert.deepEqual([season.startDate, season.endDate], expected);
+    }
+    resetLimits();
+    const invalid = await app.inject({ method: "POST", url: "/api/seasons", payload: { name: "Reversed bounds", startDate: "2026-04-02", endDate: "2026-04-01" } });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+  });
+});
+
 test("report derivations retain bootstrap scope and photo policy", async () => {
   const { snapshot: seed } = await import("../src/data/mockData");
   const { buildReports } = await import("../src/data/store/reportDerivations");
@@ -1184,8 +1205,15 @@ test("report derivations retain bootstrap scope and photo policy", async () => {
   snapshot.teamReports = [{ id: "photo-test", reportType: "practice", projectId: task.projectId, targetRefs: [{ kind: "task", id: task.id }], createdByMemberId: null, participantIds: [], mentorId: null, requestedById: null, summary: "Practice", notes: "Practice notes", createdAt: "2026-04-22T12:00:00Z", status: "submitted", result: "Complete", photoUrl: "https://example.test/test.png" }];
   snapshot.qaFindings = [{ ...snapshot.qaFindings[0]!, id: "qa-finding", reportId: "photo-qa", status: "in-progress" }];
   snapshot.testFindings = [{ ...snapshot.testFindings[0]!, id: "test-finding", reportId: "photo-test", status: "resolved" }];
+  const baseIteration = { id: "iteration", sourceType: "qa" as const, projectId: task.projectId, findingId: "qa-finding", targetRefs: [{ kind: "task" as const, id: task.id }], notes: "Review fit", status: "planned" as const, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
+  snapshot.designIterations = [baseIteration, { ...baseIteration, id: "other", projectId: "other-project" }];
   const reports = buildReports(snapshot);
   const bootstrap = buildBootstrapResponse(snapshot, { projectId: task.projectId, seasonId: null, personId: null });
+  assert.deepEqual(bootstrap.designIterations, [baseIteration]);
+  const { bootstrapPayloadSchema } = await import("../src/contracts/bootstrap");
+  for (const collection of ["seasons", "members", "workstreams", "actions", "attendanceRecords", "designIterations", "workLogs"] as const) {
+    assert.equal(bootstrapPayloadSchema.shape[collection].safeParse([{}]).success, false, collection);
+  }
   assert.equal(reports.find((report) => report.id === "photo-test")!.projectId, task.projectId);
   assert.equal(bootstrap.reports.find((report) => report.id === "photo-test")!.projectId, task.projectId);
   for (const report of reports) {

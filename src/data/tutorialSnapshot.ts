@@ -50,8 +50,9 @@ export function createTutorialSnapshot(now = new Date()): PlatformSnapshot {
     season.endDate = new Date(seasonEnd - DAY).toISOString().slice(0, 10);
   }
   for (const [index, task] of copy.tasks.entries()) {
-    task.actualHours = copy.workLogs.filter((log) => log.taskId === task.id).reduce((sum, log) => sum + log.hours, 0);
+    task.actualHours = copy.workLogs.filter((log) => log.taskId === task.id).reduce((sum, log) => sum + (log.hours ?? 0), 0);
     const source = snapshot.tasks[index]!;
+    if (!source.startDate || !source.dueDate || !task.dueDate) continue;
     const startDate = Date.parse(source.startDate);
     const dueDate = Date.parse(source.dueDate);
     // Keep assigned overdue examples due yesterday while preserving their spans.

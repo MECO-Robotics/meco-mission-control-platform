@@ -1,6 +1,7 @@
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
 import { FastifyInstance, type FastifyRequest } from "fastify";
+import { createTutorialSnapshot } from "../data/tutorialSnapshot";
 import { requestLimitConfig } from "../config/env";
 import { createRequestLimitGuard } from "../security/requestLimits";
 import {
@@ -34,6 +35,7 @@ import {
   createTaskDependency,
   createTestResult,
   createWorkLog,
+  reconstructMissingWorkLogCoverage,
   createWorkstream,
   findMilestone,
   findArtifact,
@@ -89,6 +91,8 @@ import {
   resetTutorialBaseline,
   updateArtifact,
   updateMaterial,
+  createMaterialTransaction,
+  getMaterialTransactions,
   updateMember,
   updateResponsibleGroup,
   updateMechanism,
@@ -164,6 +168,8 @@ import {
   milestonePatchSchema,
   milestoneSchema,
   materialPatchSchema,
+  materialCreateSchema,
+  materialTransactionSchema,
   materialSchema,
   mediaUploadRequestSchema,
   memberPatchSchema,
@@ -207,6 +213,7 @@ import {
   tutorialSessionResetSchema,
   workLogPatchSchema,
   workLogSchema,
+  reconstructWorkLogCoverageSchema,
   workstreamPatchSchema,
   workstreamSchema,
 } from "./routeSchemas";
@@ -488,7 +495,6 @@ export async function registerRoutes(
     if (!isAuthEnabled()) {
       return (
         members.find((member) => member.role === "student" || member.role === "lead") ??
-        members[0] ??
         null
       );
     }
@@ -675,10 +681,10 @@ export async function registerRoutes(
       return;
     }
 
-    const snapshot = getSnapshot();
     const session = isAuthEnabled() ? getSessionFromRequest(request) : null;
     const isPublicDemoBootstrap = session?.isPublicDemo === true ||
       (!session && (isAuthEnabled() || selection.seasonId === PUBLIC_DEMO_SEASON_ID));
+    const snapshot = isPublicDemoBootstrap ? createTutorialSnapshot() : getSnapshot();
     const selectedBootstrap = buildBootstrapResponse(snapshot, selection);
     const responseBootstrap = isPublicDemoBootstrap
       ? sanitizePublicDemoBootstrap(selectedBootstrap)
@@ -833,10 +839,9 @@ export async function registerRoutes(
     }
 
     const currentYear = new Date().toISOString().slice(0, 4);
-    const startDate = parsed.data.startDate ?? `${currentYear}-01-01`;
-    const endDate = parsed.data.endDate ?? `${currentYear}-12-31`;
+    const { startDate = `${currentYear}-01-01`, endDate = `${currentYear}-12-31` } = parsed.data;
 
-    if (startDate > endDate) {
+    if (startDate !== null && endDate !== null && startDate > endDate) {
       return reply.code(400).send({
         message: "Season start date must be on or before the end date.",
       });
@@ -1394,6 +1399,33 @@ export async function registerRoutes(
     },
   );
 
+  app.post<{ Body: unknown }>("/api/work-logs/reconstruct-coverage", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) {
+      return;
+    }
+
+    if (!requireWorkflowApprovalPermission(
+      request,
+      reply,
+      "Only mentors and admins can reconstruct work log coverage.",
+    )) {
+      return;
+    }
+
+    const parsed = parseRouteInput(
+      reconstructWorkLogCoverageSchema,
+      request.body,
+      reply,
+      "Explicit acknowledgement is required to create reconstructed coverage markers.",
+    );
+    if (!parsed) {
+      return reply;
+    }
+
+    const result = reconstructMissingWorkLogCoverage(buildTaskAuditContext(request));
+    return reply.code(201).send({ created: result.created, items: result.workLogs });
+  });
+
   app.post<{ Body: unknown }>("/api/work-logs", { config: { snapshotMutation: true } }, async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
       return;
@@ -1404,6 +1436,22 @@ export async function registerRoutes(
       return reply;
     }
 
+    const actorId = getTaskActionMember(request)?.id ?? null;
+    const participantIds = Array.from(new Set(parsed.data.participantIds));
+    if (parsed.data.submissionId) {
+      if (parsed.data.recordType !== "recorded") return reply.code(400).send({ message: "Submission IDs apply to recorded work." });
+      if (!actorId) return reply.code(403).send({ message: "A linked member is required for an identified submission." });
+      const existing = getSnapshot().workLogs.find((entry) => entry.submissionId === parsed.data.submissionId && entry.createdById === actorId);
+      if (existing) {
+        const samePayload = existing.taskId === parsed.data.taskId && existing.date === parsed.data.date &&
+          existing.hours === parsed.data.hours && existing.notes === parsed.data.notes &&
+          (existing.photoUrl ?? "") === parsed.data.photoUrl && existing.sourceReference === parsed.data.sourceReference &&
+          existing.dateBasis === parsed.data.dateBasis && existing.participantIds.length === participantIds.length &&
+          participantIds.every(id => existing.participantIds.includes(id));
+        if (!samePayload) return reply.code(409).send({ message: "Submission ID already belongs to another work log payload." });
+        return reply.code(200).send({ item: existing });
+      }
+    }
     const validationError = validateWorkLogLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
@@ -1411,12 +1459,28 @@ export async function registerRoutes(
       });
     }
 
+    if (parsed.data.recordType === "source-evidence") {
+      if (!requireWorkflowApprovalPermission(
+        request,
+        reply,
+        "Only mentors and admins can add work log evidence.",
+      )) {
+        return;
+      }
+
+      const existing = getSnapshot().workLogs.find((candidate) =>
+        candidate.recordType === "source-evidence" && candidate.taskId === parsed.data.taskId &&
+        candidate.date === parsed.data.date && candidate.sourceReference === parsed.data.sourceReference,
+      );
+      if (existing) return reply.code(200).send({ item: existing });
+    }
+
     const workLog = createWorkLog({
       ...parsed.data,
       notes: parsed.data.notes.trim(),
-      participantIds: Array.from(new Set(parsed.data.participantIds)),
-      createdById: getTaskActionMember(request)?.id ?? null,
-    }, buildTaskAuditContext(request));
+      participantIds,
+      createdById: actorId,
+    }, buildTaskAuditContext(request, actorId));
 
     return reply.code(201).send({
       item: workLog,
@@ -1450,6 +1514,10 @@ export async function registerRoutes(
         return reply.code(404).send({
           message: "Work log not found.",
         });
+      }
+
+      if (currentWorkLog.recordType && currentWorkLog.recordType !== "recorded") {
+        return reply.code(409).send({ message: "Evidence and reconstructed work records are immutable. Add a new source-backed record instead." });
       }
 
       const nextWorkLogShape = {
@@ -1490,18 +1558,21 @@ export async function registerRoutes(
         return;
       }
 
-      const workLog = removeWorkLog(
-        request.params.workLogId,
-        buildTaskAuditContext(request),
+      const currentWorkLog = getSnapshot().workLogs.find(
+        (workLog) => workLog.id === request.params.workLogId,
       );
-      if (!workLog) {
+      if (!currentWorkLog) {
         return reply.code(404).send({
           message: "Work log not found.",
         });
       }
 
+      if (currentWorkLog.recordType && currentWorkLog.recordType !== "recorded") {
+        return reply.code(409).send({ message: "Evidence and reconstructed work records are immutable." });
+      }
+
       return {
-        item: workLog,
+        item: removeWorkLog(request.params.workLogId, buildTaskAuditContext(request)),
       };
     },
   );
@@ -1759,7 +1830,7 @@ export async function registerRoutes(
       return;
     }
 
-    const parsed = parseRouteInput(materialSchema, request.body, reply, "Material payload is invalid.");
+    const parsed = parseRouteInput(materialCreateSchema, request.body, reply, "Material payload is invalid.");
     if (!parsed) {
       return reply;
     }
@@ -1799,6 +1870,24 @@ export async function registerRoutes(
       };
     },
   );
+
+  app.get<{ Params: { materialId: string } }>("/api/materials/:materialId/transactions", async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    if (!findMaterial(request.params.materialId)) return reply.code(404).send({ message: "Material not found." });
+    return { items: getMaterialTransactions(request.params.materialId) };
+  });
+
+  app.post<{ Body: unknown; Params: { materialId: string } }>("/api/materials/:materialId/transactions", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const parsed = parseRouteInput(materialTransactionSchema, request.body, reply, "Material transaction payload is invalid.");
+    if (!parsed) return reply;
+    const result = createMaterialTransaction(request.params.materialId, parsed.data, buildTaskAuditContext(request));
+    if ("error" in result) {
+      const statusCode = result.error === "not-found" ? 404 : result.error === "insufficient-stock" || result.error === "unknown-stock" || result.error === "operation-conflict" ? 409 : result.error === "invalid-reference" ? 400 : 400;
+      return reply.code(statusCode).send({ message: result.error });
+    }
+    return reply.code(result.replayed ? 200 : 201).send({ item: result.material, transaction: result.transaction, replayed: result.replayed });
+  });
 
   app.delete<{ Params: { materialId: string } }>(
     "/api/materials/:materialId", { config: { snapshotMutation: true } }, async (request, reply) => {
@@ -2039,7 +2128,7 @@ export async function registerRoutes(
       projectId,
       ...targetIds,
       assigneeIds: uniqueIds(parsed.data.assigneeIds ?? []),
-      startDate: parsed.data.startDate ?? parsed.data.dueDate,
+      startDate: parsed.data.startDate === undefined ? parsed.data.dueDate : parsed.data.startDate,
       requiresDocumentation: parsed.data.requiresDocumentation ?? false,
     };
 
@@ -2272,7 +2361,7 @@ export async function registerRoutes(
         return;
       }
 
-      const task = removeTask(request.params.taskId);
+      const task = removeTask(request.params.taskId, buildTaskAuditContext(request));
       if (!task) {
         return reply.code(404).send({
           message: "Task not found.",
@@ -3333,7 +3422,7 @@ export async function registerRoutes(
           (parsed.data.kind !== undefined && parsed.data.kind !== currentItem.kind) ||
           (parsed.data.partDefinitionId !== undefined && parsed.data.partDefinitionId !== currentItem.partDefinitionId)) &&
           nextItemShape.kind !== "manufacturing-service" && nextItemShape.partDefinitionId !== null &&
-          (!Number.isSafeInteger(nextItemShape.quantity) || nextItemShape.quantity <= 0)) {
+          (nextItemShape.quantity === null || !Number.isSafeInteger(nextItemShape.quantity) || nextItemShape.quantity <= 0)) {
         return reply.code(400).send({ message: "Discrete part purchase quantity must be a positive whole number." });
       }
 
@@ -3507,6 +3596,7 @@ export async function registerRoutes(
         if (result.error === "not-ordered") return reply.code(409).send({ message: "Only ordered purchases can be received." });
         if (result.error === "location-conflict") return reply.code(409).send({ message: "Material stock already exists at a different location; receive it at the existing stock location." });
         if (result.error === "missing-part-definition") return reply.code(409).send({ message: "The purchased part definition no longer exists." });
+        if (result.error === "unknown-purchase-quantity") return reply.code(409).send({ message: "This source purchase has no recorded quantity, so it cannot be received until its quantity is verified." });
         return reply.code(400).send({ message: "Receipt quantity must be positive and finite; part-instance receipts require a whole number." });
       }
       return { item: result.item, receipt: result.receipt };

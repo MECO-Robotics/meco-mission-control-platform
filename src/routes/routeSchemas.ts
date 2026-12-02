@@ -28,7 +28,7 @@ const memberFieldsSchema = z.object({
   name: z.string().trim().min(2),
   email: z.union([z.literal(""), z.string().trim().email()]),
   photoUrl: z.string().trim(),
-  role: z.enum(["student", "lead", "mentor", "admin", "external"]),
+  role: z.enum(["student", "lead", "mentor", "admin", "external", "unknown"]),
   elevated: z.boolean(),
   seasonId: z.string().trim().min(1).optional(),
   activeSeasonIds: z.array(z.string().trim().min(1)).optional(),
@@ -68,8 +68,8 @@ export const profilePatchSchema = memberPatchSchema.pick({ name: true, email: tr
 export const seasonSchema = z.object({
   name: z.string().trim().min(2),
   type: z.enum(["season", "offseason", "initiative"]).default("season"),
-  startDate: z.string().date().optional(),
-  endDate: z.string().date().optional(),
+  startDate: z.string().date().nullable().optional(),
+  endDate: z.string().date().nullable().optional(),
 });
 
 const projectFieldsSchema = z.object({
@@ -122,8 +122,8 @@ const taskFieldsSchema = z.object({
   ownerId: z.string().trim().min(1).nullable(),
   assigneeIds: z.array(z.string().trim().min(1)),
   mentorId: z.string().trim().min(1).nullable(),
-  startDate: z.string().date().optional(),
-  dueDate: z.string().date(),
+  startDate: z.string().date().nullable().optional(),
+  dueDate: z.string().date().nullable(),
   priority: z.enum(["critical", "high", "medium", "low"]),
   status: z.enum(["not-started", "in-progress", "waiting-for-qa", "complete"]),
   estimatedHours: z.coerce.number().min(0),
@@ -132,6 +132,7 @@ const taskFieldsSchema = z.object({
 }).strict();
 
 export const taskSchema = taskFieldsSchema.extend({
+  status: z.enum(["not-started", "in-progress", "waiting-for-qa", "complete", "unrecorded"]),
   responsibleGroupId: taskFieldsSchema.shape.responsibleGroupId.default(null),
   requestedById: taskFieldsSchema.shape.requestedById.default(null),
   scheduleRefs: taskFieldsSchema.shape.scheduleRefs.default([]),
@@ -162,7 +163,9 @@ const milestoneFieldsSchema = z.object({
     "demo",
   ]),
   status: z.enum(["planned", "active", "complete"]),
-  startAt: calendarDateTimeSchema,
+  date: z.string().date().nullable().optional(),
+  dateLabel: z.string().optional(),
+  startAt: calendarDateTimeSchema.nullable(),
   endAt: calendarDateTimeSchema.nullable(),
   isExternal: z.boolean(),
   description: z.string().trim(),
@@ -187,7 +190,9 @@ const meetingFieldsSchema = z.object({
   meetingType: meetingTypeSchema,
   seasonId: z.string().trim().min(1).optional(),
   projectIds: z.array(z.string().trim().min(1)),
-  startAt: calendarDateTimeSchema,
+  date: z.string().date().nullable().optional(),
+  dateLabel: z.string().optional(),
+  startAt: calendarDateTimeSchema.nullable(),
   endAt: calendarDateTimeSchema.nullable().optional(),
   location: z.string().trim(),
   description: z.string().trim(),
@@ -471,8 +476,10 @@ const partDefinitionFieldsSchema = z.object({
   name: z.string().trim().min(2),
   // When omitted/blank, the platform assigns the next available part number.
   partNumber: z.string().trim(),
+  vendorPartNumbers: z.record(z.string(), z.string().trim()),
   isHardware: z.boolean(),
-  revision: z.string().trim().min(1),
+  // Unknown revisions are retained as an empty string in sourced catalog records.
+  revision: z.string().trim(),
   iteration: iterationSchema,
   isArchived: z.boolean(),
   type: z.string().trim().min(1),
@@ -484,6 +491,7 @@ const partDefinitionFieldsSchema = z.object({
 
 export const partDefinitionSchema = partDefinitionFieldsSchema.extend({
   partNumber: partDefinitionFieldsSchema.shape.partNumber.default(""),
+  vendorPartNumbers: partDefinitionFieldsSchema.shape.vendorPartNumbers.default({}),
   isHardware: partDefinitionFieldsSchema.shape.isHardware.default(false),
   isArchived: partDefinitionFieldsSchema.shape.isArchived.default(false),
   description: partDefinitionFieldsSchema.shape.description.default(""),
@@ -544,7 +552,12 @@ const purchaseItemFieldsSchema = z.object({
 export const purchaseItemSchema = purchaseItemFieldsSchema;
 
 export const purchaseItemRecordSchema = purchaseItemFieldsSchema.extend({
-  quantity: z.number().min(1),
+  taskId: z.string().trim().min(1).nullable(),
+  seasonId: z.string().trim().min(1).optional(),
+  projectId: z.string().trim().min(1).nullable().optional(),
+  sourceStatus: z.string().nullable().optional(),
+  sourceReference: z.string().optional(),
+  quantity: z.number().min(1).nullable(),
 });
 
 export const manufacturingProcessCreateSchema = z.object({
@@ -575,7 +588,7 @@ export const purchaseReceiptRecordSchema = z.object({
   operationId: z.string().min(1).max(200).optional(),
   quantity: z.number().finite().positive().max(MAX_RECEIPT_QUANTITY),
   location: z.string(),
-  receivedAt: z.string(),
+  receivedAt: z.string().nullable(),
   partInstanceIds: z.array(z.string()),
 }).strict();
 
@@ -588,21 +601,34 @@ const materialFieldsSchema = z.object({
     "electronics",
     "hardware",
     "consumable",
+    "tool",
     "other",
   ]),
   unit: z.string().trim().min(1),
-  onHandQuantity: z.coerce.number().min(0),
-  reorderPoint: z.coerce.number().min(0),
+  reorderPoint: z.number().min(0).nullable(),
   location: z.string().trim().min(1),
   preferredVendorId: z.string().trim().min(1).nullable(),
   notes: z.string().trim(),
+  photoUrl: z.string().trim().url().optional(),
 });
 
-export const materialSchema = materialFieldsSchema.extend({
+export const materialCreateSchema = materialFieldsSchema.extend({
   notes: materialFieldsSchema.shape.notes.default(""),
-});
+}).strict();
 
-export const materialPatchSchema = materialFieldsSchema.partial();
+export const materialSchema = materialFieldsSchema.extend({ onHandQuantity: z.number().min(0).nullable() }).strict();
+
+export const materialPatchSchema = materialFieldsSchema.partial().strict();
+
+export const materialTransactionSchema = z.object({
+  operationId: z.string().trim().min(1).max(200),
+  movementType: z.enum(["receipt", "consumption", "adjustment"]),
+  quantity: z.coerce.number().positive().finite().max(1000000),
+  adjustmentDirection: z.enum(["increase", "decrease"]).optional(),
+  reason: z.string().trim().min(1).max(1000),
+  taskId: z.string().trim().min(1).optional(),
+  projectId: z.string().trim().min(1).optional(),
+}).strict().refine((value) => value.movementType === "adjustment" ? Boolean(value.adjustmentDirection) : value.adjustmentDirection === undefined, { message: "Adjustment direction is required only for adjustments." });
 
 const artifactFieldsSchema = z.object({
   projectId: z.string().trim().min(1),
@@ -632,21 +658,44 @@ export const mediaUploadRequestSchema = z.object({
   sizeBytes: z.coerce.number().int().positive().max(500 * 1024 * 1024),
 });
 
-const workLogFieldsSchema = z.object({
+export const workLogSchema = z.object({
+  submissionId: z.string().trim().min(1).max(200).optional(),
   taskId: z.string().trim().min(1),
-  date: z.string().date(),
-  hours: z.coerce.number().min(0.5),
-  participantIds: z.array(z.string().trim().min(1)).min(1),
-  notes: z.string().trim(),
-  photoUrl: z.string().trim(),
+  date: z.string().date().nullable(),
+  hours: z.union([z.coerce.number().min(0.5), z.null()]),
+  participantIds: z.array(z.string().trim().min(1)),
+  notes: z.string().trim().default(""),
+  photoUrl: z.string().trim().default(""),
+  recordType: z.enum(["recorded", "source-evidence"]).default("recorded"),
+  dateBasis: z.enum(["source", "planned-start", "planned-due", "meeting-date", "created-at", "unknown"]).optional(),
+  sourceReference: z.string().trim().url().refine((value) => value.startsWith("https://"), "Source reference must use HTTPS.").optional(),
+}).superRefine((value, context) => {
+  if (value.recordType === "recorded" && (value.hours === null || value.participantIds.length === 0)) {
+    context.addIssue({ code: "custom", message: "Recorded work requires hours and at least one participant." });
+  }
+  if (value.recordType === "recorded" && value.date === null) {
+    context.addIssue({ code: "custom", message: "Recorded work requires an observed work date." });
+  }
+  if (value.recordType === "source-evidence" && !value.sourceReference) {
+    context.addIssue({ code: "custom", message: "Source evidence requires a source reference." });
+  }
+  if (value.recordType === "source-evidence" && value.hours !== null) {
+    context.addIssue({ code: "custom", message: "Source evidence records cannot claim unverified work hours." });
+  }
 });
 
-export const workLogSchema = workLogFieldsSchema.extend({
-  notes: workLogFieldsSchema.shape.notes.default(""),
-  photoUrl: workLogFieldsSchema.shape.photoUrl.default(""),
+export const reconstructWorkLogCoverageSchema = z.object({
+  acknowledgement: z.literal("I understand these are reconstructed coverage markers, not work evidence."),
 });
 
-export const workLogPatchSchema = workLogFieldsSchema.partial();
+export const workLogPatchSchema = z.object({
+  taskId: z.string().trim().min(1).optional(),
+  date: z.string().date().optional(),
+  hours: z.coerce.number().min(0.5).optional(),
+  participantIds: z.array(z.string().trim().min(1)).min(1).optional(),
+  notes: z.string().trim().optional(),
+  photoUrl: z.string().trim().optional(),
+});
 
 export const tutorialSessionResetSchema = z.object({
   mode: z.enum(["session", "baseline"]).default("session"),

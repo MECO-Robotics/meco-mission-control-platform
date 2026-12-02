@@ -6,6 +6,7 @@ import { uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 
@@ -22,6 +23,7 @@ import type {
   MilestoneRequirement,
   Milestone,
   Material,
+  MaterialTransaction,
   Mechanism,
   ManufacturingProcessRecord,
   Member,
@@ -485,7 +487,10 @@ function normalizeSnapshotTaskSerials(snapshot: PlatformSnapshot): PlatformSnaps
 
 function deriveTaskSummaries(snapshot: PlatformSnapshot): PlatformSnapshot {
   const hours = new Map<string, number>();
-  for (const log of snapshot.workLogs) hours.set(log.taskId, (hours.get(log.taskId) ?? 0) + log.hours);
+  for (const log of snapshot.workLogs) {
+    if (log.recordType === "reconstructed" || log.hours === null) continue;
+    hours.set(log.taskId, (hours.get(log.taskId) ?? 0) + log.hours);
+  }
   const blockedTaskIds = new Set(snapshot.risks.filter((risk) => risk.blocksWork && risk.status !== "resolved")
     .flatMap((risk) => risk.relatedTargets.filter((target) => target.kind === "task").map((target) => target.id)));
   return { ...snapshot, tasks: snapshot.tasks.map((task) => ({
@@ -571,8 +576,17 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
     ),
   });
 
+  const materialTransactions = clonedSnapshot.materialTransactions ?? [];
+  const balances = new Map<string, number>();
+  const unknownBalances = new Set<string>();
+  for (const transaction of materialTransactions) {
+    if (transaction.quantityDelta === null) unknownBalances.add(transaction.materialId);
+    else balances.set(transaction.materialId, (balances.get(transaction.materialId) ?? 0) + transaction.quantityDelta);
+  }
   return deriveTaskSummaries(normalizeSnapshotTaskSerials({
     ...normalizedSnapshot,
+    materialTransactions,
+    materials: normalizedSnapshot.materials.map((material) => ({ ...material, onHandQuantity: unknownBalances.has(material.id) ? null : Number((balances.get(material.id) ?? 0).toFixed(12)) })),
     actions: normalizedSnapshot.actions ?? [],
   }));
 }
@@ -1109,9 +1123,8 @@ function createMechanismWiringTask(mechanism: Mechanism, auditContext: AuditMuta
   );
   if (!subsystem) throw Object.assign(new Error("The selected subsystem does not exist."), { statusCode: 400 });
 
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const task: Task = {
-    id: uniqueId(toSlug(`Wire ${mechanism.name}`) || "wire-task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     projectId: subsystem.projectId,
     workTypeId: requireGeneratedTaskWorkTypeId(subsystem.projectId, "electrical-wiring"),
@@ -1160,9 +1173,8 @@ function createSubsystemIntegrationTask(subsystem: Subsystem, auditContext: Audi
     throw Object.assign(new Error("The selected parent subsystem must exist in the selected project."), { statusCode: 400 });
   }
 
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const task: Task = {
-    id: uniqueId(toSlug(`Integrate ${subsystem.name}`) || "integration-task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     projectId: parentSubsystem.projectId,
     workTypeId: requireGeneratedTaskWorkTypeId(parentSubsystem.projectId, "testing"),
@@ -2130,7 +2142,7 @@ export function updateRisk(riskId: string, input: Partial<Omit<RiskInput, "creat
     ...input,
     createdByMemberId: previousRisk.createdByMemberId,
     updatedAt: new Date().toISOString(),
-    resolvedAt: input.status === "resolved" ? input.resolvedAt ?? new Date().toISOString() : input.status ? null : previousRisk.resolvedAt,
+    resolvedAt: input.status === "resolved" ? previousRisk.resolvedAt ?? input.resolvedAt ?? new Date().toISOString() : input.status ? null : previousRisk.resolvedAt,
     mitigationTaskId:
       input.mitigationTaskId === undefined
         ? previousRisk.mitigationTaskId
@@ -2220,11 +2232,12 @@ export function createMaterial(input: MaterialInput) {
     name: input.name,
     category: input.category,
     unit: input.unit,
-    onHandQuantity: input.onHandQuantity,
+    onHandQuantity: 0,
     reorderPoint: input.reorderPoint,
     location: input.location,
     preferredVendorId: input.preferredVendorId,
     notes: input.notes,
+    ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
   };
 
   replaceCurrentSnapshot({
@@ -2250,7 +2263,14 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
 
   const updatedMaterial: Material = {
     ...previousMaterial,
-    ...input,
+    name: input.name ?? previousMaterial.name,
+    category: input.category ?? previousMaterial.category,
+    unit: input.unit ?? previousMaterial.unit,
+    reorderPoint: input.reorderPoint === undefined ? previousMaterial.reorderPoint : input.reorderPoint,
+    location: input.location ?? previousMaterial.location,
+    preferredVendorId: input.preferredVendorId === undefined ? previousMaterial.preferredVendorId : input.preferredVendorId,
+    notes: input.notes ?? previousMaterial.notes,
+    photoUrl: input.photoUrl ?? previousMaterial.photoUrl,
   };
 
   replaceCurrentSnapshot({
@@ -2274,6 +2294,46 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
   return updatedMaterial;
 }
 
+export function getMaterialTransactions(materialId: string) {
+  return currentSnapshot.materialTransactions.filter((transaction) => transaction.materialId === materialId).slice().sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+}
+
+export function createMaterialTransaction(
+  materialId: string,
+  input: { operationId: string; movementType: "receipt" | "consumption" | "adjustment"; quantity: number; adjustmentDirection?: "increase" | "decrease"; reason: string; taskId?: string; projectId?: string },
+  auditContext: AuditMutationContext = {},
+) {
+  const material = currentSnapshot.materials.find((candidate) => candidate.id === materialId);
+  if (!material) return { error: "not-found" as const };
+  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
+  const prior = currentSnapshot.materialTransactions.find((transaction) => transaction.materialId === materialId && transaction.operationId === input.operationId);
+  const sign = input.movementType === "consumption" || (input.movementType === "adjustment" && input.adjustmentDirection === "decrease") ? -1 : 1;
+  const quantityDelta = Number((input.quantity * sign).toFixed(12));
+  if (!Number.isFinite(quantityDelta) || quantityDelta === 0 || input.quantity > 1000000 || !input.reason.trim() || (input.movementType === "adjustment" && input.adjustmentDirection !== "increase" && input.adjustmentDirection !== "decrease")) return { error: "invalid-quantity" as const };
+  if (prior) {
+    const same = prior.movementType === input.movementType && prior.quantityDelta === quantityDelta && prior.reason === input.reason.trim() && prior.taskId === input.taskId && prior.projectId === input.projectId;
+    return same ? { material, transaction: prior, replayed: true as const } : { error: "operation-conflict" as const };
+  }
+  if (input.taskId && !currentSnapshot.tasks.some((task) => task.id === input.taskId)) return { error: "invalid-reference" as const };
+  if (input.projectId && !currentSnapshot.projects.some((project) => project.id === input.projectId)) return { error: "invalid-reference" as const };
+  if (material.onHandQuantity === null && quantityDelta < 0) return { error: "unknown-stock" as const };
+  const nextBalance = material.onHandQuantity === null ? null : Number((material.onHandQuantity + quantityDelta).toFixed(12));
+  if (nextBalance !== null && nextBalance < 0) return { error: "insufficient-stock" as const };
+  const transaction: MaterialTransaction = {
+    id: uniqueId(`material-transaction-${toSlug(input.operationId) || "movement"}`, new Set(currentSnapshot.materialTransactions.map((row) => row.id))),
+    operationId: input.operationId, materialId, movementType: input.movementType, quantityDelta,
+    reason: input.reason.trim(), recordedAt: new Date().toISOString(), actorMemberId: auditContext.actorMemberId ?? null,
+    ...(input.taskId ? { taskId: input.taskId } : {}), ...(input.projectId ? { projectId: input.projectId } : {}),
+  };
+  replaceCurrentSnapshot({
+    ...currentSnapshot,
+    materials: currentSnapshot.materials.map((candidate) => candidate.id === materialId ? { ...candidate, onHandQuantity: nextBalance } : candidate),
+    materialTransactions: [...currentSnapshot.materialTransactions, transaction],
+  });
+  recordAuditAction({ operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: material.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null });
+  return { material: findMaterial(materialId), transaction, replayed: false as const };
+}
+
 export function removeMaterial(materialId: string) {
   const material = currentSnapshot.materials.find(
     (candidate) => candidate.id === materialId,
@@ -2283,6 +2343,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
     currentSnapshot.purchaseItems.some((item) => item.materialId === materialId) ||
     currentSnapshot.partDefinitions.some((part) => part.materialId === materialId) ||
     currentSnapshot.tasks.some((task) =>
@@ -2589,7 +2650,7 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
-  assertTasksHaveNoLinkedPurchaseItems(taskIdsToRemove);
+  assertTasksHaveNoInventoryReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
   const risksToRemove = currentSnapshot.risks.filter((risk) =>
     ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
@@ -2639,8 +2700,11 @@ export function removeSubsystem(subsystemId: string) {
   return subsystem;
 }
 
-function assertTasksHaveNoLinkedPurchaseItems(taskIds: ReadonlySet<string>) {
-  const linkedItems = currentSnapshot.purchaseItems.filter((item) => taskIds.has(item.taskId));
+function assertTasksHaveNoInventoryReferences(taskIds: ReadonlySet<string>) {
+  if (currentSnapshot.materialTransactions.some((entry) => entry.taskId && taskIds.has(entry.taskId))) {
+    throw Object.assign(new Error("Tasks referenced by material history cannot be deleted."), { statusCode: 409 });
+  }
+  const linkedItems = currentSnapshot.purchaseItems.filter((item) => item.taskId !== null && taskIds.has(item.taskId));
   if (linkedItems.length > 0) {
     throw Object.assign(
       new Error("Retarget or remove linked purchase items before deleting these tasks."),
@@ -2720,6 +2784,7 @@ export function createPartDefinition(input: PartDefinitionInput, auditContext: A
     activeSeasonIds: activeSeasonIds.length > 0 ? activeSeasonIds : [seasonId],
     name: input.name,
     partNumber,
+    vendorPartNumbers: input.vendorPartNumbers ?? {},
     isHardware: input.isHardware ?? false,
     revision: input.revision,
     iteration: normalizeIteration(input.iteration),
@@ -3246,7 +3311,6 @@ function assertTaskLinks(task: ReadonlyData<Task>, allowArchivedResponsibleGroup
 
 export function createTask(input: TaskInput, auditContext: AuditMutationContext = {}): ReadonlyData<Task> {
   if (input.status === "complete") throw Object.assign(new Error("A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence."), { statusCode: 409 });
-  const taskIds = new Set(currentSnapshot.tasks.map((task) => task.id));
   const nextSerialNumber =
     currentSnapshot.tasks.reduce((max, task) => {
       if (task.subsystemIds[0] !== input.subsystemIds[0]) {
@@ -3257,7 +3321,7 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
       return Number.isFinite(serialNumber) ? Math.max(max, serialNumber) : max;
     }, 0) + 1;
   const task: Task = {
-    id: uniqueId(toSlug(input.title) || "task", taskIds),
+    id: randomUUID(),
     createdAt: new Date().toISOString(),
     serialNumber: nextSerialNumber,
     projectId: input.projectId,
@@ -3346,10 +3410,12 @@ export function createMilestone(input: MilestoneInput) {
       .find((candidate): candidate is string => Boolean(candidate)) ??
     fallbackSeasonId;
   const milestone: Milestone = {
-    id: uniqueId(toSlug(`${input.title} ${input.startAt.slice(0, 10)}`) || "milestone", milestoneIds),
+    id: uniqueId(toSlug(`${input.title} ${input.date ?? input.startAt?.slice(0, 10) ?? "undated"}`) || "milestone", milestoneIds),
     seasonId,
     title: input.title,
     type: input.type,
+    date: input.date ?? null,
+    ...(input.dateLabel ? { dateLabel: input.dateLabel } : {}),
     startAt: input.startAt,
     endAt: input.endAt,
     isExternal: input.isExternal,
@@ -3744,7 +3810,12 @@ export function createReport(input: ReportInput) {
     return reportFromQaReport(undefined, report);
   }
   const report: TeamReport = { ...input, id: uniqueId(toSlug(input.summary) || "team-report", new Set(currentSnapshot.teamReports.map((item) => item.id))) };
-  replaceCurrentSnapshot({ ...currentSnapshot, teamReports: [...currentSnapshot.teamReports, report] });
+  publishAuditedSnapshot({ ...currentSnapshot, teamReports: [...currentSnapshot.teamReports, report] }, {
+    operation: "create", entityType: "report", entityId: report.id, entityLabel: report.summary,
+    projectId: report.projectId, actorMemberId: report.createdByMemberId ?? report.requestedById,
+    memberIds: [...report.participantIds, report.mentorId],
+    detailsJson: { reportType: report.reportType, targetRefs: report.targetRefs, status: report.status },
+  });
   return report;
 }
 
@@ -3991,7 +4062,7 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  assertCalendarInterval(input.startAt ?? currentMilestone.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
+  assertCalendarInterval(input.startAt === undefined ? currentMilestone.startAt : input.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
   let updatedMilestone: Milestone | null = null;
   const desiredProjectIds = input.projectIds === undefined ? undefined : uniqueIds(input.projectIds);
   const nextProjectIds = desiredProjectIds ?? (currentMilestone.projectIds ?? []);
@@ -4113,11 +4184,13 @@ export function createMeeting(input: MeetingInput) {
     fallbackSeasonId;
   const meeting = normalizeMeetingSchedule(
     {
-      id: uniqueId(toSlug(`${input.title} ${input.startAt.slice(0, 10)}`) || "meeting", meetingIds),
+      id: uniqueId(toSlug(`${input.title} ${input.date ?? input.startAt?.slice(0, 10) ?? "undated"}`) || "meeting", meetingIds),
       title: input.title,
       meetingType: input.meetingType ?? "general",
       seasonId,
       projectIds,
+      date: input.date,
+      ...(input.dateLabel ? { dateLabel: input.dateLabel } : {}),
       startAt: input.startAt,
       endAt: input.endAt ?? null,
       location: input.location ?? "",
@@ -4161,7 +4234,7 @@ export function updateMeeting(meetingId: string, input: Partial<MeetingInput>) {
       .find((candidate): candidate is string => Boolean(candidate)) ??
     currentMeeting.seasonId ??
     fallbackSeasonId;
-  const startAt = input.startAt ?? currentMeeting.startAt;
+  const startAt = input.startAt === undefined ? currentMeeting.startAt : input.startAt;
   assertCalendarInterval(startAt, input.endAt === undefined ? currentMeeting.endAt : input.endAt);
   const updatedMeeting = normalizeMeetingSchedule(
     {
@@ -4169,6 +4242,8 @@ export function updateMeeting(meetingId: string, input: Partial<MeetingInput>) {
       ...input,
       seasonId,
       projectIds,
+      date: input.date === undefined ? currentMeeting.date : input.date,
+      dateLabel: input.dateLabel === undefined ? currentMeeting.dateLabel : input.dateLabel,
       startAt,
       endAt:
         input.endAt === undefined
@@ -4230,11 +4305,15 @@ export function createWorkLog(
 ) {
   const workLog: WorkLog = {
     id: nextWorkLogId(),
+    ...(input.submissionId ? { submissionId: input.submissionId } : {}),
     taskId: input.taskId,
     date: input.date,
     hours: input.hours,
     participantIds: input.participantIds,
     notes: input.notes,
+    recordType: input.recordType ?? "recorded",
+    ...(input.dateBasis ? { dateBasis: input.dateBasis } : {}),
+    ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
     photoUrl: input.photoUrl ?? "",
     createdById: input.createdById ?? null,
   };
@@ -4259,6 +4338,68 @@ export function createWorkLog(
   });
 
   return workLog;
+}
+
+export function reconstructMissingWorkLogCoverage(auditContext: AuditMutationContext = {}) {
+  const existingTaskIds = new Set(currentSnapshot.workLogs.map((workLog) => workLog.taskId));
+  const meetingsById = new Map(currentSnapshot.meetings.map((meeting) => [meeting.id, meeting] as const));
+  const missingTasks = currentSnapshot.tasks.filter((task) => !existingTaskIds.has(task.id));
+  const workLogs = missingTasks.map((task): WorkLog => {
+    const linkedMeeting = (task.scheduleRefs ?? [])
+      .map((reference) => reference.kind === "meeting" ? meetingsById.get(reference.id) : undefined)
+      .find((meeting) => Boolean(meeting?.date));
+    const createdAtDate = task.createdAt?.slice(0, 10);
+    const date = task.startDate ?? task.dueDate ?? linkedMeeting?.date ?? createdAtDate ?? null;
+    const dateBasis = task.startDate
+      ? "planned-start"
+      : task.dueDate
+        ? "planned-due"
+        : linkedMeeting?.date
+          ? "meeting-date"
+          : createdAtDate
+            ? "created-at"
+            : "unknown";
+    const dateNote = dateBasis === "planned-start"
+      ? "copied from the planned task start date"
+      : dateBasis === "planned-due"
+        ? "copied from the planned task due date"
+        : dateBasis === "meeting-date"
+          ? "copied from a linked meeting date"
+          : dateBasis === "created-at"
+            ? "copied from the task creation date"
+            : "unavailable in the source data";
+    return {
+      id: `log-reconstructed-${task.id}`,
+      taskId: task.id,
+      date,
+      hours: null,
+      participantIds: [],
+      notes: `RECONSTRUCTED COVERAGE MARKER: not evidence of work. No completion source, participant attribution, or duration is recorded for this task. The displayed date was ${dateNote}; it is not an observed work date. Replace this marker only with source-backed work evidence.`,
+      recordType: "reconstructed",
+      dateBasis,
+      createdById: null,
+    };
+  });
+
+  if (workLogs.length === 0) return { created: 0, workLogs: [] as WorkLog[] };
+
+  const actions = workLogs.map((workLog) => {
+    const task = currentSnapshot.tasks.find((candidate) => candidate.id === workLog.taskId);
+    return {
+      operation: "create" as const,
+      entityType: "worklog" as const,
+      entityId: workLog.id,
+      entityLabel: task?.title ?? workLog.taskId,
+      projectId: task?.projectId ?? null,
+      taskId: task?.id ?? null,
+      subsystemId: task?.subsystemIds[0] ?? null,
+      actorMemberId: auditContext.actorMemberId ?? null,
+      requestId: auditContext.requestId ?? null,
+      detailsJson: { recordType: "reconstructed", dateBasis: workLog.dateBasis, hours: null, participantIds: [] },
+    };
+  });
+  publishAuditedSnapshot({ ...currentSnapshot, workLogs: [...currentSnapshot.workLogs, ...workLogs] }, ...actions);
+  return { created: workLogs.length, workLogs };
 }
 
 export function updateWorkLog(
@@ -4417,12 +4558,12 @@ export function updateTask(
   return activeSnapshotState().current.tasks.find((record) => record.id === savedTask.id)!;
 }
 
-export function removeTask(taskId: string) {
+export function removeTask(taskId: string, auditContext: AuditMutationContext = {}) {
   const task = currentSnapshot.tasks.find((candidate) => candidate.id === taskId);
   if (!task) {
     return null;
   }
-  assertTasksHaveNoLinkedPurchaseItems(new Set([taskId]));
+  assertTasksHaveNoInventoryReferences(new Set([taskId]));
   assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
   const riskIdsToRemove = new Set(currentSnapshot.risks
     .filter((risk) => risk.mitigationTaskId === taskId || (
@@ -4456,7 +4597,8 @@ export function removeTask(taskId: string) {
     subsystemId: task.subsystemIds[0] ?? "",
     taskId: task.id,
     memberIds: [task.ownerId, ...task.assigneeIds, task.mentorId],
-    actorMemberId: task.ownerId,
+    actorMemberId: auditContext.actorMemberId ?? null,
+    requestId: auditContext.requestId ?? null,
   });
 
   return task;
@@ -4465,7 +4607,7 @@ export function removeTask(taskId: string) {
 function recordProductionItemAudit(
   entityType: "purchase-item",
   operation: "create" | "update" | "delete",
-  item: { id: string; title: string; taskId?: string; subsystemId?: string; requestedById?: string | null },
+  item: { id: string; title: string; taskId?: string | null; subsystemId?: string; requestedById?: string | null },
   auditContext: AuditMutationContext,
   changedFields?: string[],
 ) {
@@ -4491,9 +4633,12 @@ export function createPurchaseItem(
 ) {
   assertValidDiscretePurchaseQuantity(input);
   const itemIds = new Set(currentSnapshot.purchaseItems.map((item) => item.id));
+  const task = currentSnapshot.tasks.find((candidate) => candidate.id === input.taskId);
   const item: PurchaseItem = {
     id: uniqueId(toSlug(input.title) || "purchase-item", itemIds),
     ...input,
+    seasonId: task ? currentSnapshot.projects.find((project) => project.id === task.projectId)?.seasonId : undefined,
+    projectId: task?.projectId ?? null,
     receipts: [],
   };
 
@@ -4575,7 +4720,7 @@ export function validateReceivedPurchaseItemUpdate(previousItem: PurchaseReceipt
 
 function assertValidDiscretePurchaseQuantity(item: Pick<PurchaseItem, "kind" | "partDefinitionId" | "quantity">) {
   if (item.kind !== "manufacturing-service" && item.partDefinitionId !== null &&
-      (!Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
+      (item.quantity === null || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
     throw Object.assign(new Error("Discrete part purchase quantity must be a positive whole number."), { statusCode: 400 });
   }
 }
@@ -4598,6 +4743,7 @@ export function receivePurchaseItem(
     return { item, receipt: priorOperation, replayed: true as const };
   }
   if (!normalizedQuantityIsValid) return { error: "invalid-quantity" as const };
+  if (item.quantity === null) return { error: "unknown-purchase-quantity" as const };
   const createsPartInstances = item.kind !== "manufacturing-service" && !(item.partDefinitionId === null && item.materialId !== null) && item.partDefinitionId !== null;
   if (createsPartInstances && !currentSnapshot.partDefinitions.some((definition) => definition.id === item.partDefinitionId)) {
     return { error: "missing-part-definition" as const };
@@ -4609,8 +4755,9 @@ export function receivePurchaseItem(
   if (received + quantity - item.quantity > floatingPointTolerance) {
     return { error: "over-receipt" as const };
   }
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === item.taskId);
-  if (!task) return { error: "not-found" as const };
+  const task = item.taskId ? currentSnapshot.tasks.find((candidate) => candidate.id === item.taskId) : undefined;
+  const projectId = task?.projectId ?? item.projectId ?? currentSnapshot.projects.find((project) => project.seasonId === item.seasonId && project.projectType === "operations")?.id;
+  if ((!task && item.taskId) || !projectId) return { error: "not-found" as const };
 
   const receiptIds = new Set(receipts.map((receipt) => receipt.id));
   const receiptId = uniqueId(`${item.id}-receipt`, receiptIds);
@@ -4621,14 +4768,17 @@ export function receivePurchaseItem(
     ? currentSnapshot.materials.find((candidate) => candidate.id === item.materialId)
     : undefined;
   if (isMaterialPurchase && !material) return { error: "not-found" as const };
-  if (material && material.onHandQuantity > 0 && material.location.trim() !== input.location.trim()) {
+  if (material && currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === material.id && transaction.operationId === input.operationId)) {
+    return { error: "operation-conflict" as const };
+  }
+  if (material && material.onHandQuantity !== null && material.onHandQuantity > 0 && material.location.trim() !== input.location.trim()) {
     return { error: "location-conflict" as const };
   }
   const nextMaterials = material
     ? currentSnapshot.materials.map((candidate) => candidate.id === material.id
       ? {
           ...candidate,
-          onHandQuantity: Number((candidate.onHandQuantity + quantity).toFixed(12)),
+          onHandQuantity: candidate.onHandQuantity === null ? null : Number((candidate.onHandQuantity + quantity).toFixed(12)),
           // A material has one stock location. Keep the established location
           // when it already has stock rather than moving that stock on receipt.
           location: candidate.onHandQuantity === 0 ? input.location.trim() : candidate.location,
@@ -4644,7 +4794,7 @@ export function receivePurchaseItem(
         id,
         ...normalizePmCadProvenance({}),
         partDefinitionId: item.partDefinitionId!,
-        intendedSubsystemId: task.subsystemIds[0] ?? null,
+        intendedSubsystemId: task?.subsystemIds[0] ?? null,
         intendedMechanismId: null,
         location: { kind: "stock", location: input.location },
         photoUrl: "",
@@ -4652,19 +4802,28 @@ export function receivePurchaseItem(
       return part;
     })
     : [];
+  const recordedAt = new Date().toISOString();
   const receipt: PurchaseReceipt = {
     id: receiptId,
     operationId: input.operationId,
     quantity,
     location,
-    receivedAt: new Date().toISOString(),
+    receivedAt: recordedAt,
     partInstanceIds: partInstances.map((part) => part.id),
   };
+  const materialTransaction: MaterialTransaction | null = material ? {
+    id: uniqueId(`material-transaction-${toSlug(input.operationId) || "receipt"}`, new Set(currentSnapshot.materialTransactions.map((row) => row.id))),
+    operationId: input.operationId, materialId: material.id, movementType: "receipt", quantityDelta: quantity,
+    reason: `Purchase receipt ${item.id}`, recordedAt, actorMemberId: auditContext.actorMemberId ?? null,
+    ...(item.taskId ? { taskId: item.taskId } : {}), projectId, purchaseItemId: item.id, purchaseReceiptId: receipt.id,
+    occurredAt: recordedAt.slice(0, 10), sourceReference: `Purchase item ${item.id}, receipt ${receipt.id}`,
+  } : null;
   const updatedItem: PurchaseItem = { ...item, receipts: [...receipts, receipt] };
   const nextSnapshot = {
     ...currentSnapshot,
     purchaseItems: currentSnapshot.purchaseItems.map((candidate) => candidate.id === itemId ? updatedItem : candidate),
     materials: nextMaterials,
+    materialTransactions: materialTransaction ? [...currentSnapshot.materialTransactions, materialTransaction] : currentSnapshot.materialTransactions,
     partInstances: [...currentSnapshot.partInstances, ...partInstances],
   };
   replaceCurrentSnapshot(nextSnapshot);
@@ -4738,10 +4897,12 @@ export function createMember(input: MemberInput) {
 
 function assertMemberTaskPeople(memberId: string, candidate: SnapshotView, operation: "changing this person's role" | "removing this person") {
   const tasksById = new Map(candidate.tasks.map((task) => [task.id, task]));
-  const invalid = currentSnapshot.tasks.filter((task) =>
-    (task.ownerId === memberId || task.mentorId === memberId || task.assigneeIds.includes(memberId)) &&
-    validateTaskPeople(candidate, tasksById.get(task.id)!),
-  );
+  const invalid = currentSnapshot.tasks.filter((task) => {
+    if (task.ownerId !== memberId && task.mentorId !== memberId && !task.assigneeIds.includes(memberId)) return false;
+    const retained = tasksById.get(task.id)!;
+    return (!retained.ownerId && !retained.mentorId && retained.assigneeIds.length === 0) ||
+      validateTaskPeople(candidate, retained);
+  });
   if (invalid.length) throw Object.assign(new Error(`Reassign ${invalid.length} task${invalid.length === 1 ? "" : "s"} before ${operation}.`), { statusCode: 409 });
 }
 
@@ -4820,6 +4981,9 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
+  if (currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
+    throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
+  }
   const cancelledQaTaskIds = new Set(getQaRequests()
     .filter((request) => request.mentorId === memberId && (request.status === "requested" || request.status === "in-review"))
     .flatMap((request) => request.targetRefs.filter((ref) => ref.kind === "task").map((ref) => ref.id)));
