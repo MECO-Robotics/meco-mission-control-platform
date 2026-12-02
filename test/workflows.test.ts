@@ -507,7 +507,7 @@ test("deploy bootstrap script guards Linux-only execution and installs prerequis
   );
 });
 
-test("ci workflow watches deploy artifacts and runs the full validation matrix", () => {
+test("ci validates every release branch push and runs the full validation matrix", () => {
   const ciWorkflow = readRepoFile(".github/workflows/ci.yml");
 
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
@@ -521,15 +521,6 @@ test("ci workflow watches deploy artifacts and runs the full validation matrix",
       "- main",
       "push:",
       "branch-model",
-      '".github/workflows/deploy-vps.yml"',
-      '"deploy/**"',
-      '"docker-compose.prod.yml"',
-      '"Dockerfile"',
-      '".dockerignore"',
-      '"tsconfig.test.json"',
-      '"test/**"',
-      '"CONTRIBUTING.md"',
-      '".nvmrc"',
       "npm ci",
       "npm run verify",
       "npx prisma validate",
@@ -538,5 +529,9 @@ test("ci workflow watches deploy artifacts and runs the full validation matrix",
     ],
     "ci workflow",
   );
+  const pushTrigger = ciWorkflow.match(/^  push:\n(?:    .+\n)+/m)?.[0];
+  assert.ok(pushTrigger, "release branches need a push CI run for their exact revision");
+  assert.doesNotMatch(pushTrigger, /^    paths(?:-ignore)?:/m);
+  assertIncludesAll(pushTrigger, ["- development", "- staging", '- "staging/**"', "- main"], "release branch pushes");
   assert.doesNotMatch(ciWorkflow.split("permissions:")[0], /"(?:feature|fix|hotfix)\/\*\*"/);
 });
