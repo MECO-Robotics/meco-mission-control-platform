@@ -505,7 +505,7 @@ test("task reassign preserves collaborators and removes stale owner assignees", 
 test("task start and meeting calendar dates default on omission and retain explicit null", async () => {
   await withIntegrationApp(async ({ app, resetLimits }) => {
     const task = await app.inject({ method: "POST", url: "/api/tasks", payload: {
-      title: "Unknown start", summary: "Known deadline only", projectId: "project-robot-2026", workTypeId: "robot:design",
+      title: "Unknown start", summary: "Known deadline only", subsystemIds: ["drive"], projectId: "project-robot-2026", workTypeId: "robot:design",
       ownerId: "ava", mentorId: "marco", startDate: null, dueDate: "2027-06-01", priority: "medium", status: "not-started", estimatedHours: 1,
     } });
     assert.equal(task.statusCode, 201, task.body);
