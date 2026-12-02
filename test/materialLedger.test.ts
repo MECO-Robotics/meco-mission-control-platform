@@ -62,3 +62,24 @@ test("material routes record idempotent stock movements and reject direct balanc
     assert.equal(latest.json().materials.find((item: { id: string }) => item.id === material.id).onHandQuantity, initialQuantity + 3);
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });
+
+test("material editors can leave photos empty, retain them on unrelated edits, and clear them", async () => {
+  await withIntegrationApp(async ({ app }) => {
+    const created = await app.inject({
+      method: "POST", url: "/api/materials",
+      payload: { name: "Audit wire", category: "consumable", unit: "ft", reorderPoint: 0.5, location: "Shelf A", preferredVendorId: null, photoUrl: "" },
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(Object.hasOwn(created.json().item, "photoUrl"), false);
+    const url = `/api/materials/${created.json().item.id}`;
+    const photoUrl = "https://example.org/wire.jpg";
+    const patch = (payload: object) => app.inject({ method: "PATCH", url, payload });
+    const set = await patch({ photoUrl });
+    assert.equal(set.statusCode, 200, set.body);
+    assert.equal((await patch({ location: "Shelf B" })).json().item.photoUrl, photoUrl);
+    assert.equal((await patch({ photoUrl: "invalid" })).statusCode, 400);
+    const cleared = await patch({ photoUrl: "" });
+    assert.equal(cleared.statusCode, 200, cleared.body);
+    assert.equal(Object.hasOwn(cleared.json().item, "photoUrl"), false);
+  }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
+});
