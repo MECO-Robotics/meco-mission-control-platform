@@ -67,6 +67,18 @@ function hasCorrectiveHistory(snapshot: ReturnType<typeof getSnapshot>, taskId: 
       snapshot.testFindings.some((finding) => finding.reportId === report.id));
 }
 
+test("reloading the ledger retains the exact balance after fractional receipts", () => {
+  const material = createMaterial({ name: "Fractional stock", category: "hardware", unit: "kg", reorderPoint: null, location: "Shelf", preferredVendorId: null, notes: "" });
+  for (const [index, quantity] of [4000, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1].entries()) {
+    const result = createMaterialTransaction(material.id, { operationId: `fraction-${index}`, movementType: "receipt", quantity, reason: "Stock received" });
+    assert.ok(!("error" in result));
+  }
+  const readBalance = () => getSnapshot().materials.find(row => row.id === material.id)?.onHandQuantity;
+  assert.equal(readBalance(), 4000.6);
+  resetStore(getSnapshot());
+  assert.equal(readBalance(), 4000.6);
+});
+
 test("purchase commands keep receipt history owned by receiving", () => {
   const task = getSnapshot().tasks[0]!;
   const material = createMaterial({ name: "Receipt ownership stock", category: "hardware", unit: "each", reorderPoint: 0, location: "Receiving shelf", preferredVendorId: null, notes: "" });
@@ -90,6 +102,16 @@ test("purchase commands keep receipt history owned by receiving", () => {
   assert.equal(getSnapshot().materials.find((item) => item.id === material.id)?.onHandQuantity, 5);
   assert.equal(getSnapshot().materialTransactions.filter((row) => row.purchaseItemId === created.id).length, 1);
   const afterReceive = getSnapshot();
+  const copiedPurchaseEntry = createMaterialTransaction(material.id, {
+    operationId: "domain-receipt", movementType: "receipt", quantity: 4,
+    reason: `Purchase receipt ${created.id}`, taskId: task.id, projectId: task.projectId,
+  });
+  assert.equal(copiedPurchaseEntry.error, "operation-conflict");
+  assert.equal(createMaterialTransaction(material.id, {
+    operationId: "negative-consumption", movementType: "consumption", quantity: -1, reason: "Invalid",
+  }).error, "invalid-quantity");
+  assert.equal(getSnapshot(), afterReceive);
+
   const beforeReplayActions = afterReceive.actions?.length ?? 0;
   const replay = receivePurchaseItem(created.id, { operationId: "domain-receipt", quantity: 4, location: "Receiving shelf" });
   assert.ok("replayed" in replay && replay.replayed);

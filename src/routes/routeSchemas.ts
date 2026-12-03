@@ -1,3 +1,4 @@
+import { MAX_MANUAL_MOVEMENT_QUANTITY } from "../domain/materialLedger";
 import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
 import { taskTargetsSchema } from "../domain/taskTargets";
@@ -563,7 +564,7 @@ export const materialPatchSchema = materialCommandFields.partial().strict();
 export const materialTransactionSchema = z.object({
   operationId: z.string().trim().min(1).max(200),
   movementType: z.enum(["receipt", "consumption", "adjustment"]),
-  quantity: z.coerce.number().positive().finite().max(1000000),
+  quantity: z.coerce.number().positive().finite().max(MAX_MANUAL_MOVEMENT_QUANTITY),
   adjustmentDirection: z.enum(["increase", "decrease"]).optional(),
   reason: z.string().trim().min(1).max(1000),
   taskId: z.string().trim().min(1).optional(),

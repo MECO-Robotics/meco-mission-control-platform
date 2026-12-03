@@ -1,9 +1,10 @@
+import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
 import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
-import { uniqueIds } from "../domain/ids";
+import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
@@ -24,7 +25,6 @@ import type {
   MilestoneRequirement,
   Milestone,
   Material,
-  MaterialTransaction,
   Mechanism,
   ManufacturingProcessRecord,
   Member,
@@ -580,16 +580,10 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
   });
 
   const materialTransactions = clonedSnapshot.materialTransactions ?? [];
-  const balances = new Map<string, number>();
-  const unknownBalances = new Set<string>();
-  for (const transaction of materialTransactions) {
-    if (transaction.quantityDelta === null) unknownBalances.add(transaction.materialId);
-    else balances.set(transaction.materialId, (balances.get(transaction.materialId) ?? 0) + transaction.quantityDelta);
-  }
   return deriveTaskSummaries(normalizeSnapshotTaskSerials({
     ...normalizedSnapshot,
     materialTransactions,
-    materials: normalizedSnapshot.materials.map((material) => ({ ...material, onHandQuantity: unknownBalances.has(material.id) ? null : Number((balances.get(material.id) ?? 0).toFixed(12)) })),
+    materials: restoreMaterialBalances(normalizedSnapshot.materials, materialTransactions),
     actions: normalizedSnapshot.actions ?? [],
   }));
 }
@@ -862,28 +856,6 @@ function normalizeWorkspaceColor(color: string | undefined) {
 
   const trimmedColor = color.trim();
   return /^#[0-9A-Fa-f]{6}$/.test(trimmedColor) ? trimmedColor : undefined;
-}
-
-function toSlug(value: string) {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-}
-
-function uniqueId(base: string, existingIds: Set<string>) {
-  if (!existingIds.has(base)) {
-    return base;
-  }
-
-  let counter = 2;
-  while (existingIds.has(`${base}-${counter}`)) {
-    counter += 1;
-  }
-
-  return `${base}-${counter}`;
 }
 
 function normalizePartInstanceSnapshot(snapshot: PlatformSnapshot) {
@@ -2307,39 +2279,26 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
 }
 
 export function getMaterialTransactions(materialId: string) {
-  return currentSnapshot.materialTransactions.filter((transaction) => transaction.materialId === materialId).slice().sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  return currentSnapshot.materialTransactions.filter((transaction) => transaction.materialId === materialId).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 }
 
 export function createMaterialTransaction(
   materialId: string,
-  input: { operationId: string; movementType: "receipt" | "consumption" | "adjustment"; quantity: number; adjustmentDirection?: "increase" | "decrease"; reason: string; taskId?: string; projectId?: string },
+  input: ManualMaterialMovement,
   auditContext: AuditMutationContext = {},
 ) {
   const material = currentSnapshot.materials.find((candidate) => candidate.id === materialId);
   if (!material) return { error: "not-found" as const };
-  const prior = currentSnapshot.materialTransactions.find((transaction) => transaction.materialId === materialId && transaction.operationId === input.operationId);
-  const sign = input.movementType === "consumption" || (input.movementType === "adjustment" && input.adjustmentDirection === "decrease") ? -1 : 1;
-  const quantityDelta = Number((input.quantity * sign).toFixed(12));
-  if (!Number.isFinite(quantityDelta) || quantityDelta === 0 || input.quantity > 1000000 || !input.reason.trim() || (input.movementType === "adjustment" && input.adjustmentDirection !== "increase" && input.adjustmentDirection !== "decrease")) return { error: "invalid-quantity" as const };
-  if (prior) {
-    const same = prior.movementType === input.movementType && prior.quantityDelta === quantityDelta && prior.reason === input.reason.trim() && prior.taskId === input.taskId && prior.projectId === input.projectId;
-    return same ? { material, transaction: prior, replayed: true as const } : { error: "operation-conflict" as const };
-  }
-  if (material.category === "tool" && input.movementType === "consumption") return { error: "tools-not-consumable" as const };
-  if (input.taskId && !currentSnapshot.tasks.some((task) => task.id === input.taskId)) return { error: "invalid-reference" as const };
-  if (input.projectId && !currentSnapshot.projects.some((project) => project.id === input.projectId)) return { error: "invalid-reference" as const };
-  if (material.onHandQuantity === null && quantityDelta < 0) return { error: "unknown-stock" as const };
-  const nextBalance = material.onHandQuantity === null ? null : Number((material.onHandQuantity + quantityDelta).toFixed(12));
-  if (nextBalance !== null && nextBalance < 0) return { error: "insufficient-stock" as const };
-  const transaction: MaterialTransaction = {
-    id: uniqueId(`material-transaction-${toSlug(input.operationId) || "movement"}`, new Set(currentSnapshot.materialTransactions.map((row) => row.id))),
-    operationId: input.operationId, materialId, movementType: input.movementType, quantityDelta,
-    reason: input.reason.trim(), recordedAt: new Date().toISOString(), actorMemberId: auditContext.actorMemberId ?? null,
-    ...(input.taskId ? { taskId: input.taskId } : {}), ...(input.projectId ? { projectId: input.projectId } : {}),
-  };
+  const referencesExist = (!input.taskId || currentSnapshot.tasks.some(task => task.id === input.taskId)) &&
+    (!input.projectId || currentSnapshot.projects.some(project => project.id === input.projectId));
+  const movement = planManualMovement(material, currentSnapshot.materialTransactions, input, {
+    referencesExist, actorMemberId: auditContext.actorMemberId ?? null, recordedAt: new Date().toISOString(),
+  });
+  if ("error" in movement || movement.replayed) return movement;
+  const { transaction } = movement;
   replaceCurrentSnapshot({
     ...currentSnapshot,
-    materials: currentSnapshot.materials.map((candidate) => candidate.id === materialId ? { ...candidate, onHandQuantity: nextBalance } : candidate),
+    materials: currentSnapshot.materials.map((candidate) => candidate.id === materialId ? movement.material : candidate),
     materialTransactions: [...currentSnapshot.materialTransactions, transaction],
   });
   recordAuditAction({ operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: material.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null });
@@ -4751,7 +4710,7 @@ export function receivePurchaseItem(
   }
   if (!normalizedQuantityIsValid) return { error: "invalid-quantity" as const };
   if (item.quantity === null) return { error: "unknown-purchase-quantity" as const };
-  const createsPartInstances = item.kind !== "manufacturing-service" && !(item.partDefinitionId === null && item.materialId !== null) && item.partDefinitionId !== null;
+  const createsPartInstances = item.kind !== "manufacturing-service" && item.partDefinitionId !== null;
   if (createsPartInstances && !currentSnapshot.partDefinitions.some((definition) => definition.id === item.partDefinitionId)) {
     return { error: "missing-part-definition" as const };
   }
@@ -4775,25 +4734,15 @@ export function receivePurchaseItem(
     ? currentSnapshot.materials.find((candidate) => candidate.id === item.materialId)
     : undefined;
   if (isMaterialPurchase && !material) return { error: "not-found" as const };
-  if (material && currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === material.id && transaction.operationId === input.operationId)) {
-    return { error: "operation-conflict" as const };
-  }
-  if (material && material.onHandQuantity !== null && material.onHandQuantity > 0 && material.location.trim() !== input.location.trim()) {
-    return { error: "location-conflict" as const };
-  }
-  const nextMaterials = material
-    ? currentSnapshot.materials.map((candidate) => candidate.id === material.id
-      ? {
-          ...candidate,
-          onHandQuantity: candidate.onHandQuantity === null ? null : Number((candidate.onHandQuantity + quantity).toFixed(12)),
-          // A material has one stock location. Keep the established location
-          // when it already has stock rather than moving that stock on receipt.
-          location: candidate.onHandQuantity === 0 ? input.location.trim() : candidate.location,
-        }
-      : candidate)
-    : currentSnapshot.materials;
+  const recordedAt = new Date().toISOString();
+  const stock = material ? planPurchasedStock(material, currentSnapshot.materialTransactions, {
+    operationId: input.operationId, quantity, location, purchaseItemId: item.id,
+    purchaseReceiptId: receiptId, taskId: item.taskId, projectId, recordedAt,
+    actorMemberId: auditContext.actorMemberId ?? null,
+  }) : null;
+  if (stock && "error" in stock) return stock;
   const partIds = new Set(currentSnapshot.partInstances.map((part) => part.id));
-  const partInstances = item.kind !== "manufacturing-service" && !isMaterialPurchase && item.partDefinitionId !== null
+  const partInstances = createsPartInstances
     ? Array.from({ length: input.quantity }, () => {
       const id = uniqueId(`part-instance-${item.partDefinitionId}`, partIds);
       partIds.add(id);
@@ -4809,7 +4758,6 @@ export function receivePurchaseItem(
       return part;
     })
     : [];
-  const recordedAt = new Date().toISOString();
   const receipt: PurchaseReceipt = {
     id: receiptId,
     operationId: input.operationId,
@@ -4818,19 +4766,12 @@ export function receivePurchaseItem(
     receivedAt: recordedAt,
     partInstanceIds: partInstances.map((part) => part.id),
   };
-  const materialTransaction: MaterialTransaction | null = material ? {
-    id: uniqueId(`material-transaction-${toSlug(input.operationId) || "receipt"}`, new Set(currentSnapshot.materialTransactions.map((row) => row.id))),
-    operationId: input.operationId, materialId: material.id, movementType: "receipt", quantityDelta: quantity,
-    reason: `Purchase receipt ${item.id}`, recordedAt, actorMemberId: auditContext.actorMemberId ?? null,
-    ...(item.taskId ? { taskId: item.taskId } : {}), projectId, purchaseItemId: item.id, purchaseReceiptId: receipt.id,
-    occurredAt: recordedAt.slice(0, 10), sourceReference: `Purchase item ${item.id}, receipt ${receipt.id}`,
-  } : null;
   const updatedItem: PurchaseItem = { ...item, receipts: [...receipts, receipt] };
   const nextSnapshot = {
     ...currentSnapshot,
     purchaseItems: currentSnapshot.purchaseItems.map((candidate) => candidate.id === itemId ? updatedItem : candidate),
-    materials: nextMaterials,
-    materialTransactions: materialTransaction ? [...currentSnapshot.materialTransactions, materialTransaction] : currentSnapshot.materialTransactions,
+    materials: stock ? currentSnapshot.materials.map(row => row.id === stock.material.id ? stock.material : row) : currentSnapshot.materials,
+    materialTransactions: stock ? [...currentSnapshot.materialTransactions, stock.transaction] : currentSnapshot.materialTransactions,
     partInstances: [...currentSnapshot.partInstances, ...partInstances],
   };
   replaceCurrentSnapshot(nextSnapshot);
