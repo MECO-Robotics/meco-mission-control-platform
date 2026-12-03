@@ -1,3 +1,4 @@
+import { applySponsorCommand, sponsorDesk } from "../domain/sponsorAgreement";
 import { grantDesk, recordGrantCommand } from "../domain/grantApplications";
 import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
@@ -4589,6 +4590,15 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   }
 
   return updatedMilestone;
+}
+
+export function readSponsorDesk(projectId: string, actorId: string) {
+  return sponsorDesk(currentSnapshot, projectId, actorId);
+}
+export function updateSponsorDesk(projectId: string, request: Parameters<typeof applySponsorCommand>[2], actorId: string, mentor: boolean) {
+  const rows = applySponsorCommand(currentSnapshot, projectId, request, actorId, mentor);
+  if (rows !== currentSnapshot.sponsorAgreements) replaceCurrentSnapshot({ ...currentSnapshot, sponsorAgreements: rows });
+  return readSponsorDesk(projectId, actorId);
 }
 
 export function readGrantDesk(projectId: string) {

@@ -1,3 +1,4 @@
+import { sponsorRecord } from "../domain/sponsorAgreement";
 import { revisionRecord } from "../domain/revisionDisposition";
 import { grantRecord } from "../domain/grantApplications";
 import { releaseEntry } from "../domain/fabricationRelease";
@@ -48,6 +49,7 @@ const snapshotCollectionKeys = [
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "driveEvidenceReviews",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
+  "sponsorAgreements",
   "grantApplications",
   "outreachEvidence", "awardPackets",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
@@ -60,6 +62,7 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
+  "sponsorAgreements",
   "retrospectiveActions",
   "driveEvidenceReviews",
   "grantApplications",
@@ -77,6 +80,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   grantApplications: grantRecord,
   outreachEvidence: evidenceRow,
+  sponsorAgreements: sponsorRecord,
   awardPackets: packetRow,
   batteryPacks: packRecord,
   revisionChanges: revisionRecord,

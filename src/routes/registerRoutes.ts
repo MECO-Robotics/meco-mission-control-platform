@@ -1,3 +1,4 @@
+import { registerSponsorRoutes } from "./sponsorRoutes";
 import { registerGrantRoutes } from "./grantRoutes";
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
 import { registerRobotConfigurationRoutes } from "./robotConfigurationRoutes";
@@ -1657,6 +1658,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerSponsorRoutes(app, requireApiSessionIfEnabled);
   registerGrantRoutes(app, requireApiSessionIfEnabled);
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
   registerRobotConfigurationRoutes(app, requireApiSessionIfEnabled);

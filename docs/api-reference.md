@@ -360,6 +360,10 @@ GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualif
 
 GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
 
+### Sponsor agreements
+
+Active project-season members can read a non-robot project's sponsor agreements with `GET /api/sponsors/:projectId`. Send a signed command to the same path with `POST`, an agreement ID, operation ID and expected revision. A lead or mentor can record benefits promised by either party, sign completion with evidence, nominate a successor and withdraw a pending nomination. The nominee accepts the handoff. Renewal produces a separate term with outstanding commitments, retaining the original term and signatures.
+
 ### Pit interviews
 
 Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-visits`. A lead schedules team interviews and evidence-based follow-ups. The assigned event scout records the team's answer or an unsuccessful visit. Follow-up comparisons retain the selected event observation, scout, and reason. Closing records a signed disposition. Each change includes an operation ID, and updates require the previous visit entry.
