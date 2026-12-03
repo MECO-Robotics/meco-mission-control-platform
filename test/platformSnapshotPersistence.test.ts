@@ -223,6 +223,37 @@ test("default development platform stores acknowledge only durable commits and s
         assertScoutThrows(() => pit({...resolve, sourceId:missed.id}), /inconclusive/);
         pit(resolve);
         assertEqual(store.getSnapshot().pitInterviews.at(-1).history.at(-1).source.match, "Q1");
+        const rank = {kind:"rank", operationId:"rank-42", previousId:null, role:"Defense", team:42, position:1, reason:"Consistently slowed opposing cycles"};
+        const pick = command => store.recordAllianceSelection(event.id, command, repairer);
+        pick(rank);
+        pick({...rank, operationId:"rank-9", previousId:"rank-42", team:9, position:2});
+        pick({...rank, operationId:"rank-score", previousId:"rank-9", team:42, role:"Scoring"});
+        pick({kind:"focus", role:"Scoring", reason:"Need a scoring first partner", operationId:"target-first", previousId:"rank-score"});
+        const invited = {kind:"invitation", team:42, outcome:"joinedUs", alliance:"", reason:"Captain confirmed", operationId:"invite-42", previousId:"target-first"};
+        pick(invited); pick(invited);
+        assertScoutThrows(() => pick({...invited, operationId:"stale-mark"}), /changed/);
+        pick({kind:"focus", role:"Defense", reason:"First partner supplies scoring", operationId:"target-second", previousId:"invite-42"});
+        const decision = {kind:"invitation", team:9, outcome:"joinedOther", alliance:"Alliance 3", reason:"Observed at field", operationId:"other-9", previousId:"target-second"};
+        pick(decision);
+        pick({kind:"undo", targetId:"other-9", previousId:"other-9", operationId:"correct-9", reason:"Announcer corrected their number"});
+        const {selectionBoard} = (await import("./src/domain/allianceSelection.ts")).default;
+        const board = selectionBoard(store.getSnapshot().allianceSelections, event.id);
+        assertEqual(board.focus, "defense");
+        assertEqual(board.invitations.length, 1);
+        assertEqual(board.invitations[0].team, 42);
+        assertEqual(board.roles.find(r=>r.role==="defense").ranked[1].team, 9);
+        assertEqual(board.history.length, 8);
+        pick({...decision, previousId:"correct-9", operationId:"possible-9", outcome:"potentialCaptain", alliance:""});
+        pick({...decision, previousId:"possible-9", operationId:"decline-9", outcome:"declinedOther"});
+        assertScoutThrows(() => pick({...decision, previousId:"decline-9", operationId:"join-9"}), /previous decision/);
+        pick({...decision, previousId:"decline-9", operationId:"captain-9", outcome:"captain"});
+        pick({kind:"undo", targetId:"captain-9", previousId:"captain-9", operationId:"correct-captain", reason:"Field announcement corrected"});
+        assertEqual(selectionBoard(store.getSnapshot().allianceSelections,event.id).invitations.find(row=>row.team===9).outcome,"declinedOther");
+        pick({kind:"focus", role:"scoring", reason:"Check scoring board", operationId:"focus-score", previousId:"correct-captain"});
+        pick({kind:"remove", team:42, role:"scoring", reason:"No remaining scoring need", operationId:"remove-score", previousId:"focus-score"});
+        const remaining = selectionBoard(store.getSnapshot().allianceSelections,event.id);
+        assertEqual(remaining.focus, "");
+        assertEqual(remaining.roles.length, 1);
         const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
         store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
         assertEqual(store.getSnapshot().scoutCoverage.at(-1).matches.join(","), "2");
@@ -235,6 +266,8 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordTurnaround(event.id, pass, student.id);
         await tx.commit();
       } finally { tx.release(); }
+      const reopenedSelection=store.createPlatformStore().run(()=>store.getSnapshot().allianceSelections);
+      if (reopenedSelection?.at(-1)?.id !== "remove-score") throw new Error("Signed alliance selections did not survive a store restart");
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
   } finally {

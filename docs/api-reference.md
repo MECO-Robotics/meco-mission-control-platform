@@ -2,6 +2,10 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Competition alliance selection
+
+`GET /api/milestones/:eventId/scouting/selection` returns the competition's role-based rankings, invitation history and current target role. The corresponding POST requires a signed-in active lead, mentor or administrator. Ranking, removing, changing roles, recording an invitation and correcting an invitation share a board revision. A correction references the current invitation for that team and requires a reason.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.

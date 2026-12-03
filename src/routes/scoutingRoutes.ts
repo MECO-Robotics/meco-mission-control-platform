@@ -1,10 +1,11 @@
 import { reviewCommand, reviewGroups } from "../domain/observationReview";
 import { interviewCommand, interviewSources, interviewState } from "../domain/pitInterview";
+import { selectionBoard, selectionCommand } from "../domain/allianceSelection";
 import { coverageChange, coverageView } from "../domain/scoutCoverage";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getSessionFromRequest } from "../auth/authService";
-import { recordPitInterview, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
+import { recordAllianceSelection, recordPitInterview, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
 import { turnaroundCrew } from "../domain/matchTurnaround";
 import { sheetImport, sheetKey } from "../domain/scoutingSheet";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -27,6 +28,23 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
     const state = getSnapshot();
     return { ...context(req), ...coverageView(state.scoutCoverage ?? [], state.scoutingSheets ?? [], req.params.eventId) };
   }
+  function selection(req: Request) {
+    const { canManage } = context(req);
+    const state = getSnapshot();
+    return { canManage, ...selectionBoard(state.allianceSelections ?? [], req.params.eventId) };
+  }
+  app.get<{ Params: { eventId: string } }>(path + "/selection", async (req, reply) => {
+    if (authorize(req, reply)) return selection(req);
+  });
+  app.post<{ Params: { eventId: string }; Body: unknown }>(path + "/selection", { config: { snapshotMutation: true } }, async (req, reply) => {
+    if (!authorize(req, reply)) return;
+    const { actor, canManage } = context(req);
+    if (!actor || !canManage) return reply.code(403).send({ message: "An active strategy lead, mentor or administrator must sign selection decisions." });
+    const input = parseRouteInput(selectionCommand, req.body, reply, "Invalid selection decision.");
+    if (!input) return reply;
+    recordAllianceSelection(req.params.eventId, input.data, actor);
+    return selection(req);
+  });
   app.get<{ Params: { eventId: string } }>(path + "/coverage", async (req, reply) => {
     if (authorize(req, reply)) return shift(req);
   });

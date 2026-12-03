@@ -793,6 +793,7 @@ export interface PlatformSnapshot {
   robotConfigurations?: import("./robotConfiguration").Configuration[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  allianceSelections?: import("./allianceSelection").SelectionEntry[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
   pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
