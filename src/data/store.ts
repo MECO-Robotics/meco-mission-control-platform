@@ -31,6 +31,7 @@ import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { applyDriveEvidence, type DriveCommand } from "../domain/driveEvidence";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
@@ -4158,6 +4159,15 @@ function captureTargetRevisions(targetRefs: readonly { kind: string; id: string 
     if (definition) revisions[definition.id] = definition.revision;
   }
   return revisions;
+}
+
+export function recordDriveReview(sourceId: string, command: DriveCommand, actor: {id: string; name: string}) {
+  const next = applyDriveEvidence(getSnapshot(), sourceId, command, actor);
+  const records = currentSnapshot.driveEvidenceReviews ?? [];
+  const prior = records.find(row => row.id === next.id);
+  if (prior?.history.length !== next.history.length) replaceCurrentSnapshot({...currentSnapshot,
+    driveEvidenceReviews: prior ? records.map(row => row.id === prior.id ? next : row) : [...records,next]});
+  return next;
 }
 
 export function createReport(input: ReportInput) {

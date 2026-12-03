@@ -7,6 +7,7 @@ import { registerLinearStockRoutes } from "./linearStockRoutes";
 import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
+import { registerDriveEvidenceRoutes } from "./driveEvidenceRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
@@ -1661,6 +1662,7 @@ export async function registerRoutes(
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerStudentSuccessionRoutes(app, requireApiSessionIfEnabled);
+  registerDriveEvidenceRoutes(app, requireApiSessionIfEnabled);
   registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
