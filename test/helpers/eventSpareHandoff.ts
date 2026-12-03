@@ -36,4 +36,14 @@ export async function verifyEventSpares(first: FastifyInstance, second: FastifyI
   assert.equal(sheet.held, 2);
   assert.equal(sheet.available, 2);
   assert.equal(heldSpares(sheet.records, material, "2100-01-01"), 0);
+  const counted = await post(first, { operationId: "spare-shelf-count", movementType: "adjustment", adjustmentDirection: "decrease", quantity: 3, reason: "Three kits missing on count" }, "/api/materials/" + material + "/transactions");
+  assert.equal(counted.statusCode, 201, counted.body);
+  const short = (await second.inject({ method: "GET", url, headers })).json();
+  assert.equal(short.onHand, 1);
+  assert.equal(short.held, 2);
+  assert.equal(short.available, 0);
+  assert.equal((await post(second, { ...consume, previousId: "release-spare", operationId: "try-missing", quantity: 1 })).statusCode, 409);
+  const replanned = await post(second, { ...release, previousId: "release-spare", operationId: "shortage-release", quantity: 1 });
+  assert.equal(replanned.statusCode, 200);
+  assert.equal(replanned.json().held, 1);
 }

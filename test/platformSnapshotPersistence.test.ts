@@ -227,7 +227,7 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
-      if (spares.onHand !== 4 || spares.available !== 2 || spares.records[0]?.history.length !== 3) throw new Error("Lost event spare handoff.");
+      if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");

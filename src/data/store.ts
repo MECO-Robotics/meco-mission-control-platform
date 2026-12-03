@@ -2362,7 +2362,7 @@ export function createMaterialTransaction(
     referencesExist, actorMemberId: auditContext.actorMemberId ?? null, recordedAt: new Date().toISOString(),
   });
   if ("error" in movement || movement.replayed) return movement;
-  if (movement.transaction.quantityDelta !== null && movement.transaction.quantityDelta < 0 &&
+  if (input.movementType === "consumption" &&
       (movement.material.onHandQuantity ?? 0) < heldSpares(currentSnapshot.eventSpares ?? [], materialId, new Date().toISOString().slice(0, 10))) return { error: "reserved-stock" as const };
   const { transaction } = movement;
   replaceCurrentSnapshot({
