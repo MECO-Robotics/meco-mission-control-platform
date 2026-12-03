@@ -56,6 +56,17 @@ export function applyTurnaround(record: Turnaround, command: Command, actor: Cre
   }
   const round = record.rounds.find(item => item.operationId === command.matchId);
   if (!round?.checks[command.check]) return conflict("This check is unavailable. Refresh the inspection.");
+  if (command.kind === "pass") {
+    const name = round.checks[command.check].toLowerCase();
+    const unresolved = record.rounds.find(other => {
+      if (other.operationId === round.operationId) return false;
+      const index = other.checks.findIndex(label => label.toLowerCase() === name);
+      if (index < 0) return false;
+      const last = other.history.filter(entry => entry.check === index).at(-1);
+      return last && !["pass", "verify"].includes(last.kind);
+    });
+    if (unresolved) return conflict("Resolve the open defect in " + unresolved.match + " before signing this check.");
+  }
   const previous = round.history.filter(item => item.check === command.check).at(-1);
   if ((previous?.operationId ?? null) !== command.previousId) return conflict("Another crew member updated this check. Refresh it first.");
   const failed = previous && ["fail", "reassign", "reject"].includes(previous.kind);
