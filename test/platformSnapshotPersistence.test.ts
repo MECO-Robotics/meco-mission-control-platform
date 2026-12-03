@@ -45,6 +45,7 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const retro = await import("./test/helpers/retrospectiveHandoff.ts"); (retro.default ?? retro).exerciseRetrospectiveHandoff();
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
@@ -83,7 +84,9 @@ test("default development platform stores acknowledge only durable commits and s
         process.exit(0);
       });
     `, "development");
-    assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
+    const persisted = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    assert.equal(persisted.tasks[0].title, "Development durable command");
+    assert.deepEqual(persisted.retrospectiveActions[0].history.map((entry: {command: {kind: string}}) => entry.command.kind), ["open","implement","reschedule","implement","verify"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));

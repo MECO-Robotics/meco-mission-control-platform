@@ -20,6 +20,7 @@ import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
@@ -4725,6 +4726,15 @@ export function reconstructMissingWorkLogCoverage(auditContext: AuditMutationCon
   });
   publishAuditedSnapshot({ ...currentSnapshot, workLogs: [...currentSnapshot.workLogs, ...workLogs] }, ...actions);
   return { created: workLogs.length, workLogs };
+}
+
+export function recordRetrospective(projectId: string, command: RetroCommand, actor: {id:string; name:string}, lead:boolean) {
+  const record = applyRetrospective(getSnapshot(), projectId, command, actor, lead);
+  const all = currentSnapshot.retrospectiveActions ?? [];
+  const previous = all.find(row => row.id === record.id);
+  if (previous?.history.length !== record.history.length) replaceCurrentSnapshot({ ...currentSnapshot,
+    retrospectiveActions: previous ? all.map(row => row.id === record.id ? record : row) : [...all,record] });
+  return record;
 }
 
 export function updateWorkLog(
