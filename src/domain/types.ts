@@ -279,7 +279,7 @@ export interface Material {
   photoUrl?: string;
 }
 
-export type MaterialMovementType = "opening-balance" | "receipt" | "consumption" | "adjustment";
+export type MaterialMovementType = "physical-count" | "opening-balance" | "receipt" | "consumption" | "adjustment";
 
 export interface MaterialTransaction {
   id: string;
@@ -287,6 +287,7 @@ export interface MaterialTransaction {
   materialId: string;
   movementType: MaterialMovementType;
   quantityDelta: number | null;
+  countedQuantity?: number;
   reason: string;
   recordedAt: string;
   actorMemberId: string | null;
@@ -787,8 +788,10 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  batteryPacks?: import("./batteryFleet").Pack[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
+  eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
@@ -806,6 +809,7 @@ export interface PlatformSnapshot {
   materials: Material[];
   materialTransactions: MaterialTransaction[];
   stockCuts?: import("./linearStock").CutRecord[];
+  physicalCounts?: import("./physicalCount").PhysicalCount[];
   pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
   partDefinitions: PartDefinition[];

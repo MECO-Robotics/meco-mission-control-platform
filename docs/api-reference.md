@@ -168,6 +168,12 @@ Retention policy:
 
 Workflow endpoints return `403` for insufficient role, `404` for a missing item, and `409` for a non-adjacent or otherwise invalid transition.
 
+### Physical inventory reconciliation
+
+`GET /api/materials/:materialId/counts` returns the current location, unit, movement and observation anchors, signed history and caller permissions. A roster-linked student, lead, mentor or admin submits the physical shelf quantity and optional note with those anchors to `POST /api/materials/:materialId/counts`. Retrying the same observation as its author returns its record. A new movement or observation requires a fresh count.
+
+A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:countId/approve`. Approval atomically records the reviewer and posts the absolute shelf quantity as a physical-count ledger entry. Previously unknown stock can therefore be established by an observed count. Prior movements, observations and subsequent receipts remain in history.
+
 ## Team And Robot Structure
 
 - `GET /api/responsible-groups`: list canonical team groups.
@@ -300,3 +306,11 @@ remains available until its milestone is deleted.
 ### Linear stock cutting
 
 A material inventoried by length has a cut rack at `/api/materials/:materialId/cutting`. GET returns marked pieces, movement and rack anchors, and job history. A roster-linked shop member posts a measured mark, removes a mark with a reason, or records cuts and measured remainders. Registering or untracking a mark does not change the stock ledger. The `/layout` subroute accepts the rack anchor, job, part dimensions and kerf. Lengths are expressed in the material unit. A measured return longer than predicted requires an explanation and cannot exceed source length minus finished parts. Recording a job checks the anchors again and atomically debits just the consumed stock.
+
+## Event spare reservations
+
+Read or change a stock material’s reservations at `/api/materials/:materialId/event-spares`. A roster-linked lead, mentor or administrator can reserve units for a competition, practice or demo through an inclusive UTC date. A reserve request supplies an operation ID, event ID, quantity and expiry. Use or release requests supply the reservation ID, quantity, last operation ID and a new operation ID. Repeating an identical acknowledged operation is safe. Recording use deducts physical inventory in the same write. Release and expiry free stock without adding a receipt. Ordinary stock withdrawals, donations and loans respect active holds. Physical counts can reveal a shortage requiring the affected leads to release or replace stock. The build planner reads current physical and held quantities at `/api/event-spares/stock`.
+
+## Robot battery fleet
+
+GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.

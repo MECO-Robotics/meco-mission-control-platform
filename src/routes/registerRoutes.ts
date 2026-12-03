@@ -1,7 +1,10 @@
 import { registerLinearStockRoutes } from "./linearStockRoutes";
+import { registerMaterialCountRoutes } from "./materialCountRoutes";
+import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
@@ -420,6 +423,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerEventSpareRoutes(app, requireApiSessionIfEnabled);
   registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
 
   const hasMentorPermission = (request: Parameters<typeof requireSession>[0]) => {
@@ -1640,7 +1644,9 @@ export async function registerRoutes(
     });
 
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
+  registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
+  registerMaterialCountRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
@@ -1864,8 +1870,8 @@ export async function registerRoutes(
     if (!parsed) return reply;
     const result = createMaterialTransaction(request.params.materialId, parsed.data, buildTaskAuditContext(request));
     if ("error" in result) {
-      const statusCode = result.error === "not-found" ? 404 : result.error === "insufficient-stock" || result.error === "unknown-stock" || result.error === "operation-conflict" ? 409 : result.error === "invalid-reference" ? 400 : 400;
-      return reply.code(statusCode).send({ message: result.error });
+      const statusCode = result.error === "not-found" ? 404 : result.error === "reserved-stock" || result.error === "insufficient-stock" || result.error === "unknown-stock" || result.error === "operation-conflict" ? 409 : result.error === "invalid-reference" ? 400 : 400;
+      return reply.code(statusCode).send({ message: result.error === "reserved-stock" ? "This stock is reserved for an event. Review the material’s reservations." : result.error });
     }
     return reply.code(result.replayed ? 200 : 201).send({ item: result.material, transaction: result.transaction, replayed: result.replayed });
   });
