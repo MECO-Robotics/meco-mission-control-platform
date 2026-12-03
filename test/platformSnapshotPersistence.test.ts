@@ -171,6 +171,8 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordTurnaround(event.id, pass, student.id);
         await tx.commit();
       } finally { tx.release(); }
+      const reopenedSelection=store.createPlatformStore().run(()=>store.getSnapshot().allianceSelections);
+      if (reopenedSelection?.at(-1)?.id !== "remove-score") throw new Error("Signed alliance selections did not survive a store restart");
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
   } finally {

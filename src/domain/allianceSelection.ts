@@ -15,7 +15,7 @@ export const selectionCommand = z.discriminatedUnion("kind", [
   revision.extend({ kind: z.literal("undo"), targetId: identifier, reason: note }).strict(),
 ]);
 export type SelectionCommand = z.infer<typeof selectionCommand>;
-export const selectionRecord = z.object({ eventId: identifier, actorId: identifier, actorName: z.string(), at: z.iso.datetime(), command: selectionCommand }).strict();
+export const selectionRecord = z.object({ id: identifier, eventId: identifier, actorId: identifier, actorName: z.string(), at: z.iso.datetime(), command: selectionCommand }).strict();
 export type SelectionEntry = z.infer<typeof selectionRecord>;
 
 export function selectionBoard(entries: readonly ReadonlyData<SelectionEntry>[], eventId: string) {
@@ -57,5 +57,5 @@ export function applySelection(entries: SelectionEntry[], eventId: string, comma
     if (["joinedOther", "declinedOther"].includes(command.outcome) && !command.alliance) fail("Identify the alliance that extended the invitation.");
   }
   if (command.kind === "undo" && !board.invitations.some(row => row.operationId === command.targetId)) fail("Only a team's current invitation outcome can be corrected.");
-  return [...entries, {eventId, actorId:actor.id, actorName:actor.name, at:new Date().toISOString(), command}];
+  return [...entries, {id:command.operationId, eventId, actorId:actor.id, actorName:actor.name, at:new Date().toISOString(), command}];
 }
