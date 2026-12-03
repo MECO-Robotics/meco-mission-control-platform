@@ -1,3 +1,4 @@
+import { grantDesk, recordGrantCommand } from "../domain/grantApplications";
 import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
@@ -4541,6 +4542,17 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   }
 
   return updatedMilestone;
+}
+
+export function readGrantDesk(projectId: string) {
+  return grantDesk(currentSnapshot, projectId);
+}
+
+export function updateGrant(projectId: string, input: Parameters<typeof recordGrantCommand>[2], actor: string, canDecide: boolean) {
+  const row = recordGrantCommand(currentSnapshot, projectId, input, actor, canDecide);
+  const grants = currentSnapshot.grantApplications ?? [];
+  if (!grants.includes(row)) replaceCurrentSnapshot({ ...currentSnapshot, grantApplications: [...grants.filter(g => g.id !== row.id), row] });
+  return readGrantDesk(projectId);
 }
 
 export function readOutreachRegister(projectId: string) {
