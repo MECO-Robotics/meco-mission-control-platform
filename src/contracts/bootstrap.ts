@@ -1,3 +1,4 @@
+import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
 import { hexColorSchema, responsibleGroupIconSchema, responsibleGroupSchema as responsibleGroupCommandSchema, responsibleGroupPatchSchema } from "../routes/routeSchemas";
 import { subsystemLayoutSchema, taskDependencySchema, taskSchema, taskPatchSchema, subsystemSchema, subsystemPatchSchema, reportSchema, qaReportSchema, qaSubmitSchema, riskSchema, purchaseItemRecordSchema, purchaseReceiptRecordSchema, purchaseItemSchema, artifactSchema, qaRequestSchema, testResultSchema, domainReferenceSchema, manufacturingProcessCreateSchema, manufacturingProcessArchiveSchema } from "../routes/routeSchemas";
@@ -80,7 +81,7 @@ const partInstanceBootstrapSchema = z.object({
   photoUrl: z.string().optional(), ...pmCadProvenanceRecordSchema.shape,
 }).strict();
 const materialBootstrapSchema = z.object({
-  id: z.string(), name: z.string(), category: z.enum(["metal", "plastic", "filament", "electronics", "hardware", "consumable", "tool", "other"]),
+  id: z.string(), name: z.string(), category: z.enum(MATERIAL_CATEGORIES),
   unit: z.string(), onHandQuantity: z.number().nullable(), reorderPoint: z.number().nullable(), location: z.string(), preferredVendorId: z.string().nullable(), notes: z.string(), photoUrl: z.string().optional(),
 }).strict();
 const materialTransactionSchema = z.object({ id: z.string(), operationId: z.string(), materialId: z.string(), movementType: z.enum(["opening-balance", "receipt", "consumption", "adjustment"]), quantityDelta: z.number().finite().refine((value) => value !== 0).nullable(), reason: z.string(), recordedAt: z.string(), actorMemberId: z.string().nullable(), taskId: z.string().optional(), projectId: z.string().optional(), purchaseItemId: z.string().optional(), purchaseReceiptId: z.string().optional(), occurredAt: z.string().date().nullable().optional(), sourceReference: z.string().optional() }).strict();

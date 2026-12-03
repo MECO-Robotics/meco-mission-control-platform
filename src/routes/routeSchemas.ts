@@ -1,3 +1,4 @@
+import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
 import { taskTargetsSchema } from "../domain/taskTargets";
 import { RESPONSIBLE_GROUP_ICONS } from "../domain/types";
@@ -597,16 +598,7 @@ export const purchaseReceiptRecordSchema = z.object({
 
 const materialFieldsSchema = z.object({
   name: z.string().trim().min(2),
-  category: z.enum([
-    "metal",
-    "plastic",
-    "filament",
-    "electronics",
-    "hardware",
-    "consumable",
-    "tool",
-    "other",
-  ]),
+  category: z.enum(MATERIAL_CATEGORIES),
   unit: z.string().trim().min(1),
   reorderPoint: z.number().min(0).nullable(),
   location: z.string().trim().min(1),
