@@ -264,6 +264,12 @@ their identities until the crew explicitly corrects their counts to zero.
 Deleting the milestone deletes its manifest. Existing snapshots acquire this
 optional collection on the first write.
 
+## Machine qualifications and supervised manufacturing
+
+GET or POST `/api/members/:id/machine-qualifications` to read history or record a demonstration. Every write supplies the machine’s Tools record ID, level, observed evidence, previous sign-off ID (null on the first entry) and retry operation ID. The authenticated mentor/admin reviewer must be roster-linked and distinct from the subject. Historical records capture the participants' names and identifiers.
+
+GET or POST `/api/tasks/:id/machine-pairing` to review or record an in-house task pairing. Supply the machine, assigned operator, optional qualified supervisor, sign-off IDs, previous pairing ID and retry operation ID. The current pairing reports a review issue if its sign-offs or participants change. Previous decisions remain available. Reads require internal access; signatures require an identified reviewer.
+
 ## Manufacturing batch traveler
 
 `GET /api/tasks/:taskId/traveler` returns the ordered station balances, finished and scrapped counts, movement history, and the current actor's start/move permissions. An unstarted task returns a null item.

@@ -1,5 +1,6 @@
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
 import { recordBatchMovement } from "../data/store";
@@ -415,6 +416,8 @@ export async function registerRoutes(
 
     return true;
   };
+
+  registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
 
   const hasMentorPermission = (request: Parameters<typeof requireSession>[0]) => {
     if (!isAuthEnabled()) {

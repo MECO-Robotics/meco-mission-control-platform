@@ -1,5 +1,6 @@
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
+import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
 import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
@@ -2214,6 +2215,7 @@ export function archiveManufacturingProcess(processId: string) {
 
 export function createMaterial(input: MaterialInput) {
   const materialIds = new Set(currentSnapshot.materials.map((material) => material.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) materialIds.add(record.machineId);
   const material: Material = {
     id: uniqueId(toSlug(input.name) || "material", materialIds),
     name: input.name,
@@ -4550,6 +4552,48 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   }
 }
 
+export function recordMachineQualification(memberId: string, input: Pick<Qualification, "operationId" | "previousId" | "machineId" | "level" | "evidence">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machineQualifications ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.memberId === memberId && prior.machineId === input.machineId && prior.level === input.level && prior.evidence === input.evidence && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different sign-off."), { statusCode: 409 });
+  }
+  const member = snapshot.members.find(row => row.id === memberId);
+  const machine = snapshot.materials.find(row => row.category === "tool" && row.id === input.machineId);
+  if (!member || !machine) throw Object.assign(new Error("Member or machine not found."), { statusCode: 404 });
+  if (member.id === actor.id) throw Object.assign(new Error("An independent reviewer must sign this demonstration."), { statusCode: 403 });
+  const previous = qualificationFor(snapshot, memberId, machine.id);
+  if ((previous?.id ?? null) !== input.previousId || input.level === "revoked" && (!previous || previous.level === "revoked")) {
+    throw Object.assign(new Error("Refresh this machine’s qualification history before recording the change."), { statusCode: 409 });
+  }
+  const record: Qualification = { ...input, id: randomUUID(), memberId, memberName: member.name, machineName: machine.name, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machineQualifications: [...history, record] });
+  return record;
+}
+
+export function recordMachinePairing(taskId: string, input: Pick<Pairing, "operationId" | "previousId" | "machineId" | "operatorId" | "supervisorId" | "operatorSignoff" | "supervisorSignoff">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machinePairings ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.taskId === taskId && prior.machineId === input.machineId && prior.operatorId === input.operatorId && prior.supervisorId === input.supervisorId && prior.operatorSignoff === input.operatorSignoff && prior.supervisorSignoff === input.supervisorSignoff && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different pairing."), { statusCode: 409 });
+  }
+  const previous = history.slice().reverse().find(row => row.taskId === taskId);
+  if ((previous?.id ?? null) !== input.previousId) throw Object.assign(new Error("The pairing changed. Refresh before recording a new one."), { statusCode: 409 });
+  const eligibility = assessPairing(snapshot, taskId, input);
+  if (eligibility.issue || !eligibility.operatorSignoff || !eligibility.operator || !eligibility.machine) throw Object.assign(new Error(eligibility.issue ?? "Operator isn't qualified."), { statusCode: 409 });
+  if (eligibility.operatorSignoff.id !== input.operatorSignoff || (eligibility.supervisorSignoff?.id ?? null) !== input.supervisorSignoff) {
+    throw Object.assign(new Error("A machine qualification changed. Refresh and review the participants again."), { statusCode: 409 });
+  }
+  const record: Pairing = { ...input, id: randomUUID(), taskId, machineName: eligibility.machine.name, operatorName: eligibility.operator.name, supervisorName: eligibility.supervisor?.name ?? null,
+    operatorSignoff: eligibility.operatorSignoff.id, supervisorSignoff: eligibility.supervisorSignoff?.id ?? null, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machinePairings: [...history, record] });
+  return record;
+}
+
 export function recordBatchMovement(taskId: string, command: Parameters<typeof applyTravelerCommand>[1], actor: string | null) {
   const task = currentSnapshot.tasks.find(item => item.id === taskId);
   if (!task?.manufacturingDetails || task.manufacturingDetails.fulfillmentSource !== "in-house") {
@@ -4884,6 +4928,11 @@ export function removePurchaseItem(
 
 export function createMember(input: MemberInput) {
   const memberIds = new Set(currentSnapshot.members.map((member) => member.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) {
+    memberIds.add(record.memberId);
+    memberIds.add(record.actorId);
+  }
+  for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
   const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
