@@ -790,12 +790,15 @@ export interface SlackHomeResponse {
 export interface PlatformSnapshot {
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
+  robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  scoutCoverage?: import("./scoutCoverage").Coverage[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */

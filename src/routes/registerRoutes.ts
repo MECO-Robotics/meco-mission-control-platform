@@ -1,10 +1,12 @@
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
+import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
@@ -424,6 +426,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerShopAppointmentRoutes(app, requireApiSessionIfEnabled);
   registerEventSpareRoutes(app, requireApiSessionIfEnabled);
   registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
 
@@ -1645,6 +1648,7 @@ export async function registerRoutes(
     });
 
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
+  registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);

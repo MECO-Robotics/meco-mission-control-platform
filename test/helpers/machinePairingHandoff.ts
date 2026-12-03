@@ -38,6 +38,8 @@ export async function verifyMachinePairing(app: FastifyInstance, second: Fastify
   const paired = await pair(observed.json().item.id, millSupervisor.json().item.id, "paired");
   assert.equal(paired.statusCode, 200, paired.body);
   assert.equal((await pair(observed.json().item.id, millSupervisor.json().item.id, "paired")).json().item.id, paired.json().item.id);
+  const { verifyShopAppointments } = await import("./shopAppointmentHandoff");
+  await verifyShopAppointments(app, second, headers, paired.json().item.id, mill, drill);
   const active = await app.inject({ method: "GET", url, headers });
   assert.equal(active.json().issue, null);
   assert.equal((await sign("riley", mill, "revoked", "revocation", millSupervisor.json().item.id)).statusCode, 200);

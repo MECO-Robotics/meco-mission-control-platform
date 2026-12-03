@@ -1,6 +1,9 @@
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
+import { appointmentRecord } from "../domain/shopAppointment";
+import { faultRecord } from "../domain/robotFault";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
+import { coverageRecord } from "../domain/scoutCoverage";
 import { scoutingSheetRecord } from "../domain/scoutingSheet";
 import { pitLoanRecord } from "../domain/pitLoans";
 import { spareRecord } from "../domain/eventSpares";
@@ -22,24 +25,31 @@ import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchem
 export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
-  "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
-  "outreachEvidence", "awardPackets", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "outreachEvidence", "awardPackets",
+  "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "robotFaults",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
 type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "outreachEvidence", "awardPackets", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "outreachEvidence", "awardPackets",
+  "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "robotFaults",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
   awardPackets: packetRow,
   batteryPacks: packRecord,
+  shopAppointments: appointmentRecord,
+  robotFaults: faultRecord,
   eventSpares: spareRecord,
+  scoutCoverage: coverageRecord,
   scoutingSheets: scoutingSheetRecord,
   matchTurnarounds: turnaroundRecord,
   physicalCounts: physicalCountRecord,
