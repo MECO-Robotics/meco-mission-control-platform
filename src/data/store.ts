@@ -1,3 +1,4 @@
+import { applySponsorCommand, sponsorDesk } from "../domain/sponsorAgreement";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import { applyReview, type ReviewCommand } from "../domain/observationReview";
@@ -4445,6 +4446,15 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   }
 
   return updatedMilestone;
+}
+
+export function readSponsorDesk(projectId: string, actorId: string) {
+  return sponsorDesk(currentSnapshot, projectId, actorId);
+}
+export function updateSponsorDesk(projectId: string, request: Parameters<typeof applySponsorCommand>[2], actorId: string, mentor: boolean) {
+  const rows = applySponsorCommand(currentSnapshot, projectId, request, actorId, mentor);
+  if (rows !== currentSnapshot.sponsorAgreements) replaceCurrentSnapshot({ ...currentSnapshot, sponsorAgreements: rows });
+  return readSponsorDesk(projectId, actorId);
 }
 
 export function readOutreachRegister(projectId: string) {

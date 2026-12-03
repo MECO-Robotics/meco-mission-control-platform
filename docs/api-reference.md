@@ -334,3 +334,7 @@ GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualif
 ## Video re-scout review
 
 GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
+
+### Sponsor agreements
+
+Active project-season members can read a non-robot project's sponsor agreements with `GET /api/sponsors/:projectId`. Send a signed command to the same path with `POST`, an agreement ID, operation ID and expected revision. A lead or mentor can record benefits promised by either party, sign completion with evidence, nominate a successor and withdraw a pending nomination. The nominee accepts the handoff. Renewal produces a separate term with outstanding commitments, retaining the original term and signatures.

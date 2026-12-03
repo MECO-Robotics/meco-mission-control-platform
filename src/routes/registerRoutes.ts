@@ -1,3 +1,4 @@
+import { registerSponsorRoutes } from "./sponsorRoutes";
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerLinearStockRoutes } from "./linearStockRoutes";
@@ -1648,6 +1649,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerSponsorRoutes(app, requireApiSessionIfEnabled);
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
