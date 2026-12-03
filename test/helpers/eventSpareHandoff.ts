@@ -36,8 +36,16 @@ export async function verifyEventSpares(first: FastifyInstance, second: FastifyI
   assert.equal(sheet.held, 2);
   assert.equal(sheet.available, 2);
   assert.equal(heldSpares(sheet.records, material, "2100-01-01"), 0);
-  const counted = await post(first, { operationId: "spare-shelf-count", movementType: "adjustment", adjustmentDirection: "decrease", quantity: 3, reason: "Three kits missing on count" }, "/api/materials/" + material + "/transactions");
+  const counted = await post(first, { operationId: "spare-shelf-count", movementType: "adjustment", adjustmentDirection: "decrease", quantity: 1, reason: "Correct one prior stock entry" }, "/api/materials/" + material + "/transactions");
   assert.equal(counted.statusCode, 201, counted.body);
+  const countPath = "/api/materials/" + material + "/counts";
+  const evidence = (await first.inject({ method: "GET", url: countPath, headers })).json();
+  const observation = await post(first, { operationId: "independent-held-count", previousCountId: evidence.previousCountId,
+    previousMovementId: evidence.previousMovementId, location: evidence.material.location, unit: evidence.material.unit,
+    countedQuantity: 1, note: "One kit physically present under the event hold" }, countPath);
+  assert.equal(observation.statusCode, 200, observation.body);
+  const reviewed = await second.inject({ method: "POST", url: countPath + "/independent-held-count/approve", headers });
+  assert.equal(reviewed.statusCode, 200, reviewed.body);
   const short = (await second.inject({ method: "GET", url, headers })).json();
   assert.equal(short.onHand, 1);
   assert.equal(short.held, 2);

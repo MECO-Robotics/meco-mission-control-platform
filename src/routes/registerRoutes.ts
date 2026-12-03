@@ -1,3 +1,4 @@
+import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
@@ -1643,6 +1644,7 @@ export async function registerRoutes(
 
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
+  registerMaterialCountRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
