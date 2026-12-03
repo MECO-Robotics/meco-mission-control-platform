@@ -45,4 +45,11 @@ export async function verifyMachinePairing(app: FastifyInstance, second: Fastify
   assert.match(flagged.issue, /supervisor/i);
   assert.equal(flagged.items.length, 1);
   assert.equal(flagged.items[0].actorId, reviewer);
+  const retired = await app.inject({ method: "DELETE", url: "/api/materials/" + mill, headers });
+  assert.equal(retired.statusCode, 200, retired.body);
+  const replacement = await createMachine("Mill A");
+  assert.notEqual(replacement, mill);
+  const afterReplacement = (await second.inject({ method: "GET", url, headers })).json();
+  assert.match(afterReplacement.issue, /unavailable/i);
+  assert.equal(afterReplacement.items[0].machineId, mill);
 }

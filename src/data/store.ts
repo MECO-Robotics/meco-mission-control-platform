@@ -2213,6 +2213,7 @@ export function archiveManufacturingProcess(processId: string) {
 
 export function createMaterial(input: MaterialInput) {
   const materialIds = new Set(currentSnapshot.materials.map((material) => material.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) materialIds.add(record.machineId);
   const material: Material = {
     id: uniqueId(toSlug(input.name) || "material", materialIds),
     name: input.name,
@@ -4886,6 +4887,11 @@ export function removePurchaseItem(
 
 export function createMember(input: MemberInput) {
   const memberIds = new Set(currentSnapshot.members.map((member) => member.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) {
+    memberIds.add(record.memberId);
+    memberIds.add(record.actorId);
+  }
+  for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
   const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
