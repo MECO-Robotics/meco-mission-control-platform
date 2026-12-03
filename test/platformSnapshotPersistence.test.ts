@@ -335,6 +335,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const retros = await import("./test/helpers/retrospectiveHandoff.ts");
+        await (retros.default ?? retros).verifyStudentRetrospective(first,student.id,{ authorization:"Bearer "+studentSession.token });
         const spares = await import("./test/helpers/eventSpareHandoff.ts");
         await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");

@@ -28,3 +28,17 @@ export function exerciseRetrospectiveHandoff() {
   sign({...implementation,operationId:"retro-second-implementation",previousId:replacement.operationId},verifier);
   sign({kind:"verify",operationId:"retro-event-check",actionId:opening.operationId,previousId:"retro-second-implementation",outcome:"recurred",evidence:"Sensor was still missing"},owner);
 }
+
+export async function verifyStudentRetrospective(app: import("fastify").FastifyInstance, actorId:string, headers:{authorization:string}) {
+  const url="/api/event-retrospectives/project-robot-2026";
+  const get=await app.inject({method:"GET",url,headers});
+  assert.equal(get.statusCode,200,get.body);
+  const sheet=get.json();
+  assert.equal(sheet.actorId,actorId);
+  const [first,target]=sheet.events.filter((e:{date:string})=>e.date < new Date().toISOString().slice(0,10));
+  const payload:RetroCommand={kind:"open",operationId:"http-student-retro",eventId:first.id,nextEventId:target.id,ownerId:actorId,workLogId:sheet.workLogs[0].id,
+    logContext:"The post-event shop log documented the problem.",issue:"Missing sensor",change:"Label the cart",check:"Check the cart at the next event"};
+  const result=await app.inject({method:"POST",url,headers,payload});assert.equal(result.statusCode,200,result.body);
+  const implemented=await app.inject({method:"POST",url,headers,payload:{kind:"implement",actionId:payload.operationId,previousId:payload.operationId,operationId:"http-student-implementation",evidence:"The assigned student labeled the cart",lineId:null,manifestRevision:null}});
+  assert.equal(implemented.statusCode,200,implemented.body);
+}

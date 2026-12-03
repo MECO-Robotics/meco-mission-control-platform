@@ -12,7 +12,7 @@ export function registerEventRetrospectiveRoutes(
   app: FastifyInstance,
   authorize: (request: FastifyRequest, reply: FastifyReply) => boolean,
 ) {
-  const path = "/api/projects/:projectId/event-retrospectives";
+  const path = "/api/event-retrospectives/:projectId";
   type Req = FastifyRequest<{ Params: { projectId: string }; Body: unknown }>;
   function context(req: Req) {
     const sheet = retrospectiveSheet(getSnapshot(), req.params.projectId);
