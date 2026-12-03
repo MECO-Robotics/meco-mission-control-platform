@@ -3483,7 +3483,6 @@ function buildScopeRequirementsForMilestone(input: {
 
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
-  const milestoneIds = new Set(currentSnapshot.milestones.map((milestone) => milestone.id));
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId =
     input.projectIds
@@ -3491,7 +3490,7 @@ export function createMilestone(input: MilestoneInput) {
       .find((candidate): candidate is string => Boolean(candidate)) ??
     fallbackSeasonId;
   const milestone: Milestone = {
-    id: uniqueId(toSlug(`${input.title} ${input.date ?? input.startAt?.slice(0, 10) ?? "undated"}`) || "milestone", milestoneIds),
+    id: randomUUID(),
     seasonId,
     title: input.title,
     type: input.type,

@@ -52,6 +52,10 @@ test("default development platform stores acknowledge only durable commits and s
         const db = store.getSnapshot();
         const outreach = store.readOutreachRegister("project-outreach-2026");
         const activity = outreach.events[0].id;
+        const eventDraft = { ...db.milestones.find(item => item.id === activity), title: "Recreated showcase" };
+        const deletedId = store.createMilestone(eventDraft).id;
+        store.removeMilestone(deletedId);
+        if (store.createMilestone(eventDraft).id === deletedId) throw new Error("A recreated event reused its deleted evidence identity");
         store.saveOutreachEvidence("project-outreach-2026", activity, { revision: 0, date: "2026-11-30", sourceId: outreach.sources[0].id, visits: 40, volunteers: 6 });
         store.saveAwardPacket("project-outreach-2026", { id: "local-" + "3".repeat(32), title: "Fall report", from: "2026-11-01", through: "2026-11-30", revisions: { [activity]: 1 } });
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
