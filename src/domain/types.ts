@@ -788,6 +788,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  grantApplications?: import("./grantApplications").GrantApplication[];
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
   robotConfigurations?: import("./robotConfiguration").Configuration[];
