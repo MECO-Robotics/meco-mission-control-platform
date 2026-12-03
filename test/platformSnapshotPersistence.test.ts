@@ -149,6 +149,26 @@ test("default development platform stores acknowledge only durable commits and s
         assertEqual(changes.at(-1).matches.join(","), "2,3");
         assertScoutThrows(() => store.saveScoutCoverage(event.id, {...rotate, previousId:"cover-relief", operationId:"overlap", fromScout:null, station:"Blue 1", first:2}, repairer), /already covering/);
         const first = scoutSheet.entries[0].data;
+        store.prepareScoutingSheet(event.id, "4".repeat(64), repairer);
+        store.uploadScoutEntries(event.id, {version:1, eventId:event.id, token:"4".repeat(64), observations:[{...first, id:"competing", cycles:2}]}, repairer);
+        const {reviewGroups} = (await import("./src/domain/observationReview.ts")).default;
+        const snapshot = store.getSnapshot();
+        const group = reviewGroups(snapshot.scoutingSheets, [], event.id).find(group => group.team === 42);
+        assertEqual(group.disagreement, true);
+        const assign = {kind:"assign", groupId:group.id, operationId:"film-assign", previousId:null, sourceDigest:group.sourceDigest, assigneeId:student.id, note:"Count completed cycles"};
+        assertScoutThrows(() => store.recordObservationReview(event.id, assign, student, false), /lead/);
+        store.recordObservationReview(event.id, assign, repairer, true);
+        const review = {kind:"review", groupId:group.id, operationId:"film-result", previousId:"film-assign", sourceDigest:group.sourceDigest,
+          finding:{videoUrl:"https://example.invalid/q1", seconds:87, status:"observed", cycles:1, note:"One completed cycle"}};
+        assertScoutThrows(() => store.recordObservationReview(event.id, review, repairer, true), /assigned scout/);
+        store.recordObservationReview(event.id, review, student, false);
+        store.recordObservationReview(event.id, review, student, false);
+        const accept = {kind:"accept", groupId:group.id, operationId:"film-accept", previousId:"film-result", sourceDigest:group.sourceDigest, note:"Checked playback"};
+        store.recordObservationReview(event.id, accept, repairer, true);
+        assertEqual(store.getSnapshot().observationReviews[0].history.length, 3);
+        assertEqual(store.getSnapshot().observationReviews[0].history.at(-1).sourceIds.length, 2);
+        assertEqual(store.getSnapshot().scoutingSheets[0].entries[0].data.cycles, 0);
+
         const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
         assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
         const next = {...first, id:"scout-next", match:"Q2", status:"missed", cycles:null};

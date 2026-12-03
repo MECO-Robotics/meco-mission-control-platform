@@ -1,6 +1,7 @@
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
+import { applyReview, type ReviewCommand } from "../domain/observationReview";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
@@ -4555,6 +4556,12 @@ export function saveScoutCoverage(eventId: string, command: CoverageChange, acto
   const history = currentSnapshot.scoutCoverage ?? [];
   const next = changeCoverage(history, currentSnapshot.scoutingSheets ?? [], eventId, command, turnaroundCrew(getSnapshot(), eventId), actor, new Date().toISOString());
   if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
+}
+
+export function recordObservationReview(eventId: string, command: ReviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const current = currentSnapshot.observationReviews ?? [];
+  const next = applyReview(currentSnapshot.scoutingSheets ?? [], current, eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== current) replaceCurrentSnapshot({ ...currentSnapshot, observationReviews: next });
 }
 
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
