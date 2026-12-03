@@ -2253,6 +2253,10 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     return null;
   }
 
+  if ((input.category === "tool" || (input.unit !== undefined && input.unit !== previousMaterial.unit)) &&
+      heldSpares(currentSnapshot.eventSpares ?? [], materialId, new Date().toISOString().slice(0, 10)) > 0) {
+    throw Object.assign(new Error("Release active event reservations before changing this material’s unit or converting it to a tool."), { statusCode: 409 });
+  }
   const updatedMaterial: Material = {
     ...previousMaterial,
     name: input.name ?? previousMaterial.name,
@@ -2315,7 +2319,7 @@ export function changeEventSpares(materialId: string, command: SpareCommand, act
     if (command.expiresOn < today) fail("Choose a release date today or later (UTC).");
     const available = eventSpareSheet(materialId).available;
     if (available === null || command.quantity > available) fail("There is insufficient unreserved stock. Refresh the material.");
-    replaceCurrentSnapshot({ ...currentSnapshot, eventSpares: [...records, { id: command.operationId, materialId, eventId: event.id, eventTitle: event.title, expiresOn: command.expiresOn, history: [entry] }] });
+    replaceCurrentSnapshot({ ...currentSnapshot, eventSpares: [...records, { id: command.operationId, materialId, unit: material.unit, eventId: event.id, eventTitle: event.title, expiresOn: command.expiresOn, history: [entry] }] });
     return;
   }
   const reservation = records.find(row => row.id === command.reservationId && row.materialId === materialId);

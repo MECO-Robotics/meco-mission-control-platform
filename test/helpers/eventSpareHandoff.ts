@@ -15,6 +15,10 @@ export async function verifyEventSpares(first: FastifyInstance, second: FastifyI
   const winner = responses.findIndex(reply => reply.statusCode === 200);
   const reservation = reserve(winner);
   assert.equal((await post(second, reservation)).statusCode, 200);
+  for (const payload of [{ unit: "box" }, { category: "tool" }]) {
+    const edited = await second.inject({ method: "PATCH", url: "/api/materials/" + material, headers, payload });
+    assert.equal(edited.statusCode, 409, edited.body);
+  }
   const loan = await post(second, { operationId: "spare-loan-test", materialId: material, disposition: "loan", team: 2530, quantity: 2, due: null }, "/api/pit-loans");
   assert.equal(loan.statusCode, 409, loan.body);
   const withdrawal = await post(first, { operationId: "shared-stock-withdrawal", movementType: "consumption", quantity: 2, reason: "Practice rebuild" }, "/api/materials/" + material + "/transactions");

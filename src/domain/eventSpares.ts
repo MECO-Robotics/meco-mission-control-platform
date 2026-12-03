@@ -10,7 +10,7 @@ export const spareCommand = z.discriminatedUnion("kind", [
 ]);
 export type SpareCommand = z.infer<typeof spareCommand>;
 export const spareRecord = z.object({
-  id, materialId: id, eventId: id, eventTitle: z.string(), expiresOn: z.iso.date(),
+  id, materialId: id, unit: z.string(), eventId: id, eventTitle: z.string(), expiresOn: z.iso.date(),
   history: z.array(z.object({ actorId: id, actorName: z.string(), recordedAt: z.iso.datetime(), command: spareCommand }).strict()).min(1),
 }).strict();
 export type SpareRecord = z.infer<typeof spareRecord>;
