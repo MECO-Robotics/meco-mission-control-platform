@@ -20,6 +20,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { assistanceRecord } from "../domain/pitAssistance";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
 import type { PlatformSnapshot } from "../domain/types";
 import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchema, reportSchema, riskSchema, taskSchema, testResultSchema, subsystemSchema, milestoneSchema, meetingSchema } from "../routes/routeSchemas";
@@ -31,6 +32,7 @@ const snapshotCollectionKeys = [
   "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "stockCuts",
+  "pitAssistance",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "outreachEvidence", "awardPackets",
@@ -47,6 +49,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "observationReviews",
   "robotFaults",
   "stockCuts",
+  "pitAssistance",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
@@ -58,6 +61,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   scoutCoverage: coverageRecord,
   observationReviews: reviewRecord,
   scoutingSheets: scoutingSheetRecord,
+  pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,

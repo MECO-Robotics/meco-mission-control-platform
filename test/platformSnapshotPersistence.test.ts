@@ -47,6 +47,23 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const pitEvent = "week-zero-may-09";
+        const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
+        const pitRequest = "pit-help-req";
+        const sign = (cmd, actor=pitActor) => store.recordPitAssistance(pitEvent, cmd, actor, false);
+        sign({ kind:"request",operationId:pitRequest, team:1100, need:"One belt",meetingPoint:"Pit 1100",neededBy:"Q15" });
+        const offer = (id, previousId, team) => ({kind:"offer",operationId:id,requestId:pitRequest,previousId,team,supply:"A belt",pickup:"At the cart"});
+        sign(offer("pit-offer-one",pitRequest,179),otherRunner);
+        sign(offer("pit-offer-two","pit-offer-one",971),otherRunner);
+        const accept = {kind:"accept",operationId:"pit-accept-one",requestId:pitRequest,previousId:"pit-offer-two",replacesOfferId:null,offerId:"pit-offer-one",note:"Confirmed"};
+        const { throws: rejectPit } = await import("node:assert/strict");
+        rejectPit(() => sign(accept,otherRunner),/request owner/);
+        sign(accept); sign(accept);
+        rejectPit(() => sign({...accept,operationId:"pit-stale-two",offerId:"pit-offer-two"}),/changed/);
+        rejectPit(() => store.updateMilestone(pitEvent,{type:"practice"}),/robot competition/);
+        sign({kind:"withdraw",operationId:"pit-withdrawn-one",requestId:pitRequest,previousId:"pit-accept-one",offerId:"pit-offer-one",note:"Volunteer unavailable"},otherRunner);
+        sign({...accept,operationId:"pit-accept-two",previousId:"pit-withdrawn-one",offerId:"pit-offer-two"});
+        sign({kind:"fulfill",operationId:"pit-handed-off",requestId:pitRequest,previousId:"pit-accept-two",note:"Received at cart 971"});
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
@@ -94,6 +111,8 @@ test("default development platform stores acknowledge only durable commits and s
       });
     `, "development");
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
+    const handoff = JSON.parse(readFileSync(snapshotPath, "utf8")).pitAssistance[0];
+    assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const outreach = store.readOutreachRegister("project-outreach-2026");
