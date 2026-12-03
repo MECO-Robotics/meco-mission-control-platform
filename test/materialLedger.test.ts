@@ -64,5 +64,20 @@ test("material routes record idempotent stock movements and reject direct balanc
     assert.equal(history.json().items.length, initialTransactionCount + 2);
     const latest = await app.inject({ method: "GET", url: "/api/bootstrap" });
     assert.equal(latest.json().materials.find((item: { id: string }) => item.id === material.id).onHandQuantity, initialQuantity + 3);
+
+    const issue = { operationId: "issue-pit-tool", materialId: material.id, team: 157, quantity: 2, disposition: "loan", due: null };
+    const issueTool = () => app.inject({ method: "POST", url: "/api/pit-loans", payload: issue });
+    const issued = await issueTool();
+    assert.equal(issued.statusCode, 200, issued.body);
+    assert.deepEqual((await issueTool()).json(), issued.json());
+    const returnTool = (operationId: string, quantity: number) => app.inject({
+      method: "POST", url: "/api/pit-loans/issue-pit-tool/returns", payload: { operationId, quantity },
+    });
+    const partial = await returnTool("partial-tool-return", 1);
+    assert.equal(partial.statusCode, 200, partial.body);
+    assert.deepEqual((await returnTool("partial-tool-return", 1)).json(), partial.json());
+    assert.equal((await returnTool("excess-tool-return", 2)).statusCode, 409);
+    const afterReturn = (await app.inject({ url: "/api/bootstrap" })).json();
+    assert.equal(afterReturn.materials.find((item: { id: string }) => item.id === material.id).onHandQuantity, initialQuantity + 2);
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });

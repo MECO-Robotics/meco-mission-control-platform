@@ -1,7 +1,11 @@
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
+import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
+import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
+import { recordBatchMovement } from "../data/store";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
 import type { FastifyInstance } from "fastify";
@@ -60,6 +64,7 @@ import {
   getResponsibleGroups,
   getArtifacts,
   getMaterials,
+  getPitLoans, postPitLoan,
   getPartDefinitions,
   getPartInstances,
   getProjects,
@@ -414,6 +419,8 @@ export async function registerRoutes(
 
     return true;
   };
+
+  registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
 
   const hasMentorPermission = (request: Parameters<typeof requireSession>[0]) => {
     if (!isAuthEnabled()) {
@@ -1494,6 +1501,30 @@ export async function registerRoutes(
     },
   );
 
+  app.get<{ Params: { taskId: string } }>("/api/tasks/:taskId/traveler", async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const task = getTasks().find(item => item.id === request.params.taskId);
+    if (!task) return reply.code(404).send({ message: "Task not found." });
+    const traveler = task.batchTraveler;
+    const actor = getTaskActionMember(request)?.id;
+    const mentor = hasMentorPermission(request);
+    const canMove = mentor || Boolean(actor && (actor === task.ownerId || task.assigneeIds.includes(actor)));
+    return { item: traveler ? { quantity: traveler.quantity, history: traveler.history, ...travelerBalances(traveler) } : null, canMove, canStart: mentor };
+  });
+
+  app.post<{ Params: { taskId: string }; Body: unknown }>("/api/tasks/:taskId/traveler", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const parsed = parseRouteInput(travelerCommand, request.body, reply, "Batch traveler entry is invalid.");
+    if (!parsed) return reply;
+    const task = getTasks().find(item => item.id === request.params.taskId);
+    if (!task) return reply.code(404).send({ message: "Task not found." });
+    const actor = getTaskActionMember(request)?.id;
+    if (!hasMentorPermission(request) && (parsed.data.kind === "start" || !actor || (actor !== task.ownerId && !task.assigneeIds.includes(actor)))) {
+      return reply.code(403).send({ message: "A lead, mentor or admin must start the traveler. Assigned operators can record movements." });
+    }
+    return { item: recordBatchMovement(task.id, parsed.data, actor ?? null) };
+  });
+
   app.get("/api/tasks", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
       return;
@@ -1803,6 +1834,23 @@ export async function registerRoutes(
       };
     },
   );
+
+  app.get("/api/pit-loans", async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    return { items: getPitLoans() };
+  });
+  app.post("/api/pit-loans", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const input = parseRouteInput(issueEquipment, request.body, reply, "Invalid issue details.");
+    if (!input) return reply;
+    return { item: postPitLoan(input.data, null, buildTaskAuditContext(request)) };
+  });
+  app.post<{ Params: { loanId: string } }>("/api/pit-loans/:loanId/returns", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const input = parseRouteInput(receiveEquipment, request.body, reply, "Invalid return quantity.");
+    if (!input) return reply;
+    return { item: postPitLoan(input.data, request.params.loanId, buildTaskAuditContext(request)) };
+  });
 
   app.get<{ Params: { materialId: string } }>("/api/materials/:materialId/transactions", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) return;
