@@ -103,7 +103,7 @@ The workflow deploy path is:
 2. Install dependencies with `npm ci`.
 3. Generate the Prisma client before typechecking with `npm run prisma:generate`.
 4. Run `npm run typecheck`.
-5. Run `npm test`.
+5. Run `npm test` on a validation host to use an isolated PostgreSQL database.
 6. Run `npm run build`.
 7. Validate Prisma schema with `npx prisma validate`.
 8. Validate required deploy secrets.

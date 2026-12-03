@@ -2,15 +2,11 @@ import { reportFromQaReport } from "../../data/store/reportDerivations";
 import type {
   ReadonlyData,
   AuditAction,
-  Milestone,
   MilestoneRequirement,
   SnapshotView,
   Report,
-  QaFinding,
   QaReport,
   QaRequest,
-  TestFinding,
-  TestResult,
   Task,
 } from "../../domain/types";
 import { normalizePmCadProvenance } from "../../domain/pmCadProvenance";
@@ -109,7 +105,6 @@ export function buildBootstrapResponse(
   const scopedWorkstreams = snapshot.workstreams.filter((workstream) =>
     activeProjectIds.has(workstream.projectId),
   );
-  const scopedWorkstreamIds = new Set(scopedWorkstreams.map((workstream) => workstream.id));
   const scopedSubsystems = snapshot.subsystems
     .filter((subsystem) => activeProjectIds.has(subsystem.projectId))
     .map(normalizePmCadProvenance);
@@ -189,7 +184,6 @@ export function buildBootstrapResponse(
     (event.projectIds.length === 0 || event.projectIds.some((projectId) => activeProjectIds.has(projectId))),
   );
   const scopedMilestoneIds = new Set(scopedMilestones.map((milestone) => milestone.id));
-  const scopedMilestonesById = new Map(scopedMilestones.map((milestone) => [milestone.id, milestone] as const));
   const scopedMilestoneRequirements = (snapshot.milestoneRequirements ?? []).filter((requirement) => {
     if (!scopedMilestoneIds.has(requirement.milestoneId)) {
       return false;

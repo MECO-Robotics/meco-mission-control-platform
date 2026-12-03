@@ -1,3 +1,4 @@
+import { testDatabaseUrl } from "./helpers/testDatabase";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -7,8 +8,8 @@ import { MobileSessionService } from "../src/auth/mobileSessionService";
 import type { SessionUser } from "../src/auth/authService";
 import { withIntegrationApp } from "./helpers/appIntegrationHarness";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
-test("Prisma sessions reconnect, refresh over HTTP with current subteams, rotate competitively, and revoke", { skip: !databaseUrl && "Set TEST_DATABASE_URL to an isolated schema bootstrapped with prisma db push" }, async () => {
+test("Prisma sessions reconnect, refresh over HTTP with current subteams, rotate competitively, and revoke", async () => {
+  const databaseUrl = testDatabaseUrl(process.env.TEST_DATABASE_URL);
   const accountId = `audit-session-${randomUUID()}`;
   const user: SessionUser = { accountId, authProvider: "email", email: "ava.chen@mecorobotics.org", name: "Audit Student", picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: ["programming"] };
   let client = new PrismaClient({ datasourceUrl: databaseUrl });
