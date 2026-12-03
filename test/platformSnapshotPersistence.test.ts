@@ -47,6 +47,23 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const pitEvent = "week-zero-may-09";
+        const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
+        const pitRequest = "pit-help-req";
+        const sign = (cmd, actor=pitActor) => store.recordPitAssistance(pitEvent, cmd, actor, false);
+        sign({ kind:"request",operationId:pitRequest, team:1100, need:"One belt",meetingPoint:"Pit 1100",neededBy:"Q15" });
+        const offer = (id, previousId, team) => ({kind:"offer",operationId:id,requestId:pitRequest,previousId,team,supply:"A belt",pickup:"At the cart"});
+        sign(offer("pit-offer-one",pitRequest,179),otherRunner);
+        sign(offer("pit-offer-two","pit-offer-one",971),otherRunner);
+        const accept = {kind:"accept",operationId:"pit-accept-one",requestId:pitRequest,previousId:"pit-offer-two",replacesOfferId:null,offerId:"pit-offer-one",note:"Confirmed"};
+        const { throws: rejectPit } = await import("node:assert/strict");
+        rejectPit(() => sign(accept,otherRunner),/request owner/);
+        sign(accept); sign(accept);
+        rejectPit(() => sign({...accept,operationId:"pit-stale-two",offerId:"pit-offer-two"}),/changed/);
+        rejectPit(() => store.updateMilestone(pitEvent,{type:"practice"}),/robot competition/);
+        sign({kind:"withdraw",operationId:"pit-withdrawn-one",requestId:pitRequest,previousId:"pit-accept-one",offerId:"pit-offer-one",note:"Volunteer unavailable"},otherRunner);
+        sign({...accept,operationId:"pit-accept-two",previousId:"pit-withdrawn-one",offerId:"pit-offer-two"});
+        sign({kind:"fulfill",operationId:"pit-handed-off",requestId:pitRequest,previousId:"pit-accept-two",note:"Received at cart 971"});
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
@@ -60,6 +77,8 @@ test("default development platform stores acknowledge only durable commits and s
         store.saveAwardPacket("project-outreach-2026", { id: "local-" + "3".repeat(32), title: "Fall report", from: "2026-11-01", through: "2026-11-30", revisions: { [activity]: 1 } });
         const sponsors = (await import("./test/helpers/sponsorAgreements.ts")).default;
         sponsors.exerciseSponsorRenewal();
+        const grantChecks = (await import("./test/helpers/grantApplications.ts")).default;
+        grantChecks.exerciseGrantApplications("local-" + "3".repeat(32));
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
@@ -70,6 +89,20 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordRobotFault("drive", {kind:"close", operationId:"case-closure", caseId:"observed-fault", previousEntryId:"followup-test", decision:"Resume field trials"}, repairer);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const sheet = store.getRobotConfigurations("climber");
+        const part = sheet.installed[0];
+        const result = store.createTestResult({ projectId: sheet.projectId, targetRefs: [{ kind: "part-instance", id: part.instanceId }], title: "Encoder bench", status: "pass" });
+        const benchEvidence = store.getRobotConfigurations("climber").results.find(test => test.id === result.id);
+        const request = { operationId:"practice-configuration", robot:"practice", label:"Practice baseline", sourceId:null, basis:sheet.basis,
+          additions:[], changes:[], evidence:[{id:benchEvidence.id, basis:benchEvidence.basis}] };
+        const practice = store.saveRobotConfiguration("climber", request, student);
+        store.saveRobotConfiguration("climber", request, student);
+        const { throws: rejectsCapture } = await import("node:assert/strict");
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"stale-test", evidence:[{id:benchEvidence.id,basis:"old"}] }, student), /selected test changed/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"absent-test", changes:[{instanceId:part.instanceId, installed:false, revision:"B"}] }, student), /fitted component|no longer covers/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", {...request, operationId:"wrong-revision", changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}]},student), /no longer covers/);
+        store.saveRobotConfiguration("climber", {...request, operationId:"competition-configuration", robot:"competition", label:"Competition A",
+          sourceId:practice.id, changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}], evidence:[] }, student);
         const robot = db.projects.find(row => row.id === "project-robot-2026");
         const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
         store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
@@ -96,11 +129,15 @@ test("default development platform stores acknowledge only durable commits and s
       });
     `, "development");
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
+    const handoff = JSON.parse(readFileSync(snapshotPath, "utf8")).pitAssistance[0];
+    assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const sponsors = (await import("./test/helpers/sponsorAgreements.ts")).default;
       sponsors.confirmSponsorRenewal();
       const outreach = store.readOutreachRegister("project-outreach-2026");
+      const grantDesk = store.readGrantDesk("project-outreach-2026");
+      if (grantDesk.grants.length !== 2 || !grantDesk.grants.some(g => g.entries.at(-1).command.kind === "report" && g.entries.at(-1).actorName)) throw new Error("Grant decisions, report or signer was lost after restart");
       if (outreach.packets[0]?.evidence[0]?.visits !== 40 || outreach.evidence[0]?.volunteers !== 6) throw new Error("Award packet or live count was lost at restart");
       const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
       const dom = (await import("./src/domain/matchTurnaround.ts")).default;
@@ -109,6 +146,9 @@ test("default development platform stores acknowledge only durable commits and s
       try {
         const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
         const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const fitted = store.getRobotConfigurations("climber").history;
+        const { deepEqual } = await import("node:assert/strict");
+        deepEqual(fitted.map(row => [row.request.robot, row.parts[0].revision, row.results[0]?.title ?? null]), [["practice",store.getRobotConfigurations("climber").installed[0].revision,"Encoder bench"],["competition","changed-revision",null]]);
         const record = store.robotFaultSheet("drive").cases[0];
         equal(record.state, "closed");
         const recurrence = {kind:"check", operationId:"next-recurrence", caseId:record.id, previousEntryId:"case-closure", outcome:"symptom-returned", observation:"Output dropped again", evidence:{session:"Qualification 7",reference:"DS log 17h21",timeReference:"00:49"}};
@@ -128,6 +168,26 @@ test("default development platform stores acknowledge only durable commits and s
         const scoutSheet = store.getSnapshot().scoutingSheets[0];
         assertEqual(scoutSheet.scoutId, student.id);
         assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
+        const pit = (command, actor = repairer, manager = true) => store.recordPitInterview(event.id, command, actor, manager);
+        const visit = {kind:"schedule", team:42, assigneeId:student.id, meetup:"Pit entrance after Q1", question:"What cycle rate can you maintain?", operationId:"visit-42"};
+        pit(visit);
+        const report = {kind:"report", visitId:"visit-42", previousId:"visit-42", operationId:"answer-1", claim:"Three cycles"};
+        assertScoutThrows(() => pit(report), /assigned scout/);
+        pit(report, student, false);
+        pit(report, student, false);
+        const {interviewSources} = (await import("./src/domain/pitInterview.ts")).default;
+        const source = interviewSources([scoutSheet], event.id)[0];
+        const followup = {kind:"followup", visitId:"visit-42", previousId:"answer-1", operationId:"compare-1", assigneeId:repairer.id, meetup:"After Q2", question:"Did defense change your plan?", sourceId:source.id, comparison:"conflicts", rationale:"No cycles observed in Q1"};
+        assertScoutThrows(() => pit({...followup, sourceId:"another-source"}), /this team/);
+        pit(followup);
+        pit({...report, previousId:"compare-1", operationId:"answer-2", claim:"We played defense for our partner"}, repairer, false);
+        const close = {kind:"finish", visitId:"visit-42", previousId:"answer-2", operationId:"close-visit", reason:"Defense assignment explains the Q1 difference"};
+        assertScoutThrows(() => pit(close, student, false), /lead/);
+        pit(close);
+        const journal = store.getSnapshot().pitInterviews[0].history;
+        assertEqual(journal.length, 5);
+        assertEqual(journal[2].source.cycles, 0);
+        assertEqual(journal[1].actorId, student.id);
         const rotate = {operationId:"cover-relief", previousId:"coverage-red1", first:1, last:3, station:"Red 1", fromScout:student.id, toScout:repairer.id};
         store.saveScoutCoverage(event.id, rotate, repairer);
         store.saveScoutCoverage(event.id, rotate, repairer);
@@ -164,6 +224,44 @@ test("default development platform stores acknowledge only durable commits and s
         assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
         assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
         assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
+        pit({...visit, operationId:"visit-42-again"});
+        pit({...report, visitId:"visit-42-again", previousId:"visit-42-again", operationId:"answer-3"}, student, false);
+        const missed = interviewSources(store.getSnapshot().scoutingSheets, event.id).find(row => row.status === "missed");
+        const resolve = {kind:"resolve", visitId:"visit-42-again", previousId:"answer-3", operationId:"resolve-42", comparison:"supports", sourceId:source.id, rationale:"Defense validated the robot's reported role"};
+        assertScoutThrows(() => pit({...resolve, sourceId:missed.id}), /inconclusive/);
+        pit(resolve);
+        assertEqual(store.getSnapshot().pitInterviews.at(-1).history.at(-1).source.match, "Q1");
+        const rank = {kind:"rank", operationId:"rank-42", previousId:null, role:"Defense", team:42, position:1, reason:"Consistently slowed opposing cycles"};
+        const pick = command => store.recordAllianceSelection(event.id, command, repairer);
+        pick(rank);
+        pick({...rank, operationId:"rank-9", previousId:"rank-42", team:9, position:2});
+        pick({...rank, operationId:"rank-score", previousId:"rank-9", team:42, role:"Scoring"});
+        pick({kind:"focus", role:"Scoring", reason:"Need a scoring first partner", operationId:"target-first", previousId:"rank-score"});
+        const invited = {kind:"invitation", team:42, outcome:"joinedUs", alliance:"", reason:"Captain confirmed", operationId:"invite-42", previousId:"target-first"};
+        pick(invited); pick(invited);
+        assertScoutThrows(() => pick({...invited, operationId:"stale-mark"}), /changed/);
+        pick({kind:"focus", role:"Defense", reason:"First partner supplies scoring", operationId:"target-second", previousId:"invite-42"});
+        const decision = {kind:"invitation", team:9, outcome:"joinedOther", alliance:"Alliance 3", reason:"Observed at field", operationId:"other-9", previousId:"target-second"};
+        pick(decision);
+        pick({kind:"undo", targetId:"other-9", previousId:"other-9", operationId:"correct-9", reason:"Announcer corrected their number"});
+        const {selectionBoard} = (await import("./src/domain/allianceSelection.ts")).default;
+        const board = selectionBoard(store.getSnapshot().allianceSelections, event.id);
+        assertEqual(board.focus, "defense");
+        assertEqual(board.invitations.length, 1);
+        assertEqual(board.invitations[0].team, 42);
+        assertEqual(board.roles.find(r=>r.role==="defense").ranked[1].team, 9);
+        assertEqual(board.history.length, 8);
+        pick({...decision, previousId:"correct-9", operationId:"possible-9", outcome:"potentialCaptain", alliance:""});
+        pick({...decision, previousId:"possible-9", operationId:"decline-9", outcome:"declinedOther"});
+        assertScoutThrows(() => pick({...decision, previousId:"decline-9", operationId:"join-9"}), /previous decision/);
+        pick({...decision, previousId:"decline-9", operationId:"captain-9", outcome:"captain"});
+        pick({kind:"undo", targetId:"captain-9", previousId:"captain-9", operationId:"correct-captain", reason:"Field announcement corrected"});
+        assertEqual(selectionBoard(store.getSnapshot().allianceSelections,event.id).invitations.find(row=>row.team===9).outcome,"declinedOther");
+        pick({kind:"focus", role:"scoring", reason:"Check scoring board", operationId:"focus-score", previousId:"correct-captain"});
+        pick({kind:"remove", team:42, role:"scoring", reason:"No remaining scoring need", operationId:"remove-score", previousId:"focus-score"});
+        const remaining = selectionBoard(store.getSnapshot().allianceSelections,event.id);
+        assertEqual(remaining.focus, "");
+        assertEqual(remaining.roles.length, 1);
         const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
         store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
         assertEqual(store.getSnapshot().scoutCoverage.at(-1).matches.join(","), "2");
@@ -176,6 +274,8 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordTurnaround(event.id, pass, student.id);
         await tx.commit();
       } finally { tx.release(); }
+      const reopenedSelection=store.createPlatformStore().run(()=>store.getSnapshot().allianceSelections);
+      if (reopenedSelection?.at(-1)?.id !== "remove-score") throw new Error("Signed alliance selections did not survive a store restart");
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
   } finally {
@@ -317,6 +417,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const release = await import("./test/helpers/fabricationHandoff.ts");
+        await (release.default ?? release).verifyFabricationHandoff(first, second, headers);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
         await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
         const fs = await import("node:fs");
@@ -329,6 +431,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const released = owner.run(() => store.fabricationSheet("manufacture-tablet-bracket-cut"));
+      if (released.history.length !== 6 || released.lots[0]?.accepted !== 2 || released.lots[1]?.allocated !== 5 || released.lots[1]?.rejected !== 1 || released.receipts[0]?.available !== 0) throw new Error("Lost external drawing packet or inspection history.");
       const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
       if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));

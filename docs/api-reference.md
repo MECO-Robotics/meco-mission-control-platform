@@ -2,6 +2,10 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Competition alliance selection
+
+`GET /api/milestones/:eventId/scouting/selection` returns the competition's role-based rankings, invitation history and current target role. The corresponding POST requires a signed-in active lead, mentor or administrator. Ranking, removing, changing roles, recording an invitation and correcting an invitation share a board revision. A correction references the current invitation for that team and requires a reason.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.
@@ -78,6 +82,10 @@ Retention policy:
 - `GET /api/audit/export`: admin-only audit action export. Supports `format=json|csv`,
   `seasonId`, `projectId`, `entityType`, `from`, and `to` query filters. Date filters use ISO
   datetimes and are inclusive.
+
+### Event pit assistance
+
+GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in a robot competition. Active season crew can record a need or offer on behalf of a team. The requester or an event lead selects an offer, explicitly replaces a prior selection, confirms fulfillment or cancels. The offer recorder or lead may withdraw it. Withdrawal of the accepted offer reopens the request and preserves other offers. Every change includes its operation ID and previous signed entry. The ledger records coordination and handoff separately from physical inventory transactions.
 
 ## Tutorial Session
 
@@ -198,6 +206,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `POST /api/part-instances`: create a part instance.
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
+
+### Fitted hardware captures
+
+GET `/api/robot-configurations/:subsystemId` returns current installed components, eligible test evidence and signed historical captures. A season roster member can POST a capture for the practice or competition robot using the displayed catalog digest and selected test digests. Copying a capture preserves its fitted references and allows explicitly adding newly installed components. The server rejects stale evidence and identifies retries by actor, operation ID and command contents.
 
 ### Robot fault investigations
 
@@ -327,6 +339,10 @@ GET or POST `/api/tasks/:taskId/shop-appointments` to review the signed pairing'
 
 GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
 
+## Grant applications
+
+Active project-season roster members can read and append signed grant records with `GET` and `POST /api/grants/:projectId` for a non-robot project. Mutations carry a grant ID, expected entry count, operation ID and one command (`open`, `screen`, `submit`, `decision` or `report`). Applicants attach a frozen outreach snapshot from the same team and season. Application and report leads or mentors sign submissions. Mentors or admins record funder decisions.
+
 ## Scout station coverage
 
 GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualification station slots, attributed reports and handoff history. Leads, mentors and administrators may POST a station, inclusive match range, outgoing and incoming scout IDs, previous revision and operation ID. A null incoming scout leaves a gap. Completed reports keep their original observer. Preparing an offline sheet includes current assignments. Later handoffs apply to outstanding matches only.
@@ -338,3 +354,11 @@ GET `/api/milestones/:eventId/scouting/reviews` groups original observations by 
 ### Sponsor agreements
 
 Active project-season members can read a non-robot project's sponsor agreements with `GET /api/sponsors/:projectId`. Send a signed command to the same path with `POST`, an agreement ID, operation ID and expected revision. A lead or mentor can record benefits promised by either party, sign completion with evidence, nominate a successor and withdraw a pending nomination. The nominee accepts the handoff. Renewal produces a separate term with outstanding commitments, retaining the original term and signatures.
+
+### Pit interviews
+
+Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-visits`. A lead schedules team interviews and evidence-based follow-ups. The assigned event scout records the team's answer or an unsuccessful visit. Follow-up comparisons retain the selected event observation, scout, and reason. Closing records a signed disposition. Each change includes an operation ID, and updates require the previous visit entry.
+
+## External fabrication drawing releases
+
+`GET /api/tasks/:taskId/fabrication-releases` returns the drawing basis, remaining order quantity, purchase receipts available for inspection and signed release history. `POST` accepts `issue`, `acknowledge` and `inspect` commands with an operation ID and the preceding history ID. Issuing freezes the supplier, drawing links and SHA-256 digests, part revision, quantity, process, material and inspection requirements. A superseding issue records how many uninspected pieces the supplier may finish under the preceding drawing. The signed-in team member records the fabricator contact and communication reference. Inspections distinguish accepted and rejected pieces and consume confirmed receipt quantities for linked manufacturing service orders.

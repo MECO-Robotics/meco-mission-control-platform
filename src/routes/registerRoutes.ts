@@ -1,13 +1,17 @@
 import { registerSponsorRoutes } from "./sponsorRoutes";
+import { registerGrantRoutes } from "./grantRoutes";
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
+import { registerRobotConfigurationRoutes } from "./robotConfigurationRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerLinearStockRoutes } from "./linearStockRoutes";
+import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
@@ -428,6 +432,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerFabricationReleaseRoutes(app, requireApiSessionIfEnabled);
   registerShopAppointmentRoutes(app, requireApiSessionIfEnabled);
   registerEventSpareRoutes(app, requireApiSessionIfEnabled);
   registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
@@ -1650,10 +1655,13 @@ export async function registerRoutes(
     });
 
   registerSponsorRoutes(app, requireApiSessionIfEnabled);
+  registerGrantRoutes(app, requireApiSessionIfEnabled);
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
+  registerRobotConfigurationRoutes(app, requireApiSessionIfEnabled);
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
+  registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
   registerMaterialCountRoutes(app, requireApiSessionIfEnabled);

@@ -1,9 +1,14 @@
 import { sponsorRecord } from "../domain/sponsorAgreement";
+import { grantRecord } from "../domain/grantApplications";
+import { releaseEntry } from "../domain/fabricationRelease";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
 import { appointmentRecord } from "../domain/shopAppointment";
+import { configurationRecord } from "../domain/robotConfiguration";
 import { reviewRecord } from "../domain/observationReview";
+import { selectionRecord } from "../domain/allianceSelection";
 import { faultRecord } from "../domain/robotFault";
 import { linearStockRecord } from "../domain/linearStock";
+import { interviewRecord } from "../domain/pitInterview";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
 import { coverageRecord } from "../domain/scoutCoverage";
@@ -21,6 +26,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { assistanceRecord } from "../domain/pitAssistance";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
 import type { PlatformSnapshot } from "../domain/types";
 import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchema, reportSchema, riskSchema, taskSchema, testResultSchema, subsystemSchema, milestoneSchema, meetingSchema } from "../routes/routeSchemas";
@@ -29,38 +35,56 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "observationReviews",
-  "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "fabricationReleases", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "stockCuts",
+  "pitAssistance",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
-  "sponsorAgreements", "outreachEvidence", "awardPackets",
+  "sponsorAgreements",
+  "grantApplications",
+  "outreachEvidence", "awardPackets",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
   "robotFaults",
+  "pitInterviews",
+  "allianceSelections",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
 type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "sponsorAgreements", "outreachEvidence", "awardPackets",
-  "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "sponsorAgreements",
+  "grantApplications",
+  "outreachEvidence", "awardPackets",
+  "fabricationReleases", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "robotConfigurations",
   "observationReviews",
+  "allianceSelections",
   "robotFaults",
   "stockCuts",
+  "pitAssistance",
+  "pitInterviews",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
+  grantApplications: grantRecord,
   outreachEvidence: evidenceRow,
   sponsorAgreements: sponsorRecord,
   awardPackets: packetRow,
   batteryPacks: packRecord,
+  fabricationReleases: releaseEntry,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,
   eventSpares: spareRecord,
+  allianceSelections: selectionRecord,
   scoutCoverage: coverageRecord,
   observationReviews: reviewRecord,
+  pitInterviews: interviewRecord,
   scoutingSheets: scoutingSheetRecord,
+  pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
+  robotConfigurations: configurationRecord,
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
   pitLoans: pitLoanRecord,
