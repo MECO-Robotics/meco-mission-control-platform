@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { PlatformSnapshot } from "../../src/domain/types";
 import { getSnapshot, readSponsorDesk, updateSponsorDesk } from "../../src/data/store";
 import { canSignSponsorAgreement, sponsorDesk, type SponsorAgreement } from "../../src/domain/sponsorAgreement";
 
@@ -35,7 +36,8 @@ export function exerciseSponsorRenewal() {
   sign(8, renew, successor.id, operation);
 }
 export function confirmSponsorRenewal() {
-  const rows = getSnapshot().sponsorAgreements ?? [];
+  const state: PlatformSnapshot = JSON.parse(JSON.stringify(getSnapshot()));
+  const rows = state.sponsorAgreements ?? [];
   const original = rows.find(row => row.period.agreement === "Fall term")!;
   const successor = rows.find(row => row.period.previous?.id === original.id)!;
   assert.equal(rows.filter(row => row.period.previous?.id === original.id).length, 1);
@@ -43,7 +45,6 @@ export function confirmSponsorRenewal() {
   assert.equal(original.history[4].command.kind, "accept");
   assert.equal(original.history[5].signer.id, successor.period.lead.id);
   assert.equal(original.history[5].command.kind, "complete");
-  const state = getSnapshot();
   const source = state.projects.find(row => row.id === project)!;
   const nextProject = { ...source, id: "next-outreach", seasonId: "next-season" };
   const newLead = { ...state.members[0], id: "spring-lead", seasonId: nextProject.seasonId, activeSeasonIds: [] };
