@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { planCuts } from "../src/domain/linearStock";
 import { createWorkflowAuthHeaders, withWorkflowAuthApp } from "./helpers/workflowAuth";
 import { restoreMaterialBalances } from "../src/domain/materialLedger";
 import type { Material, MaterialTransaction } from "../src/domain/types";
 
 test("material inventory rejects direct edits and reconciles signed counts against current ledger movements", async () => {
+  // Tightest-fit alone strands the final two-unit piece in this job.
+  const bars = ["left", "right"].map(id => ({ id, mark: id, length: 10 }));
+  const smallJob = [6, 5, 3, 2, 2, 2].map((length, index) => ({ label: String(index), length, quantity: 1 }));
+  const cut = planCuts(bars, { job: "Chassis spacers", kerf: 0, parts: smallJob });
+  assert.equal(cut.unplaced.length, 0);
+  assert.deepEqual(cut.allocation.map(row => row.predicted), [0, 0]);
+  assert.equal(planCuts(bars, { job: "Crossrail", kerf: 0.1, parts: [{ label: "rail", length: 12, quantity: 1 }] }).unplaced.length, 1);
+
+  const constrained = planCuts([{ ...bars[0], length: 6 }, bars[1]], { job: "Intake rails", kerf: 1,
+    parts: [5, 4].map(length => ({ label: "rail", length, quantity: 1 })) }, 10);
+  assert.deepEqual(constrained.allocation.map(row => [row.piece.id, row.predicted]), [["right", 0]]);
+
   await withWorkflowAuthApp(async ({ app, resetLimits }) => {
     const student = await createWorkflowAuthHeaders("student");
     const mentor = await createWorkflowAuthHeaders("mentor");
