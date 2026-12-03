@@ -149,6 +149,7 @@ export function retrospectiveSheet(snapshot: SnapshotView, projectId: string) {
           id: row.id,
           title: row.title,
           date,
+          startAt: row.startAt,
           endDate: row.endAt?.slice(0, 10) ?? date,
           revision: manifest?.revision ?? 0,
           lines: (manifest?.lines ?? []).map(
@@ -208,7 +209,10 @@ export function applyRetrospective(
     actorName: actor.name,
     recordedAt: new Date().toISOString(),
   };
-  const today = signed.recordedAt.slice(0, 10);
+  const hasStarted = (event: (typeof sheet.events)[number]) =>
+    event.startAt
+      ? Date.parse(event.startAt) <= Date.parse(signed.recordedAt)
+      : event.date <= signed.recordedAt.slice(0, 10);
   const reference = (event: (typeof sheet.events)[number]) => ({
     id: event.id,
     title: event.title,
@@ -225,7 +229,7 @@ export function applyRetrospective(
   if (cmd.kind === "open") {
     const event = sheet.events.find((row) => row.id === cmd.eventId),
       log = sheet.workLogs.find((row) => row.id === cmd.workLogId);
-    if (!event || !log || event.date > today)
+    if (!event || !log || !hasStarted(event))
       return fail(
         "Choose a completed or underway event and an actual project work log.",
       );
@@ -327,7 +331,7 @@ export function applyRetrospective(
     } else if (cmd.manifestRevision !== null)
       return fail("Choose a manifest line or omit its revision.");
   } else if (cmd.kind === "verify") {
-    if (last.command.kind !== "implement" || today < target.date)
+    if (last.command.kind !== "implement" || !hasStarted(target))
       return fail(
         "Verify an implemented change once its target event has begun.",
       );
