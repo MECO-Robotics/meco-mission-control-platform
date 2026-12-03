@@ -1,5 +1,4 @@
 import type { ReadonlyData, AuditAction, SnapshotView } from "../../domain/types";
-import { partInstanceSubsystemId } from "../../domain/partInstanceLocation";
 
 function getActionProjectIds(action: ReadonlyData<AuditAction>) {
   return new Set(
@@ -22,9 +21,6 @@ export function getRelatedProjectIds(
   const projectIds = getActionProjectIds(action);
   const subsystemsById = new Map(
     snapshot.subsystems.map((subsystem) => [subsystem.id, subsystem] as const),
-  );
-  const partInstancesById = new Map(
-    snapshot.partInstances.map((partInstance) => [partInstance.id, partInstance] as const),
   );
   const tasksById = new Map(snapshot.tasks.map((task) => [task.id, task] as const));
 

@@ -77,9 +77,7 @@ npm run build
 npm run verify
 ```
 
-`npm test` discovers every `test/**/*.test.ts` file, including web-session and
-workflow tests. No filename list needs updating when adding a test. To filter by
-name, use `npm test -- --test-name-pattern="your scenario"`.
+`npm test` discovers every `test/**/*.test.ts` file. The 32-case suite includes PostgreSQL-backed session rotation, so use `npm test` for an isolated database or supply a prepared `TEST_DATABASE_URL` as described in [CONTRIBUTING.md](../CONTRIBUTING.md#validation). For a focused scenario, run `node --import tsx --test --test-name-pattern="your scenario" test/webSessions.test.ts`.
 
 `npm run verify` runs bootstrap contract verification, Prisma client generation,
 test TypeScript checks, the complete test suite, and the production build

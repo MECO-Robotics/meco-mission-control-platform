@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { run } from "node:test";
+import { tap } from "node:test/reporters";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ function discoverTests(directory) {
     }
 
     if (entry.isFile() && entry.name.endsWith(".test.ts")) {
-      return [path.relative(repoRoot, entryPath).split(path.sep).join(path.posix.sep)];
+      return [entryPath];
     }
 
     return [];
@@ -29,15 +30,14 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-const result = spawnSync(
-  process.execPath,
-  ["--import", "tsx", "--test", ...testFiles],
-  { cwd: repoRoot, stdio: "inherit" },
-);
-
-if (result.error) {
-  console.error(result.error.message);
-  process.exit(1);
-}
-
-process.exit(result.status ?? 1);
+const caseBudget = 32;
+const results = run({ files: testFiles, cwd: repoRoot, execArgv: ["--import", "tsx"] });
+results.on("test:summary", ({ file, counts, success }) => {
+  if (file) return;
+  if (!success || counts.tests === 0 || counts.skipped || counts.todo) process.exitCode = 1;
+  if (counts.tests > caseBudget) {
+    console.error(`Platform suite ran ${counts.tests} cases; the budget is ${caseBudget} (plus 8 deployment probes).`);
+    process.exitCode = 1;
+  }
+});
+results.compose(tap).pipe(process.stdout);
