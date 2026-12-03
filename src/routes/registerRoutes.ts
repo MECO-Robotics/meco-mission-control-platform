@@ -1,3 +1,4 @@
+import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -55,6 +56,7 @@ import {
   getResponsibleGroups,
   getArtifacts,
   getMaterials,
+  getPitLoans, postPitLoan,
   getPartDefinitions,
   getPartInstances,
   getProjects,
@@ -1782,6 +1784,23 @@ export async function registerRoutes(
       };
     },
   );
+
+  app.get("/api/pit-loans", async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    return { items: getPitLoans() };
+  });
+  app.post("/api/pit-loans", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const input = parseRouteInput(issueEquipment, request.body, reply, "Invalid issue details.");
+    if (!input) return reply;
+    return { item: postPitLoan(input.data, null, buildTaskAuditContext(request)) };
+  });
+  app.post<{ Params: { loanId: string } }>("/api/pit-loans/:loanId/returns", { config: { snapshotMutation: true } }, async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    const input = parseRouteInput(receiveEquipment, request.body, reply, "Invalid return quantity.");
+    if (!input) return reply;
+    return { item: postPitLoan(input.data, request.params.loanId, buildTaskAuditContext(request)) };
+  });
 
   app.get<{ Params: { materialId: string } }>("/api/materials/:materialId/transactions", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) return;

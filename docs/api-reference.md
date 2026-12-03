@@ -250,3 +250,13 @@ Dependencies are stored as typed TaskDependency records. Unresolved problems are
 `POST /api/purchases/:itemId/receipts` requires a client-generated stable `operationId`, positive finite `quantity` (up to 1,000 per command), and nonempty stock `location`. Reuse the same operation ID and payload when retrying one logical receipt: the original receipt result is returned without applying stock effects again; reuse with a different quantity or location returns `409`. Mentor/admin actors may receive ordered, shipped or delivered purchases; cumulative receipts cannot exceed the purchase quantity, with decimal-safe partial sums. Part-instance receipts require whole-number quantities; material and manufacturing-service receipts allow fractional quantities, and existing fractional purchase quantities remain valid. The returned receipt includes its operation ID, quantity, location, timestamp and created part-instance IDs. Missing receipt history and legacy receipt records without operation IDs remain valid. COTS purchases linked to a part definition create stock instances even when a material reference also exists. Raw-material purchases add material quantity; a conflicting destination for existing material stock is rejected atomically. Outsourced fabrication receipts do not create duplicate stock. Receiving does not complete tasks or verify readiness. Receipt-bearing purchases cannot change their kind, linked task, part or material identity, lower quantity below receipts, or be deleted. Materials referenced by purchases or part definitions cannot be deleted; stock edit permissions remain as before.
 
 QA/test evidence records the applicable part-definition revision. Historical evidence remains stored; evidence without a matching revision cannot verify current readiness. Reviewed QA and the latest result for each test title are considered; failures from different tests remain independent. Generated corrective tasks and risks retain report/finding links. Milestones require meaningful required verification criteria; automatic project `in_scope` markers remain scope metadata and do not establish readiness.
+
+### Pit equipment loans
+
+GET `/api/pit-loans` lists equipment issued to other teams, including partial
+returns and donations. POST to the same endpoint with an operation ID, material
+ID, positive whole quantity, team number, disposition (loan or donation), and
+nullable return date. POST `/api/pit-loans/:loanId/returns` with a new operation
+ID and quantity for a partial or full return. Issue and return each publish the
+stock movement and loan record in one snapshot commit. Retrying the same
+operation with identical quantities returns the existing result.
