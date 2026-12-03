@@ -1,3 +1,4 @@
+import { batchTravelerRecord } from "../domain/batchTraveler";
 import { existsSync, linkSync, readFileSync, unlinkSync } from "node:fs";
 import { mkdir, rename as renameAsync, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -36,7 +37,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   }).strict(),
   projects: z.object({ id: z.string(), teamId: z.string(), seasonId: z.string(), name: z.enum(["Robot", "Media", "Outreach", "Operations", "Strategy", "Training"]), projectType: z.enum(["robot", "media", "outreach", "operations", "strategy", "training"]), description: z.string(), status: z.enum(["planned", "active", "paused", "complete"]) }).strict(),
   responsibleGroups: z.object({ id: z.string(), seasonId: z.string(), name: z.string(), icon: responsibleGroupIconSchema, color: hexColorSchema, projectIds: z.array(z.string()), workTypeIds: z.array(z.string()).default([]), memberIds: z.array(z.string()), primaryMemberIds: z.array(z.string()).default([]), isArchived: z.boolean() }).strict(),
-  tasks: taskSchema.passthrough().extend({ id: z.string() }),
+  tasks: taskSchema.passthrough().extend({ id: z.string(), batchTraveler: batchTravelerRecord.optional() }),
   subsystems: subsystemSchema.extend({ id: z.string(), isCore: z.boolean() }).strict(),
   milestones: milestoneSchema.extend({ id: z.string(), seasonId: z.string().optional() }).strict(),
   meetings: meetingSchema.extend({ id: z.string(), rsvpsYes: z.number(), rsvpsMaybe: z.number(), openSignIns: z.number() }).strict(),

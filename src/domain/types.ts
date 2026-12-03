@@ -311,6 +311,7 @@ export interface Artifact {
 }
 
 export interface Task extends TaskTargets {
+  batchTraveler?: import("./batchTraveler").BatchTraveler;
   id: string;
   completionScopeReviewOrder?: number;
   createdAt?: string;
