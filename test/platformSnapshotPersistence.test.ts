@@ -75,6 +75,12 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordBattery(robot, {kind:"return", packId:"pack-A", previousId:"use-A", operationId:"return-A"}, student, false);
         store.recordBattery(robot, {kind:"hold", packId:"pack-A", previousId:"return-A", operationId:"hold-A", note:"Case damage reported"}, student, false);
         store.recordBattery(robot, {...charge, previousId:"hold-A", operationId:"recharge-A"}, student, false);
+        const token = "3".repeat(64);
+        store.prepareScoutingSheet(event.id, token, student);
+        const scouting = {version:1, eventId:event.id, token, observations:[
+          {id:"scout-first", match:"Q1", team:42, status:"observed", cycles:0, note:"Played defense"}
+        ]};
+        store.uploadScoutEntries(event.id, scouting, repairer);
         await tx.commit(); tx.release();
         if (store.getSnapshot().tasks[0].title !== "Development durable command") throw new Error("Committed state was not published");
         process.exit(0);
@@ -99,6 +105,19 @@ test("default development platform stores acknowledge only durable commits and s
         assertThrows(() => store.recordBattery(robot, clearance, student, false), /mentor/);
         store.recordBattery(robot, clearance, repairer, true);
         store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"clear-A", operationId:"practice-use", robot:"Practice"}, student, false);
+        const {equal: assertEqual, throws: assertScoutThrows} = await import("node:assert/strict");
+        const scoutSheet = store.getSnapshot().scoutingSheets[0];
+        assertEqual(scoutSheet.scoutId, student.id);
+        assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
+        const first = scoutSheet.entries[0].data;
+        const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
+        assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
+        const next = {...first, id:"scout-next", match:"Q2", status:"missed", cycles:null};
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[next, {...first, cycles:3}]}, repairer), /different entry/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[{...first, id:"another-id", match:"Qualification 01"}]}, repairer), /team 42/);
+        assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
+        assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
         const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
         const {throws} = await import("node:assert/strict");
         throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
@@ -232,6 +251,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const spares = await import("./test/helpers/eventSpareHandoff.ts");
+        await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
         await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
@@ -257,6 +278,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
+      if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");

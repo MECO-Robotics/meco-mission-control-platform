@@ -791,8 +791,10 @@ export interface PlatformSnapshot {
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
+  eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
