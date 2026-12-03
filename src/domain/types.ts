@@ -788,6 +788,8 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
+  awardPackets?: import("./outreachEvidence").AwardPacket[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
@@ -813,6 +815,7 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  stockCuts?: import("./linearStock").CutRecord[];
   physicalCounts?: import("./physicalCount").PhysicalCount[];
   pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
