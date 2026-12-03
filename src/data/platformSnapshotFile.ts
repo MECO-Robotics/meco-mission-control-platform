@@ -1,6 +1,8 @@
 import { appointmentRecord } from "../domain/shopAppointment";
+import { faultRecord } from "../domain/robotFault";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
+import { coverageRecord } from "../domain/scoutCoverage";
 import { scoutingSheetRecord } from "../domain/scoutingSheet";
 import { pitLoanRecord } from "../domain/pitLoans";
 import { spareRecord } from "../domain/eventSpares";
@@ -26,19 +28,23 @@ const snapshotCollectionKeys = [
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
-  "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "robotFaults",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
 type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "shopAppointments", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "robotFaults",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   batteryPacks: packRecord,
   shopAppointments: appointmentRecord,
+  robotFaults: faultRecord,
   eventSpares: spareRecord,
+  scoutCoverage: coverageRecord,
   scoutingSheets: scoutingSheetRecord,
   matchTurnarounds: turnaroundRecord,
   physicalCounts: physicalCountRecord,
