@@ -311,6 +311,10 @@ Read or change a stock material’s reservations at `/api/materials/:materialId/
 
 GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.
 
+## Event scouting imports
+
+GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
+
 ### Robot fault investigations
 
 Read or append cases under `/api/robot-faults/:subsystemId`. An active robot-season roster member signs each entry. An observed symptom records the match or bench session, source reference and time or offset. A component selection retains its label at the time of observation. Interventions record work performed. Follow-up observations distinguish recurrence, failure to reproduce and inconclusive evidence. Closing a case requires a check that did not reproduce the symptom. A subsequent recurrence reopens the same case. A stable operation ID and the previous entry ID protect against duplicate or stale sign-offs.
