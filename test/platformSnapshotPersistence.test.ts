@@ -53,10 +53,12 @@ test("default development platform stores acknowledge only durable commits and s
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const assignment = {operationId:"coverage-red1", previousId:null, first:1, last:3, station:"Red 1", fromScout:null, toScout:student.id};
+        store.saveScoutCoverage(event.id, assignment, repairer);
         const token = "3".repeat(64);
         store.prepareScoutingSheet(event.id, token, student);
         const scouting = {version:1, eventId:event.id, token, observations:[
-          {id:"scout-first", match:"Q1", team:42, status:"observed", cycles:0, note:"Played defense"}
+          {id:"scout-first", match:"Q1", station:"Red 1", team:42, status:"observed", cycles:0, note:"Played defense"}
         ]};
         store.uploadScoutEntries(event.id, scouting, repairer);
         await tx.commit(); tx.release();
@@ -76,6 +78,13 @@ test("default development platform stores acknowledge only durable commits and s
         const scoutSheet = store.getSnapshot().scoutingSheets[0];
         assertEqual(scoutSheet.scoutId, student.id);
         assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
+        const rotate = {operationId:"cover-relief", previousId:"coverage-red1", first:1, last:3, station:"Red 1", fromScout:student.id, toScout:repairer.id};
+        store.saveScoutCoverage(event.id, rotate, repairer);
+        store.saveScoutCoverage(event.id, rotate, repairer);
+        const changes = store.getSnapshot().scoutCoverage;
+        assertEqual(changes.length, 2);
+        assertEqual(changes.at(-1).matches.join(","), "2,3");
+        assertThrows(() => store.saveScoutCoverage(event.id, {...rotate, previousId:"cover-relief", operationId:"overlap", fromScout:null, station:"Blue 1", first:2}, repairer), /already covering/);
         const first = scoutSheet.entries[0].data;
         const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
         assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
@@ -85,6 +94,9 @@ test("default development platform stores acknowledge only durable commits and s
         assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
         assertThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
         assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
+        const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
+        store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
+        assertEqual(store.getSnapshot().scoutCoverage.at(-1).matches.join(","), "2");
         const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
         const {throws} = await import("node:assert/strict");
         throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);

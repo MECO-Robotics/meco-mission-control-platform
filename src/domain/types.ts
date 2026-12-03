@@ -787,6 +787,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  scoutCoverage?: import("./scoutCoverage").Coverage[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
