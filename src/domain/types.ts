@@ -789,6 +789,7 @@ export interface SlackHomeResponse {
 
 export interface PlatformSnapshot {
   batteryPacks?: import("./batteryFleet").Pack[];
+  scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
