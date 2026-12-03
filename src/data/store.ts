@@ -3786,6 +3786,15 @@ export function createReport(input: ReportInput) {
 
     return reportFromQaReport(undefined, report);
   }
+  if (input.practiceComparison) {
+    const project = currentSnapshot.projects.find(candidate => candidate.id === input.projectId);
+    const belongsToPractice = project && input.targetRefs.some(ref => ref.kind === "milestone" &&
+      currentSnapshot.milestones.some(event => event.id === ref.id && event.type === "practice" &&
+        (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId)));
+    if (input.reportType !== "practice" || !belongsToPractice) {
+      throw Object.assign(new Error("Configuration comparisons require a practice milestone in the report project."), { statusCode: 400 });
+    }
+  }
   const report: TeamReport = { ...input, id: uniqueId(toSlug(input.summary) || "team-report", new Set(currentSnapshot.teamReports.map((item) => item.id))) };
   publishAuditedSnapshot({ ...currentSnapshot, teamReports: [...currentSnapshot.teamReports, report] }, {
     operation: "create", entityType: "report", entityId: report.id, entityLabel: report.summary,
