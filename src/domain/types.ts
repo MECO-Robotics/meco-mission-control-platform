@@ -796,6 +796,7 @@ export interface PlatformSnapshot {
   scoutCoverage?: import("./scoutCoverage").Coverage[];
   pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
+  pitInterviews?: import("./pitInterview").Interview[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];

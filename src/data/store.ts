@@ -6,6 +6,7 @@ import { applyReview, type ReviewCommand } from "../domain/observationReview";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
 import { applyAssistance, type AssistanceCommand } from "../domain/pitAssistance";
+import { applyInterview, type InterviewCommand } from "../domain/pitInterview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -4440,6 +4441,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  if (currentSnapshot.pitInterviews?.some(visit => visit.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
+    throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
+  }
   if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
     throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
@@ -4569,6 +4573,12 @@ export function recordObservationReview(eventId: string, command: ReviewCommand,
   if (next !== current) replaceCurrentSnapshot({ ...currentSnapshot, observationReviews: next });
 }
 
+export function recordPitInterview(eventId: string, command: InterviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const visits = currentSnapshot.pitInterviews ?? [];
+  const next = applyInterview(visits, currentSnapshot.scoutingSheets ?? [], eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== visits) replaceCurrentSnapshot({ ...currentSnapshot, pitInterviews: next });
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
@@ -4638,6 +4648,7 @@ export function removeMilestone(milestoneId: string) {
   if (currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId)) {
     throw Object.assign(new Error("This event has signed pit assistance records."), { statusCode: 409 });
   }
+  if (currentSnapshot.pitInterviews?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has recorded pit visits."), { statusCode: 409 });
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }

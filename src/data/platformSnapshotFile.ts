@@ -5,6 +5,7 @@ import { configurationRecord } from "../domain/robotConfiguration";
 import { reviewRecord } from "../domain/observationReview";
 import { faultRecord } from "../domain/robotFault";
 import { linearStockRecord } from "../domain/linearStock";
+import { interviewRecord } from "../domain/pitInterview";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
 import { coverageRecord } from "../domain/scoutCoverage";
@@ -41,6 +42,7 @@ const snapshotCollectionKeys = [
   "outreachEvidence", "awardPackets",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
   "robotFaults",
+  "pitInterviews",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
 type AssertNever<T extends never> = T;
@@ -54,6 +56,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "robotFaults",
   "stockCuts",
   "pitAssistance",
+  "pitInterviews",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
@@ -65,6 +68,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   eventSpares: spareRecord,
   scoutCoverage: coverageRecord,
   observationReviews: reviewRecord,
+  pitInterviews: interviewRecord,
   scoutingSheets: scoutingSheetRecord,
   pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
