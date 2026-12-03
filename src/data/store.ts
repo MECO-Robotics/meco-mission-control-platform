@@ -1,9 +1,11 @@
 import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
+import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
 import { applyReview, type ReviewCommand } from "../domain/observationReview";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
+import { applyAssistance, type AssistanceCommand } from "../domain/pitAssistance";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -2839,6 +2841,75 @@ export function updateSubsystem(subsystemId: string, input: Partial<SubsystemInp
   return updatedSubsystem;
 }
 
+export function getRobotConfigurations(subsystemId: string) {
+  const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
+  const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
+  if (!subsystem || !project) throw Object.assign(new Error("Robot subsystem not found."), { statusCode: 404 });
+  const installed: FittedPart[] = [];
+  const definitions = new Map(currentSnapshot.partDefinitions.map(part => [part.id, part]));
+  for (const part of currentSnapshot.partInstances) {
+    if (part.location.kind !== "installed" || part.location.subsystemId !== subsystemId) continue;
+    const definition = definitions.get(part.partDefinitionId);
+    if (definition) installed.push({ instanceId: part.id, definitionId: definition.id, mechanismId: part.location.mechanismId, name: definition.name, revision: definition.revision, installed: true });
+  }
+  installed.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  const basis = createHash("sha256").update(JSON.stringify(installed)).digest("hex");
+  const history = (currentSnapshot.robotConfigurations ?? []).filter(config => config.subsystemId === subsystemId && config.projectId === project.id);
+  const slots = new Map<string, FittedPart>();
+  for (const record of history) for (const part of record.parts) slots.set(part.instanceId, part);
+  for (const part of installed) slots.set(part.instanceId, part);
+  const results = currentSnapshot.testResults.filter(result => result.projectId === project.id).flatMap(result => {
+    const subsystemWide = result.targetRefs.some(ref => ref.kind === "subsystem" && ref.id === subsystemId);
+    const instanceIds = [...slots.values()].filter(part => result.inspectedPartInstanceIds
+      ? result.inspectedPartInstanceIds.includes(part.instanceId)
+      : result.targetRefs.some(ref => (ref.kind === "part-instance" && ref.id === part.instanceId)
+        || (ref.kind === "part-definition" && ref.id === part.definitionId)
+        || (ref.kind === "mechanism" && ref.id === part.mechanismId))).map(part => part.instanceId);
+    const evidenceBasis = createHash("sha256").update(JSON.stringify([result, subsystemWide, instanceIds.sort()])).digest("hex");
+    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, targetRevisions: result.targetRevisions ?? {}, instanceIds: result.inspectedPartInstanceIds?.length ? [...result.inspectedPartInstanceIds] : instanceIds, subsystemWide }] : [];
+  });
+  return { installed, basis, history, results, name: subsystem.name, projectId: project.id, seasonId: project.seasonId };
+}
+
+export function saveRobotConfiguration(subsystemId: string, request: ConfigurationRequest, actor: { id: string; name: string }) {
+  const sheet = getRobotConfigurations(subsystemId);
+  const all = currentSnapshot.robotConfigurations ?? [];
+  const previous = all.find(row => row.id === request.operationId);
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (previous) {
+    if (previous.subsystemId === subsystemId && previous.actorId === actor.id && isDeepStrictEqual(previous.request, request)) return previous;
+    return conflict("This capture ID already identifies another configuration.");
+  }
+  const source = request.sourceId ? sheet.history.find(row => row.id === request.sourceId) : null;
+  if ((request.sourceId && !source) || request.basis !== sheet.basis) return conflict("The source configuration changed. Refresh and check the fitted hardware.");
+  const base = new Map((source?.parts ?? sheet.installed).map(part => [part.instanceId, part]));
+  for (const id of request.additions) {
+    const part = sheet.installed.find(candidate => candidate.instanceId === id);
+    if (!source || base.has(id) || !part) return conflict("Choose an additional component installed on this subsystem.");
+    base.set(id, part);
+  }
+  const changes = new Map(request.changes.map(row => [row.instanceId, row]));
+  if (changes.size !== request.changes.length || request.changes.some(row => !base.has(row.instanceId))) {
+    return conflict("Check each fitted component against the chosen source.");
+  }
+  const parts = [...base.values()].map(part => ({ ...part, ...changes.get(part.instanceId) }));
+  const fitted = parts.filter(part => part.installed);
+  if (!fitted.length) return conflict("A configuration needs at least one fitted component.");
+  const selected = new Map(request.evidence.map(ref => [ref.id, ref.basis]));
+  const results = sheet.results.filter(result => {
+    if (result.basis !== selected.get(result.id)) return false;
+    const targets = fitted.filter(part => result.instanceIds.includes(part.instanceId));
+    if ((!result.subsystemWide || result.instanceIds.length > 0) && !targets.length) return false;
+    return targets.every(part => part.revision && result.targetRevisions[part.definitionId] === part.revision)
+      && (result.instanceIds.length > 0 || fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision));
+  });
+  if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers these fitted revisions. Refresh and review the evidence.");
+  const row: Configuration = { id: request.operationId, request, parts, results, subsystemId, projectId: sheet.projectId, subsystemName: sheet.name,
+    actorId: actor.id, actorName: actor.name, capturedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, robotConfigurations: [...all, row] });
+  return row;
+}
+
 export function robotFaultSheet(subsystemId: string) {
   const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
   const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
@@ -2908,6 +2979,9 @@ export function removeSubsystem(subsystemId: string) {
     }
   }
 
+  if (currentSnapshot.robotConfigurations?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
+    throw Object.assign(new Error("Archive subsystems with recorded configurations to preserve their test evidence."), { statusCode: 409 });
+  }
   if (currentSnapshot.robotFaults?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
     throw Object.assign(new Error("Archive subsystems with recorded fault investigations to retain the case history."), { statusCode: 409 });
   }
@@ -4366,9 +4440,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
+  if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
+    throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
   }
   if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
@@ -4551,7 +4625,19 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
   return saved;
 }
 
+export function recordPitAssistance(eventId: string, command: AssistanceCommand, actor: { id: string; name: string }, coordinator: boolean) {
+  const records = currentSnapshot.pitAssistance ?? [];
+  const updated = applyAssistance(records, eventId, command, actor, coordinator);
+  const previous = records.find(row => row.id === updated.id);
+  if (previous !== updated) replaceCurrentSnapshot({ ...currentSnapshot, pitAssistance: previous
+    ? records.map(row => row.id === updated.id ? updated : row) : [...records, updated] });
+  return updated;
+}
+
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId)) {
+    throw Object.assign(new Error("This event has signed pit assistance records."), { statusCode: 409 });
+  }
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }
