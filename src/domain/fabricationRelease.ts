@@ -37,7 +37,8 @@ export function drawingBasis(snapshot: SnapshotView, taskId: string) {
     material: material.kind === "specified-material" ? material.name : snapshot.materials.find(row => row.id === material.materialId)?.name ?? "",
     process: snapshot.manufacturingProcesses.find(row => row.id === details.processId)?.name ?? "",
     files, tolerances: [...details.tolerances], requirements: [...details.qaRequirements] };
-  const issue = !packet.partNumber.trim() || !packet.revision.trim() ? "Save a part number and drawing revision first." :
+  const issue = !count.positive().safeParse(packet.quantity).success ? "Set a whole job quantity from 1 to 1,000,000 before releasing pieces." :
+    !packet.partNumber.trim() || !packet.revision.trim() ? "Save a part number and drawing revision first." :
     !files.length || files.length !== new Set(details.fileArtifactIds).size || files.some(file => !/^https?:\/\//i.test(file.uri)) ? "Link each fabrication drawing to a shareable project document before issue." : null;
   return { packet, basis: createHash("sha256").update(JSON.stringify(packet)).digest("hex"), issue };
 }

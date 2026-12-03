@@ -1,4 +1,4 @@
-import { drawingBasis, fabricationLots, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
+import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
@@ -4877,6 +4877,7 @@ export function recordFabricationRelease(taskId: string, command: FabricationCom
     }
     if (command.kind === "inspect" && (!lot.acknowledged || command.accepted + command.rejected > remaining(lot))) return conflict("Inspect only acknowledged, outstanding pieces from this revision.");
   }
+  if (!releaseEntry.safeParse(row).success) return conflict("The job or drawing fields cannot be stored in a signed packet. Check the job and its linked files.");
   replaceCurrentSnapshot({ ...currentSnapshot, fabricationReleases: [...records, row] });
   return row;
 }

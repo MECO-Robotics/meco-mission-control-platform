@@ -12,9 +12,9 @@ export async function verifyFabricationHandoff(first: FastifyInstance, second: F
     targetRefs: [{ kind: "task", id: task.id }], title: "Bracket drawing", uri: "https://example.com/bracket.pdf", status: "published" } });
   assert.equal(artifact.statusCode, 201, artifact.body);
   const fileId = artifact.json().item.id;
-  async function edit(revision: string) {
+  async function edit(revision: string, quantity = task.manufacturingDetails!.quantity) {
     const response = await first.inject({ method: "PATCH", url: taskUrl, headers, payload: { manufacturingDetails: { ...task.manufacturingDetails!,
-      fileArtifactIds: [fileId], part: { kind: "provisional", partNumber: "MC-141", revision } } } });
+      quantity, fileArtifactIds: [fileId], part: { kind: "provisional", partNumber: "MC-141", revision } } } });
     assert.equal(response.statusCode, 200, response.body);
   }
   await edit("A");
@@ -22,6 +22,14 @@ export async function verifyFabricationHandoff(first: FastifyInstance, second: F
   const hashes = { [fileId]: createHash("sha256").update("Revision A sample bytes").digest("hex") };
   const issue = { kind: "issue", recipient: "Sponsor machine shop", instructions: "Make eight brackets", keepUnderPriorRevision: 0,
     operationId: "release-rev-a", previousId: null, basis: basis.basis, fileHashes: hashes };
+  for (const invalid of [1.5, 1000001]) {
+    await edit("A", invalid);
+    const current = await sheet();
+    assert.match(current.issue, /whole job quantity/);
+    assert.equal((await post(first, { ...issue, basis: current.basis })).statusCode, 409);
+    assert.equal((await sheet()).history.length, 0);
+  }
+  await edit("A");
   const [a,b] = await Promise.all([post(first, issue), post(second, { ...issue, operationId: "competing-release-a" })]);
   assert.deepEqual([a.statusCode,b.statusCode].sort(), [200,409]);
   const firstId = (a.statusCode === 200 ? a : b).json().item.id;
