@@ -53,6 +53,18 @@ test("default development platform stores acknowledge only durable commits and s
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const robot = db.projects.find(row => row.id === "project-robot-2026");
+        const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
+        store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
+        store.recordBattery(robot, charge, student, false);
+        const use = {kind:"checkout", packId:"pack-A", previousId:"charge-A", operationId:"use-A", robot:"Competition"};
+        store.recordBattery(robot, use, student, false);
+        store.recordBattery(robot, use, student, false);
+        const {throws} = await import("node:assert/strict");
+        throws(() => store.recordBattery(robot, {...use, robot:"Practice", operationId:"race"}, repairer, false), /changed/);
+        store.recordBattery(robot, {kind:"return", packId:"pack-A", previousId:"use-A", operationId:"return-A"}, student, false);
+        store.recordBattery(robot, {kind:"hold", packId:"pack-A", previousId:"return-A", operationId:"hold-A", note:"Case damage reported"}, student, false);
+        store.recordBattery(robot, {...charge, previousId:"hold-A", operationId:"recharge-A"}, student, false);
         const assignment = {operationId:"coverage-red1", previousId:null, first:1, last:3, station:"Red 1", fromScout:null, toScout:student.id};
         store.saveScoutCoverage(event.id, assignment, repairer);
         const token = "3".repeat(64);
@@ -74,7 +86,16 @@ test("default development platform stores acknowledge only durable commits and s
       const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);
       const tx = await store.acquireSnapshotMutation(); tx.enter();
       try {
-        const {equal: assertEqual, throws: assertThrows} = await import("node:assert/strict");
+        const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
+        const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const pack = store.getSnapshot().batteryPacks[0];
+        equal(pack.history.length, 6);
+        assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
+        const clearance = {kind:"clear", packId:pack.id, previousId:"recharge-A", operationId:"clear-A", note:"Mentor reviewed reported damage"};
+        assertThrows(() => store.recordBattery(robot, clearance, student, false), /mentor/);
+        store.recordBattery(robot, clearance, repairer, true);
+        store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"clear-A", operationId:"practice-use", robot:"Practice"}, student, false);
+        const {equal: assertEqual, throws: assertScoutThrows} = await import("node:assert/strict");
         const scoutSheet = store.getSnapshot().scoutingSheets[0];
         assertEqual(scoutSheet.scoutId, student.id);
         assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
@@ -84,15 +105,15 @@ test("default development platform stores acknowledge only durable commits and s
         const changes = store.getSnapshot().scoutCoverage;
         assertEqual(changes.length, 2);
         assertEqual(changes.at(-1).matches.join(","), "2,3");
-        assertThrows(() => store.saveScoutCoverage(event.id, {...rotate, previousId:"cover-relief", operationId:"overlap", fromScout:null, station:"Blue 1", first:2}, repairer), /already covering/);
+        assertScoutThrows(() => store.saveScoutCoverage(event.id, {...rotate, previousId:"cover-relief", operationId:"overlap", fromScout:null, station:"Blue 1", first:2}, repairer), /already covering/);
         const first = scoutSheet.entries[0].data;
         const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
         assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
         const next = {...first, id:"scout-next", match:"Q2", status:"missed", cycles:null};
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[next, {...first, cycles:3}]}, repairer), /different entry/);
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[{...first, id:"another-id", match:"Qualification 01"}]}, repairer), /team 42/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[next, {...first, cycles:3}]}, repairer), /different entry/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[{...first, id:"another-id", match:"Qualification 01"}]}, repairer), /team 42/);
         assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
         assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
         const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
         store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
@@ -230,6 +251,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const spares = await import("./test/helpers/eventSpareHandoff.ts");
+        await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
         await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
@@ -255,6 +278,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
+      if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
