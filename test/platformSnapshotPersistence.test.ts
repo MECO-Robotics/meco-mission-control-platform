@@ -47,6 +47,7 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const retro = await import("./test/helpers/retrospectiveHandoff.ts"); (retro.default ?? retro).exerciseRetrospectiveHandoff();
         const pitEvent = "week-zero-may-09";
         const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
         const pitRequest = "pit-help-req";
@@ -126,8 +127,10 @@ test("default development platform stores acknowledge only durable commits and s
         process.exit(0);
       });
     `, "development");
-    assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
-    const handoff = JSON.parse(readFileSync(snapshotPath, "utf8")).pitAssistance[0];
+    const persisted = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    assert.equal(persisted.tasks[0].title, "Development durable command");
+    assert.deepEqual(persisted.retrospectiveActions[0].history.map((entry: {command: {kind: string}}) => entry.command.kind), ["open","implement","reschedule","implement","verify"]);
+    const handoff = persisted.pitAssistance[0];
     assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
@@ -396,6 +399,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const retros = await import("./test/helpers/retrospectiveHandoff.ts");
+        await (retros.default ?? retros).verifyStudentRetrospective(first,student.id,{ authorization:"Bearer "+studentSession.token });
         const spares = await import("./test/helpers/eventSpareHandoff.ts");
         await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");

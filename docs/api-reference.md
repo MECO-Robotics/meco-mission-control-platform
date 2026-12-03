@@ -132,6 +132,10 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `GET /api/meetings`: list meeting-focused workflow data.
 - `POST /api/meetings`: create a meeting. Requires mentor, lead, or admin when auth is enabled. Meeting and milestone timestamps accept ISO local/offset datetimes; create and PATCH validate the complete start/end interval.
 
+### Event retrospectives
+
+GET and POST `/api/event-retrospectives/:projectId` read and sign a project’s change and verification history. A plan cites an actual work log, an observed issue, a responsible member, a later project event and a criterion for verification. A log outside the source event needs an explanation of its relevance. The owner or a lead signs implementation. A subsequent event check records success, recurrence or inconclusive evidence. Linking a packing line freezes its identity and expected quantity. A successful check requires the corresponding actual packed quantity. A signed change of owner or event preserves previous implementation and requires a new sign-off.
+
 ## Reports, QA, And Risks
 
 - `GET /api/reports`: list reports.

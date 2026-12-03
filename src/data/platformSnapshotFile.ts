@@ -26,6 +26,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { retrospectiveRecord } from "../domain/eventRetrospective";
 import { driveReview } from "../domain/driveEvidence";
 import { assistanceRecord } from "../domain/pitAssistance";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
@@ -39,6 +40,7 @@ const snapshotCollectionKeys = [
   "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "retrospectiveActions",
   "stockCuts",
   "pitAssistance",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
@@ -56,6 +58,7 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
+  "retrospectiveActions",
   "driveEvidenceReviews",
   "grantApplications",
   "outreachEvidence", "awardPackets",
@@ -85,6 +88,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   scoutingSheets: scoutingSheetRecord,
   pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
+  retrospectiveActions: retrospectiveRecord,
   driveEvidenceReviews: driveReview,
   robotConfigurations: configurationRecord,
   physicalCounts: physicalCountRecord,
