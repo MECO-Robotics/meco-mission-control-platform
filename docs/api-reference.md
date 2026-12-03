@@ -303,6 +303,10 @@ repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
 
+## Event spare reservations
+
+Read or change a stock material’s reservations at `/api/materials/:materialId/event-spares`. A roster-linked lead, mentor or administrator can reserve units for a competition, practice or demo through an inclusive UTC date. A reserve request supplies an operation ID, event ID, quantity and expiry. Use or release requests supply the reservation ID, quantity, last operation ID and a new operation ID. Repeating an identical acknowledged operation is safe. Recording use deducts physical inventory in the same write. Release and expiry free stock without adding a receipt. Ordinary stock withdrawals, donations and loans respect active holds. Physical counts can reveal a shortage requiring the affected leads to release or replace stock. The build planner reads current physical and held quantities at `/api/event-spares/stock`.
+
 ## Robot battery fleet
 
 GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.

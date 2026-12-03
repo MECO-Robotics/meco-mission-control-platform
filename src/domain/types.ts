@@ -791,6 +791,7 @@ export interface PlatformSnapshot {
   batteryPacks?: import("./batteryFleet").Pack[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
+  eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
