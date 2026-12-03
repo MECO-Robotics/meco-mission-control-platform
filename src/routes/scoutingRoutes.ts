@@ -1,11 +1,12 @@
 import { reviewCommand, reviewGroups } from "../domain/observationReview";
 import { interviewCommand, interviewSources, interviewState } from "../domain/pitInterview";
 import { selectionBoard, selectionCommand } from "../domain/allianceSelection";
+import { briefCommand, briefState } from "../domain/matchBrief";
 import { coverageChange, coverageView } from "../domain/scoutCoverage";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getSessionFromRequest } from "../auth/authService";
-import { recordAllianceSelection, recordPitInterview, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
+import { recordMatchBrief, recordAllianceSelection, recordPitInterview, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
 import { turnaroundCrew } from "../domain/matchTurnaround";
 import { sheetImport, sheetKey } from "../domain/scoutingSheet";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -44,6 +45,22 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
     if (!input) return reply;
     recordAllianceSelection(req.params.eventId, input.data, actor);
     return selection(req);
+  });
+  function briefs(req: Request) {
+    const { actor, canManage } = context(req);
+    const rows = (getSnapshot().matchBriefs ?? []).filter(b => b.eventId === req.params.eventId);
+    return { actor, canManage, briefs: rows.map(brief => ({...brief, ...briefState(brief),
+      issued: brief.history.filter(row=>row.command.kind==="issue").map(row=>({id:row.command.operationId,actorName:row.actorName,at:row.at,...briefState(brief,row.command.operationId)}))})) };
+  }
+  app.get<{ Params: { eventId: string } }>(path + "/match-briefs", async (req,reply) => { if (authorize(req,reply)) return briefs(req); });
+  app.post<{ Params: { eventId: string }; Body: unknown }>(path + "/match-briefs", {config:{snapshotMutation:true}}, async (req,reply) => {
+    if (!authorize(req,reply)) return;
+    const { actor, canManage } = context(req);
+    if (!actor) return reply.code(403).send({message:"Sign in as an active competition crew member."});
+    const body = parseRouteInput(briefCommand,req.body,reply,"Invalid match brief entry.");
+    if (!body) return reply;
+    recordMatchBrief(req.params.eventId,body.data,actor,canManage);
+    return {item:true};
   });
   app.get<{ Params: { eventId: string } }>(path + "/coverage", async (req, reply) => {
     if (authorize(req, reply)) return shift(req);

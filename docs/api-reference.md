@@ -6,6 +6,10 @@ This reference describes the current Fastify route surface for the Mission Contr
 
 `GET /api/milestones/:eventId/scouting/selection` returns the competition's role-based rankings, invitation history and current target role. The corresponding POST requires a signed-in active lead, mentor or administrator. Ranking, removing, changing roles, recording an invitation and correcting an invitation share a board revision. A correction references the current invitation for that team and requires a reason.
 
+## Match queue briefs
+
+The competition scouting match-briefs endpoint supports GET and POST. Lead signers set three-team lineups, reopen briefs or issue a queue card. Event crew record each proposed start, opening, role, fallback and named agreement. Each updated plan or replacement retires all current confirmations. Historical issued cards reproduce the signed state.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.

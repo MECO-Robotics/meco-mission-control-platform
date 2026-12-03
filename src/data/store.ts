@@ -11,6 +11,7 @@ import { applyAssistance, type AssistanceCommand } from "../domain/pitAssistance
 import { applyInterview, type InterviewCommand } from "../domain/pitInterview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
+import { applyBrief, type BriefCommand } from "../domain/matchBrief";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
 import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
@@ -4496,6 +4497,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  if (currentSnapshot.matchBriefs?.some(row=>row.eventId===milestoneId) && !isRobotCompetition(getSnapshot(),{...currentMilestone,...input})) {
+    throw Object.assign(new Error("A signed match brief must remain in its robot competition."),{statusCode:409});
+  }
   if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
     throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
   }
@@ -4654,6 +4658,12 @@ export function recordAllianceSelection(eventId: string, command: SelectionComma
   if (next !== entries) replaceCurrentSnapshot({ ...currentSnapshot, allianceSelections: next });
 }
 
+export function recordMatchBrief(eventId: string, command: BriefCommand, actor: { id: string; name: string }, lead: boolean) {
+  const rows = currentSnapshot.matchBriefs ?? [];
+  const next = applyBrief(rows, eventId, command, actor, lead);
+  if (next !== rows) replaceCurrentSnapshot({ ...currentSnapshot, matchBriefs: next });
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
@@ -4725,6 +4735,7 @@ export function removeMilestone(milestoneId: string) {
   }
   if (currentSnapshot.pitInterviews?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has recorded pit visits."), { statusCode: 409 });
   if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has alliance selection decisions."), { statusCode: 409 });
+  if (currentSnapshot.matchBriefs?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has signed match briefs."), { statusCode: 409 });
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }
