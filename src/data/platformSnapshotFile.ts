@@ -17,6 +17,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { driveReview } from "../domain/driveEvidence";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
 import type { PlatformSnapshot } from "../domain/types";
 import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchema, reportSchema, riskSchema, taskSchema, testResultSchema, subsystemSchema, milestoneSchema, meetingSchema } from "../routes/routeSchemas";
@@ -27,6 +28,7 @@ const snapshotCollectionKeys = [
   "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
+  "driveEvidenceReviews",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
   "robotFaults",
@@ -36,6 +38,7 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
+  "driveEvidenceReviews",
   "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotFaults",
 ]);
@@ -47,6 +50,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   scoutCoverage: coverageRecord,
   scoutingSheets: scoutingSheetRecord,
   matchTurnarounds: turnaroundRecord,
+  driveEvidenceReviews: driveReview,
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
   pitLoans: pitLoanRecord,

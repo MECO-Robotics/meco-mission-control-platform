@@ -268,6 +268,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
         await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
+        const driveEvidence = await import("./test/helpers/driveEvidenceHandoff.ts");
+        await (driveEvidence.default ?? driveEvidence).verifyDriveEvidence(first, headers);
         const [a,b] = snapshot.tasks.slice(0, 2);
         const patch = async (app, id, payload) => {
           const response = await app.inject({ method: "PATCH", url: "/api/tasks/" + id, headers, payload });
@@ -293,6 +295,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const driveRun = owner.run(() => store.getSnapshot().driveEvidenceReviews?.find(review => review.id === "sync")?.history.at(-1)?.trial);
+      if (driveRun?.value !== 2.7 || driveRun?.unit !== "s" || driveRun.setup !== "Lift") throw new Error("Lost signed drive follow-up across restart.");
       const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
       if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));
