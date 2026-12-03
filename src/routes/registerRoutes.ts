@@ -1,6 +1,8 @@
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
+import { registerRobotConfigurationRoutes } from "./robotConfigurationRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerLinearStockRoutes } from "./linearStockRoutes";
+import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerEventRetrospectiveRoutes } from "./eventRetrospectiveRoutes";
@@ -1650,10 +1652,12 @@ export async function registerRoutes(
     });
 
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
+  registerRobotConfigurationRoutes(app, requireApiSessionIfEnabled);
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerEventRetrospectiveRoutes(app, requireApiSessionIfEnabled);
+  registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
   registerMaterialCountRoutes(app, requireApiSessionIfEnabled);
