@@ -2898,7 +2898,7 @@ export function saveRobotConfiguration(subsystemId: string, request: Configurati
     const targets = fitted.filter(part => result.instanceIds.includes(part.instanceId));
     if ((!result.subsystemWide || result.instanceIds.length > 0) && !targets.length) return false;
     return targets.every(part => part.revision && result.targetRevisions[part.definitionId] === part.revision)
-      && fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision);
+      && (result.instanceIds.length > 0 || fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision));
   });
   if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers these fitted revisions. Refresh and review the evidence.");
   const row: Configuration = { id: request.operationId, request, parts, results, subsystemId, projectId: sheet.projectId, subsystemName: sheet.name,
