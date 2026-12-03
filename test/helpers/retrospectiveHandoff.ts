@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { getSnapshot, recordRetrospective } from "../../src/data/store";
-import { applyRetrospective, retrospectiveSheet, type RetroCommand } from "../../src/domain/eventRetrospective";
+import { applyRetrospective, retrospectiveRecord, retrospectiveSheet, type RetroCommand } from "../../src/domain/eventRetrospective";
 
 export function exerciseRetrospectiveHandoff() {
   const projectId = "project-robot-2026";
@@ -14,10 +14,14 @@ export function exerciseRetrospectiveHandoff() {
     ownerId:owner.id, issue:"A spare sensor was omitted", change:"Revise cart check",check:"Inspect the actual spare at load-in" };
   const state=getSnapshot();
   const day="2025-10-10";
-  function onSameDay(time:string) {
-    return {...state,milestones:state.milestones.map(e=>e.id===source.id?{...e,startAt:day+"T09:00:00Z",endAt:null}:e.id===firstTarget.id?{...e,startAt:day+"T"+time+"Z",endAt:null}:e)};
+  function onSameDay(time:string, zone="Z") {
+    return {...state,milestones:state.milestones.map(e=>e.id===source.id?{...e,startAt:day+"T09:00:00"+zone,endAt:null}:e.id===firstTarget.id?{...e,startAt:day+"T"+time+zone,endAt:null}:e)};
   }
   assert.equal(applyRetrospective(onSameDay("18:00:00"),projectId,opening,owner,false).history[0].target?.startAt,day+"T18:00:00Z");
+  for(const zone of ["","+02:00","Z"]){
+    const eventRecord=applyRetrospective(onSameDay("18:00:00",zone),projectId,opening,owner,false);
+    assert.equal(retrospectiveRecord.parse(JSON.parse(JSON.stringify(eventRecord))).source.startAt,day+"T09:00:00"+zone);
+  }
   assert.throws(()=>applyRetrospective(onSameDay("08:00:00"),projectId,opening,owner,false),/later project event/);
   sign(opening); sign(opening);
   const link = { actionId:opening.operationId,previousId:opening.operationId };

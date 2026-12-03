@@ -59,7 +59,7 @@ export const retrospectiveCommand = z.discriminatedUnion("kind", [
 ]);
 export type RetroCommand = z.infer<typeof retrospectiveCommand>;
 const eventRef = z
-  .object({ id, title: z.string(), date: z.iso.date(), startAt: z.iso.datetime({offset:true}).nullable().optional() })
+  .object({ id, title: z.string(), date: z.iso.date(), startAt: z.iso.datetime({offset:true,local:true}).nullable().optional() })
   .strict();
 const manifestLine = z
   .object({
