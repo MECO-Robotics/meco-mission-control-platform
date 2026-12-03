@@ -30,8 +30,9 @@ export function outreachRegister(state: PlatformSnapshot, projectId: string) {
   }
   const events = state.milestones.filter(event => event.projectIds.includes(projectId));
   const ids = new Set(events.map(event => event.id));
+  const revisions = new Map(state.outreachEvidence?.map(row => [row.id, row.revision]));
   return {
-    events: events.map(event => ({ id: event.id, title: event.title })),
+    events: events.map(event => ({ id: event.id, title: event.title, revision: revisions.get(event.id) ?? 0 })),
     sources: state.artifacts.filter(source => source.projectId === projectId).map(source => ({ id: source.id, title: source.title })),
     evidence: (state.outreachEvidence ?? []).filter(row => row.projectId === projectId && ids.has(row.id)),
     packets: (state.awardPackets ?? []).filter(packet => packet.projectId === projectId),
@@ -39,13 +40,13 @@ export function outreachRegister(state: PlatformSnapshot, projectId: string) {
 }
 
 export function revisedEvidence(state: PlatformSnapshot, projectId: string, id: string, input: z.infer<typeof evidenceInput>) {
-  const register = outreachRegister(state, projectId);
+  outreachRegister(state, projectId);
   const event = state.milestones.find(row => row.id === id);
   const source = state.artifacts.find(row => row.projectId === projectId && row.id === input.sourceId);
   if (!event?.projectIds.includes(projectId) || !source) fail("Choose an activity and source in this outreach project.", 400);
-  const owner = state.outreachEvidence?.find(row => row.id === id)?.projectId;
+  const prior = state.outreachEvidence?.find(row => row.id === id);
+  const owner = prior?.projectId;
   if (owner && owner !== projectId && event.projectIds.includes(owner)) fail("This shared activity is recorded in another outreach project.", 409);
-  const prior = register.evidence.find(row => row.id === id);
   const next = { ...input, id, projectId, revision: input.revision + 1, activity: event.title, source: source.title, sourceUri: source.uri };
   if ((prior?.revision ?? 0) !== input.revision) {
     if (prior && Object.entries(next).every(([key, value]) => prior[key as keyof OutreachEvidence] === value)) return prior;

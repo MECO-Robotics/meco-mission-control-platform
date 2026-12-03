@@ -28,7 +28,15 @@ export function checkOutreachSnapshotOwnership() {
   event.projectIds = [otherProject.id];
   assert.deepEqual(outreachRegister(state, project.id).evidence, []);
   assert.deepEqual(outreachRegister(state, otherProject.id).evidence, []);
-  const newRecord = revisedEvidence(state, otherProject.id, event.id, { ...counts, sourceId: "second-source" });
+  const secondRevision = outreachRegister(state, otherProject.id).events.find(row => row.id === event.id)!.revision;
+  const newRecord = revisedEvidence(state, otherProject.id, event.id, { ...counts, revision: secondRevision, sourceId: "second-source" });
+  state.outreachEvidence = [newRecord];
+  event.projectIds = [project.id];
+  assert.throws(() => revisedEvidence(state, project.id, event.id, { ...counts, revision: 1 }), /changed/);
+  const returned = revisedEvidence(state, project.id, event.id, { ...counts, revision: newRecord.revision });
+  assert.equal(returned.revision, 4);
+  state.outreachEvidence = [returned];
+  assert.throws(() => freezePacket(state, project.id, { ...request, id: "local-" + "2".repeat(32) }), /evidence changed/);
   assert.equal(newRecord.projectId, otherProject.id);
   assert.equal(packet.evidence[0].visits, 40);
   assert.equal(packet.evidence[0].sourceUri, source.uri);
