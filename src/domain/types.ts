@@ -311,6 +311,7 @@ export interface Artifact {
 }
 
 export interface Task extends TaskTargets {
+  batchTraveler?: import("./batchTraveler").BatchTraveler;
   id: string;
   completionScopeReviewOrder?: number;
   createdAt?: string;
@@ -788,6 +789,8 @@ export interface SlackHomeResponse {
 export interface PlatformSnapshot {
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
+  machineQualifications?: import("./machineQualification").Qualification[];
+  machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */
   qaReviewSequence?: number;
