@@ -8,7 +8,7 @@ const name = z.string().trim().min(1).max(160);
 const note = z.string().trim().min(1).max(600);
 const money = z.number().int().positive().max(10_000_000_000);
 const obligation = z.object({ id: key, title: name, due: z.iso.date(), leadId: z.string().min(1) }).strict();
-const audit = z.object({ at: z.iso.datetime(), actor: name, actorName: name }).strict();
+const audit = z.object({ at: z.iso.datetime(), actor: z.string().min(1), actorName: z.string().min(1) }).strict();
 export const grantCommand = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), funder: name, title: name, deadline: z.iso.date(), leadId: name, requestedCents: money }).strict(),
   z.object({ kind: z.literal("screen"), eligible: z.boolean(), criteria: note }).strict(),
@@ -19,7 +19,7 @@ export const grantCommand = z.discriminatedUnion("kind", [
 export const grantRequest = z.object({ id: key, revision: z.number().int().nonnegative(), operationId: key, command: grantCommand }).strict();
 const packetSummary = z.object({ id: key, title: name, from: z.iso.date(), through: z.iso.date(), activities: z.number().int(), visits: z.number().int() }).strict();
 const signed = audit.extend({ operationId: key, command: grantCommand, packet: packetSummary.optional() });
-export const grantRecord = z.object({ id: key, projectId: name, entries: z.array(signed).min(1) }).strict();
+export const grantRecord = z.object({ id: key, projectId: z.string().min(1), entries: z.array(signed).min(1) }).strict();
 export type GrantApplication = z.infer<typeof grantRecord>;
 type Request = z.infer<typeof grantRequest>;
 
