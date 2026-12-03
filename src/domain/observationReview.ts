@@ -1,3 +1,5 @@
+import { metricId, sourceMeasurements } from "./scoutingForm";
+import { scoutingObservationId } from "./scoutingSheet";
 import { matchKey } from "./scoutingMatch";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -10,8 +12,8 @@ const note = z.string().trim().min(1).max(600);
 const base = z.object({ groupId: id, operationId: id, previousId: id.nullable(), sourceDigest: id });
 const finding = z.object({
   videoUrl: z.url({ protocol: /^https?$/ }).max(2048), seconds: z.number().int().min(0).max(86400),
-  status: z.enum(["observed", "missed", "no-show"]), cycles: z.number().int().min(0).max(999).nullable(), note,
-}).strict().refine(row => row.status === "observed" || row.cycles === null, "Only observed teams can have a cycle count.");
+  status: z.enum(["observed", "missed", "no-show"]), cycles: z.number().int().min(0).max(999).nullable(), note, metrics:z.record(metricId,z.number().finite().min(-1e9).max(1e9)).optional(),
+}).strict().refine(row => row.status === "observed" || (row.cycles === null && !Object.keys(row.metrics ?? {}).length), "Only observed teams can have a cycle count.");
 export const reviewCommand = z.discriminatedUnion("kind", [
   base.extend({ kind: z.literal("assign"), assigneeId: id, note }).strict(),
   base.extend({ kind: z.literal("review"), finding }).strict(),
@@ -26,7 +28,7 @@ export type ReviewCommand = z.infer<typeof reviewCommand>;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export function reviewGroups(sheets: readonly ReadonlyData<ScoutingSheet>[], reviews: readonly ReadonlyData<Review>[], eventId: string) {
-  type Source = { id: string; scoutName: string; scoutId: string; status: string; cycles: number | null; note: string };
+  type Source = { id: string; scoutName: string; scoutId: string; status: string; cycles: number | null; note: string; measures:ReturnType<typeof sourceMeasurements> };
   const groups = new Map<string, { id: string; match: string; team: number; sources: Source[] }>();
   for (const sheet of sheets) {
     if (sheet.eventId !== eventId) continue;
@@ -34,7 +36,7 @@ export function reviewGroups(sheets: readonly ReadonlyData<ScoutingSheet>[], rev
       const groupId = digest([eventId, matchKey(data.match), data.team]);
       let group = groups.get(groupId);
       if (!group) { group = { id: groupId, match: data.match, team: data.team, sources: [] }; groups.set(groupId, group); }
-      group.sources.push({ id: digest([sheet.id, data.id]), scoutId: sheet.scoutId, scoutName: sheet.scoutName, status: data.status, cycles: data.cycles, note: data.note });
+      group.sources.push({ id: scoutingObservationId(sheet.id, data.id), scoutId: sheet.scoutId, scoutName: sheet.scoutName, status: data.status, cycles: data.cycles, note: data.note, measures:sourceMeasurements(sheet.form,data.metrics) });
     }
   }
   const history = new Map(reviews.filter(row => row.eventId === eventId).map(row => [row.id, row.history]));
@@ -45,8 +47,15 @@ export function reviewGroups(sheets: readonly ReadonlyData<ScoutingSheet>[], rev
     const changed = Boolean(last && last.sourceDigest !== sourceDigest);
     const statuses = new Set(group.sources.map(source => source.status));
     const measured = new Set(group.sources.flatMap(source => source.cycles === null ? [] : [source.cycles]));
-    const disagreement = statuses.size > 1 || measured.size > 1;
-    return { ...group, sourceDigest, changed, disagreement, history: entries };
+    const measures = new Map<string,{measure: Omit<Source["measures"][number],"value">;values:Set<number>}>();
+    for (const source of group.sources) {
+      for (const {value,...measure} of source.measures) {
+        const entry=measures.get(measure.id) ?? {measure,values:new Set<number>()};
+        entry.values.add(value); measures.set(measure.id,entry);
+      }
+    }
+    const disagreement = statuses.size > 1 || measured.size > 1 || [...measures.values()].some(entry=>entry.values.size>1);
+    return { ...group, measures:[...measures.values()].map(entry=>entry.measure), sourceDigest, changed, disagreement, history: entries };
   });
 }
 
@@ -68,6 +77,10 @@ export function applyReview(sheets: ScoutingSheet[], records: Review[], eventId:
   const assignee = command.kind === "assign" ? crew.find(person => person.id === command.assigneeId) : undefined;
   if (command.kind === "review") {
     if (last?.kind !== "assign" || last.assigneeId !== actor.id) throw Object.assign(new Error("The assigned scout must submit this video review."), { statusCode: 403 });
+    for (const [id,value] of Object.entries(command.finding.metrics??{})) {
+      const measure=group.measures.find(m=>m.id===id);
+      if (!measure || (measure.kind==="count" && (!Number.isInteger(value) || value<0))) return conflict("Choose a recorded measure and use its published units and type.");
+    }
     if (group.changed) return conflict("New observations arrived. A lead must renew the assignment after reviewing them.");
   } else {
     if (!canManage) throw Object.assign(new Error("A scouting lead, mentor or administrator must assign or accept reviews."), { statusCode: 403 });

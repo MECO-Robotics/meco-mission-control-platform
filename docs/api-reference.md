@@ -2,6 +2,14 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Competition alliance selection
+
+`GET /api/milestones/:eventId/scouting/selection` returns the competition's role-based rankings, invitation history and current target role. The corresponding POST requires a signed-in active lead, mentor or administrator. Ranking, removing, changing roles, recording an invitation and correcting an invitation share a board revision. A correction references the current invitation for that team and requires a reason.
+
+## Match queue briefs
+
+The competition scouting match-briefs endpoint supports GET and POST. Lead signers set three-team lineups, reopen briefs or issue a queue card. Event crew record each proposed start, opening, role, fallback and named agreement. Each updated plan or replacement retires all current confirmations. Historical issued cards reproduce the signed state.
+
 ## Season scouting forms
 
 The competition scouting forms endpoint accepts signed publications from an active lead. Each issued worksheet binds its event and scout to an immutable metric definition. Imports enforce the bound definition, and reissuing the same worksheet key always returns its original form. Compatible metrics share an immutable identity, definition, type and unit across revisions.
@@ -82,6 +90,10 @@ Retention policy:
 - `GET /api/audit/export`: admin-only audit action export. Supports `format=json|csv`,
   `seasonId`, `projectId`, `entityType`, `from`, and `to` query filters. Date filters use ISO
   datetimes and are inclusive.
+
+### Event pit assistance
+
+GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in a robot competition. Active season crew can record a need or offer on behalf of a team. The requester or an event lead selects an offer, explicitly replaces a prior selection, confirms fulfillment or cancels. The offer recorder or lead may withdraw it. Withdrawal of the accepted offer reopens the request and preserves other offers. Every change includes its operation ID and previous signed entry. The ledger records coordination and handoff separately from physical inventory transactions.
 
 ## Tutorial Session
 
@@ -202,6 +214,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `POST /api/part-instances`: create a part instance.
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
+
+### Fitted hardware captures
+
+GET `/api/robot-configurations/:subsystemId` returns current installed components, eligible test evidence and signed historical captures. A season roster member can POST a capture for the practice or competition robot using the displayed catalog digest and selected test digests. Copying a capture preserves its fitted references and allows explicitly adding newly installed components. The server rejects stale evidence and identifies retries by actor, operation ID and command contents.
 
 ### Robot fault investigations
 
@@ -338,3 +354,11 @@ GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualif
 ## Video re-scout review
 
 GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
+
+### Pit interviews
+
+Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-visits`. A lead schedules team interviews and evidence-based follow-ups. The assigned event scout records the team's answer or an unsuccessful visit. Follow-up comparisons retain the selected event observation, scout, and reason. Closing records a signed disposition. Each change includes an operation ID, and updates require the previous visit entry.
+
+## External fabrication drawing releases
+
+`GET /api/tasks/:taskId/fabrication-releases` returns the drawing basis, remaining order quantity, purchase receipts available for inspection and signed release history. `POST` accepts `issue`, `acknowledge` and `inspect` commands with an operation ID and the preceding history ID. Issuing freezes the supplier, drawing links and SHA-256 digests, part revision, quantity, process, material and inspection requirements. A superseding issue records how many uninspected pieces the supplier may finish under the preceding drawing. The signed-in team member records the fabricator contact and communication reference. Inspections distinguish accepted and rejected pieces and consume confirmed receipt quantities for linked manufacturing service orders.

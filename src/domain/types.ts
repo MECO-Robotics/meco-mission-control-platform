@@ -790,16 +790,22 @@ export interface SlackHomeResponse {
 export interface PlatformSnapshot {
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
+  robotConfigurations?: import("./robotConfiguration").Configuration[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  allianceSelections?: import("./allianceSelection").SelectionEntry[];
+  matchBriefs?: import("./matchBrief").MatchBrief[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
+  pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
+  pitInterviews?: import("./pitInterview").Interview[];
   scoutingForms?: import("./scoutingForm").ScoutingForm[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
   shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;

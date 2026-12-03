@@ -197,3 +197,13 @@ export function validateMetricValues(
       );
   }
 }
+
+export function sourceMeasurements(
+  form: ReadonlyData<z.infer<typeof frozenForm>> | undefined,
+  values: Readonly<Record<string, number>> = {},
+) {
+  return (form?.metrics ?? []).flatMap(metric => {
+    const value = values[metric.id];
+    return value === undefined ? [] : [{ ...metric, value }];
+  });
+}

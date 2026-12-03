@@ -23,6 +23,7 @@ export const scoutingSheetRecord = z.object({
 }).strict();
 export type ScoutingSheet = z.infer<typeof scoutingSheetRecord>;
 export type ScoutImport = z.infer<typeof sheetImport>;
+export const scoutingObservationId = (sheet: string, row: string) => createHash("sha256").update(JSON.stringify([sheet, row])).digest("hex");
 export const sheetId = (token: string) => createHash("sha256").update(token).digest("hex");
 
 
