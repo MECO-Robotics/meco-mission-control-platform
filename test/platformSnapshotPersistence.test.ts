@@ -47,6 +47,7 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const retro = await import("./test/helpers/retrospectiveHandoff.ts"); (retro.default ?? retro).exerciseRetrospectiveHandoff();
         const pitEvent = "week-zero-may-09";
         const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
         const pitRequest = "pit-help-req";
@@ -126,8 +127,10 @@ test("default development platform stores acknowledge only durable commits and s
         process.exit(0);
       });
     `, "development");
-    assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
-    const handoff = JSON.parse(readFileSync(snapshotPath, "utf8")).pitAssistance[0];
+    const persisted = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    assert.equal(persisted.tasks[0].title, "Development durable command");
+    assert.deepEqual(persisted.retrospectiveActions[0].history.map((entry: {command: {kind: string}}) => entry.command.kind), ["open","implement","reschedule","implement","verify"]);
+    const handoff = persisted.pitAssistance[0];
     assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
@@ -396,6 +399,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const retros = await import("./test/helpers/retrospectiveHandoff.ts");
+        await (retros.default ?? retros).verifyStudentRetrospective(first,student.id,{ authorization:"Bearer "+studentSession.token });
         const spares = await import("./test/helpers/eventSpareHandoff.ts");
         await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
@@ -415,6 +420,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const revision = await import("./test/helpers/revisionDispositionHandoff.ts");
+        await (revision.default ?? revision).verifyRevisionHandoff(first, second, headers, mobileSessionStore);
         const release = await import("./test/helpers/fabricationHandoff.ts");
         await (release.default ?? release).verifyFabricationHandoff(first, second, headers);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
@@ -433,6 +440,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       if (!duty || duty.history.at(-1).command.kind !== "resolve" || !duty.history.at(-3).proofLabel.includes("counted")) throw new Error("Lost signed demonstration, transfer or exception closure after restart.");
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const changes = owner.run(() => store.revisionSheet("pd-swerve-encoder-bracket").changes);
+      if (changes.at(-1)?.history.length !== 4 || changes.at(-1)?.toRevision !== "C-review") throw new Error("Lost revision disposition after restart.");
       const driveRun = owner.run(() => store.getSnapshot().driveEvidenceReviews?.find(review => review.id === "sync")?.history.at(-1)?.trial);
       if (driveRun?.value !== 2.7 || driveRun?.unit !== "s" || driveRun.setup !== "Lift") throw new Error("Lost signed drive follow-up across restart.");
       const released = owner.run(() => store.fabricationSheet("manufacture-tablet-bracket-cut"));

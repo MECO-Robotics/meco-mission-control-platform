@@ -788,6 +788,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  revisionChanges?: import("./revisionDisposition").RevisionChange[];
   grantApplications?: import("./grantApplications").GrantApplication[];
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
@@ -842,6 +843,7 @@ export interface PlatformSnapshot {
   testFindings: TestFinding[];
   designIterations: DesignIteration[];
   risks: Risk[];
+  retrospectiveActions?: import("./eventRetrospective").Retro[];
   workLogs: WorkLog[];
   workLogSubmissions?: { id: string; actorId: string; payloadHash: string }[];
   meetings: Meeting[];

@@ -16,6 +16,7 @@ import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
 import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
+import { captureRevision, dispositionState, type DispositionCommand } from "../domain/revisionDisposition";
 import { isDeepStrictEqual } from "node:util";
 import { heldSpares, remainingSpare, type SpareCommand } from "../domain/eventSpares";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
@@ -31,6 +32,7 @@ import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import { derivePartInstanceReadiness } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
 import { applyDriveEvidence, type DriveCommand } from "../domain/driveEvidence";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -3237,6 +3239,45 @@ export function createPartDefinitionWithAcquisition(
   return result;
 }
 
+export function revisionSheet(partId: string) {
+  const part = currentSnapshot.partDefinitions.find(row => row.id === partId);
+  if (!part) throw Object.assign(new Error("Part definition not found."), { statusCode: 404 });
+  const roles = ["student","lead","mentor","admin"];
+  const crew = currentSnapshot.members.filter(row => roles.includes(row.role) && [part.seasonId, ...(part.activeSeasonIds ?? [])].some(season => isActiveInSeason(row, season))).map(({ id, name }) => ({ id, name }));
+  return { crew, changes: (currentSnapshot.revisionChanges ?? []).filter(row => row.partId === partId) };
+}
+
+export function signDisposition(partId: string, command: DispositionCommand, actor: { id: string; name: string }, lead: boolean) {
+  const sheet = revisionSheet(partId);
+  const records = currentSnapshot.revisionChanges ?? [];
+  const fail = (message: string, statusCode = 409): never => { throw Object.assign(new Error(message), {statusCode}); };
+  const prior = records.flatMap(change => change.history.map(entry => ({ change, entry }))).find(({entry}) => entry.command.operationId === command.operationId);
+  if (prior) {
+    if (prior.change.partId === partId && prior.entry.actorId === actor.id && isDeepStrictEqual(prior.entry.command, command)) return;
+    return fail("That operation was signed for a different decision.");
+  }
+  const change = sheet.changes.find(row => row.id === command.changeId);
+  if (!change || !change.targets.some(row => row.id === command.targetId)) return fail("The affected item is outside this revision change.",404);
+  const state = dispositionState(change.history, command.targetId);
+  if (command.previousId !== state.previousId) return fail("This item changed. Refresh before signing.");
+  let ownerName: string | null = null;
+  if (command.kind === "decide") {
+    if (!lead) return fail("A team lead or mentor must decide how to handle this revision.",403);
+    if (state.status !== "decision needed" && state.status !== "work assigned") return fail("This item cannot be reassigned at its current stage.");
+    const owner = sheet.crew.find(row => row.id === command.ownerId);
+    if (command.decision === "accept" ? command.ownerId !== null : !owner) return fail("Assign an active team member to carry out rework or replacement.");
+    ownerName = owner?.name ?? null;
+  } else if (command.kind === "complete") {
+    if (state.status !== "work assigned") return fail("Only an assigned action can be submitted for verification.");
+    if (state.ownerId !== actor.id) return fail("The assigned worker must sign completion.",403);
+  } else {
+    if (state.status !== "verification due") return fail("Record the completed work before verification.");
+    if (!lead || actor.id === state.ownerId) return fail("Another team lead or mentor must verify the completed work.",403);
+  }
+  const entry = { command, actorId: actor.id, actorName: actor.name, at: new Date().toISOString(), ownerName };
+  replaceCurrentSnapshot({ ...currentSnapshot, revisionChanges: records.map(row => row.id === change.id ? { ...row, history: [...row.history, entry] } : row) });
+}
+
 export function updatePartDefinition(
   partDefinitionId: string,
   input: Partial<PartDefinitionInput>,
@@ -3282,7 +3323,9 @@ export function updatePartDefinition(
     const taskIds = new Set(currentSnapshot.tasks
       .filter((task) => task.partInstanceIds.some((id) => inspectedPartInstanceIds.has(id)))
       .map((task) => task.id));
-    replaceCurrentSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds));
+    const change = captureRevision(currentSnapshot, previousPartDefinition, updatedPartDefinition.revision);
+    const next = change ? { ...nextSnapshot, revisionChanges: [...(nextSnapshot.revisionChanges ?? []), change] } : nextSnapshot;
+    replaceCurrentSnapshot(markTaskCompletionScopeChanged(next, taskIds));
   } else {
     replaceCurrentSnapshot(nextSnapshot);
   }
@@ -3310,6 +3353,9 @@ export function removePartDefinition(partDefinitionId: string) {
     return null;
   }
 
+  if (currentSnapshot.revisionChanges?.some(change => change.partId === partDefinitionId)) {
+    throw Object.assign(new Error("Archive this part to retain its revision disposition history."), { statusCode: 409 });
+  }
   if (currentSnapshot.tasks.some((task) => task.manufacturingDetails?.part.kind === "part-definition" && task.manufacturingDetails.part.partDefinitionId === partDefinitionId)) {
     throw Object.assign(new Error("This part definition is used by manufacturing work; remove or retarget that work before deletion."), { statusCode: 409 });
   }
@@ -4143,22 +4189,19 @@ export function createTestResult(input: TestResultInput) {
 }
 
 function captureTargetRevisions(targetRefs: readonly { kind: string; id: string }[]): Record<string, string> {
-  const instanceIds = new Set<string>();
-  const revisions: Record<string, string> = {};
+  const definitions = new Set<string>();
   for (const ref of targetRefs) {
-    if (ref.kind === "part-definition") {
-      const definition = currentSnapshot.partDefinitions.find((item) => item.id === ref.id);
-      if (definition) revisions[definition.id] = definition.revision;
+    if (ref.kind === "part-definition") definitions.add(ref.id);
+    if (ref.kind === "task") {
+      const part = currentSnapshot.tasks.find(item => item.id === ref.id)?.manufacturingDetails?.part;
+      if (part?.kind === "part-definition") definitions.add(part.partDefinitionId);
     }
-    if (ref.kind === "part-instance") instanceIds.add(ref.id);
   }
-  for (const id of captureInspectedPartInstanceIds(targetRefs)) instanceIds.add(id);
-  for (const instanceId of instanceIds) {
-    const instance = currentSnapshot.partInstances.find((item) => item.id === instanceId);
-    const definition = instance && currentSnapshot.partDefinitions.find((item) => item.id === instance.partDefinitionId);
-    if (definition) revisions[definition.id] = definition.revision;
+  const inspected = new Set(captureInspectedPartInstanceIds(targetRefs));
+  for (const instance of currentSnapshot.partInstances) {
+    if (inspected.has(instance.id)) definitions.add(instance.partDefinitionId);
   }
-  return revisions;
+  return Object.fromEntries(currentSnapshot.partDefinitions.filter(part => definitions.has(part.id)).map(part => [part.id, part.revision]));
 }
 
 export function recordDriveReview(sourceId: string, command: DriveCommand, actor: {id: string; name: string}) {
@@ -4985,6 +5028,15 @@ export function reconstructMissingWorkLogCoverage(auditContext: AuditMutationCon
   });
   publishAuditedSnapshot({ ...currentSnapshot, workLogs: [...currentSnapshot.workLogs, ...workLogs] }, ...actions);
   return { created: workLogs.length, workLogs };
+}
+
+export function recordRetrospective(projectId: string, command: RetroCommand, actor: {id:string; name:string}, lead:boolean) {
+  const record = applyRetrospective(getSnapshot(), projectId, command, actor, lead);
+  const all = currentSnapshot.retrospectiveActions ?? [];
+  const previous = all.find(row => row.id === record.id);
+  if (previous?.history.length !== record.history.length) replaceCurrentSnapshot({ ...currentSnapshot,
+    retrospectiveActions: previous ? all.map(row => row.id === record.id ? record : row) : [...all,record] });
+  return record;
 }
 
 export function updateWorkLog(

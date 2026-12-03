@@ -132,6 +132,10 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `GET /api/meetings`: list meeting-focused workflow data.
 - `POST /api/meetings`: create a meeting. Requires mentor, lead, or admin when auth is enabled. Meeting and milestone timestamps accept ISO local/offset datetimes; create and PATCH validate the complete start/end interval.
 
+### Event retrospectives
+
+GET and POST `/api/event-retrospectives/:projectId` read and sign a project’s change and verification history. A plan cites an actual work log, an observed issue, a responsible member, a later project event and a criterion for verification. A log outside the source event needs an explanation of its relevance. The owner or a lead signs implementation. A subsequent event check records success, recurrence or inconclusive evidence. Linking a packing line freezes its identity and expected quantity. A successful check requires the corresponding actual packed quantity. A signed change of owner or event preserves previous implementation and requires a new sign-off.
+
 ## Reports, QA, And Risks
 
 - `GET /api/reports`: list reports.
@@ -360,3 +364,9 @@ Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-vis
 ## External fabrication drawing releases
 
 `GET /api/tasks/:taskId/fabrication-releases` returns the drawing basis, remaining order quantity, purchase receipts available for inspection and signed release history. `POST` accepts `issue`, `acknowledge` and `inspect` commands with an operation ID and the preceding history ID. Issuing freezes the supplier, drawing links and SHA-256 digests, part revision, quantity, process, material and inspection requirements. A superseding issue records how many uninspected pieces the supplier may finish under the preceding drawing. The signed-in team member records the fabricator contact and communication reference. Inspections distinguish accepted and rejected pieces and consume confirmed receipt quantities for linked manufacturing service orders.
+
+## Part revision dispositions
+
+Changing a catalog definition’s revision captures the physical instances in circulation and active manufacturing jobs referencing that exact definition. The review records the previous catalog revision and the location at the time of the change. Prior QA and test evidence stays attached to its original revision. A catalog change alone does not establish which revision is installed.
+
+`GET /api/revision-dispositions/:id` lists affected items, signed history and actor permissions. `POST` takes a decision, work completion or independent verification for one item. A lead may accept the existing item by exception or assign rework or replacement with acceptance criteria. Assigned workers sign completion. A different lead or mentor accepts the work or returns it with evidence.

@@ -1,4 +1,5 @@
 import { successionRecord } from "../domain/studentSuccession";
+import { revisionRecord } from "../domain/revisionDisposition";
 import { grantRecord } from "../domain/grantApplications";
 import { releaseEntry } from "../domain/fabricationRelease";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
@@ -26,6 +27,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { retrospectiveRecord } from "../domain/eventRetrospective";
 import { driveReview } from "../domain/driveEvidence";
 import { assistanceRecord } from "../domain/pitAssistance";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
@@ -36,9 +38,10 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "observationReviews",
-  "fabricationReleases", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "retrospectiveActions",
   "stockCuts",
   "pitAssistance",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
@@ -57,10 +60,11 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
+  "retrospectiveActions",
   "driveEvidenceReviews",
   "grantApplications",
   "outreachEvidence", "awardPackets",
-  "fabricationReleases", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotConfigurations",
   "observationReviews",
   "allianceSelections",
@@ -76,6 +80,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   awardPackets: packetRow,
   studentHandoffs: successionRecord,
   batteryPacks: packRecord,
+  revisionChanges: revisionRecord,
   fabricationReleases: releaseEntry,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,
@@ -87,6 +92,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   scoutingSheets: scoutingSheetRecord,
   pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
+  retrospectiveActions: retrospectiveRecord,
   driveEvidenceReviews: driveReview,
   robotConfigurations: configurationRecord,
   physicalCounts: physicalCountRecord,
