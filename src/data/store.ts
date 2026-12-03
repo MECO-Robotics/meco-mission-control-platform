@@ -2297,7 +2297,7 @@ export function eventSpareSheet(materialId: string) {
   const records = (currentSnapshot.eventSpares ?? []).filter(row => row.materialId === materialId);
   const held = heldSpares(records, materialId, today);
   return { records, today, held, onHand: material.onHandQuantity,
-    available: material.onHandQuantity === null ? null : Number(Math.max(0, material.onHandQuantity - held).toFixed(9)) };
+    available: material.onHandQuantity === null ? null : Number(Math.max(0, material.onHandQuantity - held).toFixed(12)) };
 }
 
 export function changeEventSpares(materialId: string, command: SpareCommand, actor: { id: string; name: string }) {
@@ -3489,6 +3489,7 @@ function buildScopeRequirementsForMilestone(input: {
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
   const milestoneIds = new Set(currentSnapshot.milestones.map((milestone) => milestone.id));
+  for (const hold of currentSnapshot.eventSpares ?? []) milestoneIds.add(hold.eventId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId =
     input.projectIds
@@ -5046,6 +5047,7 @@ export function createMember(input: MemberInput) {
     memberIds.add(record.actorId);
   }
   for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
+  for (const hold of currentSnapshot.eventSpares ?? []) for (const entry of hold.history) memberIds.add(entry.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
   const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
