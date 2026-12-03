@@ -197,6 +197,10 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const mentor = snapshot.members.find(member => member.role === "mentor");
         const session = await new MobileSessionService(mobileSessionStore).create({ accountId: mentor.id, authProvider: "email", email: mentor.email, name: mentor.name, picture: null, hostedDomain: "mecorobotics.org", role: "mentor", taskSubteamIds: [] }, "shared-owner-test", "Tests");
         const headers = { authorization: "Bearer " + session.token };
+        const student = snapshot.members.find(member => member.role === "student");
+        const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
+        await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
         const patch = async (app, id, payload) => {
           const response = await app.inject({ method: "PATCH", url: "/api/tasks/" + id, headers, payload });
@@ -210,6 +214,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const pairing = await import("./test/helpers/machinePairingHandoff.ts");
+        await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
         const fs = await import("node:fs");
         fs.writeFileSync(${JSON.stringify(join(directory, "result.json"))}, JSON.stringify([a.id,b.id]));
       } finally { await first.close(); await second.close(); }
@@ -218,6 +224,11 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
+      const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
+      if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
+      const replay = owner.run(() => store.recordBatchMovement("manufacture-guard-cnc", { kind: "move", version: 0, stage: 0, source: "waiting", advance: 2, rework: 1, scrap: 1, note: "Burr and bent blank", operationId: "shift-1" }, null));
+      if (replay.finished !== 3 || replay.scrapped !== 1 || replay.history.length !== 3) throw new Error("Restart lost or duplicated the manufacturing handoff.");
       const saved = owner.run(() => store.getSnapshot().tasks.filter(task => ${JSON.stringify(taskIds)}.includes(task.id)));
       if (JSON.stringify(saved.map(task => task.title)) !== JSON.stringify(["Sequential first app", "Sequential second app"]) || JSON.stringify(saved.map(task => task.summary)) !== JSON.stringify(["Concurrent first app", "Concurrent second app"])) throw new Error("Concurrent dev writes were not recovered");
     `, "development");

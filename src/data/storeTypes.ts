@@ -38,6 +38,7 @@ export type TaskInput = OptionalFields<
     | "isWaitingOnDependency"
     | "actualHours"
     | "completionScopeReviewOrder"
+    | "batchTraveler"
   >,
   "checklistItems" | "responsibleGroupId" | "requestedById" | "scheduleRefs" | "manufacturingDetails"
 >;

@@ -1,6 +1,9 @@
 import { physicalCountRecord } from "../domain/physicalCount";
+import { pitLoanRecord } from "../domain/pitLoans";
 import { turnaroundRecord } from "../domain/matchTurnaround";
 import { packingRecord } from "../domain/packingManifest";
+import { pairingRecord, qualificationRecord } from "../domain/machineQualification";
+import { batchTravelerRecord } from "../domain/batchTraveler";
 import { existsSync, linkSync, readFileSync, unlinkSync } from "node:fs";
 import { mkdir, rename as renameAsync, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -15,8 +18,8 @@ import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchem
 export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
-  "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
-  "materials", "materialTransactions", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
@@ -26,13 +29,15 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   matchTurnarounds: turnaroundRecord,
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
+  pitLoans: pitLoanRecord,
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+  machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({
     id: z.string(), name: z.string(), email: z.string(), photoUrl: z.string().optional(),
     role: z.enum(["student", "lead", "mentor", "admin", "external", "unknown"]), elevated: z.boolean(), seasonId: z.string(),
@@ -42,7 +47,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   }).strict(),
   projects: z.object({ id: z.string(), teamId: z.string(), seasonId: z.string(), name: z.enum(["Robot", "Media", "Outreach", "Operations", "Strategy", "Training"]), projectType: z.enum(["robot", "media", "outreach", "operations", "strategy", "training"]), description: z.string(), status: z.enum(["planned", "active", "paused", "complete"]) }).strict(),
   responsibleGroups: z.object({ id: z.string(), seasonId: z.string(), name: z.string(), icon: responsibleGroupIconSchema, color: hexColorSchema, projectIds: z.array(z.string()), workTypeIds: z.array(z.string()).default([]), memberIds: z.array(z.string()), primaryMemberIds: z.array(z.string()).default([]), isArchived: z.boolean() }).strict(),
-  tasks: taskSchema.passthrough().extend({ id: z.string() }),
+  tasks: taskSchema.passthrough().extend({ id: z.string(), batchTraveler: batchTravelerRecord.optional() }),
   subsystems: subsystemSchema.extend({ id: z.string(), isCore: z.boolean() }).strict(),
   milestones: milestoneSchema.extend({ id: z.string(), seasonId: z.string().optional() }).strict(),
   meetings: meetingSchema.extend({ id: z.string(), rsvpsYes: z.number(), rsvpsMaybe: z.number(), openSignIns: z.number() }).strict(),
