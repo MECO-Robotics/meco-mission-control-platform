@@ -1,4 +1,5 @@
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
+import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
@@ -1639,6 +1640,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
   registerMaterialCountRoutes(app, requireApiSessionIfEnabled);
 
