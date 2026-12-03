@@ -843,6 +843,7 @@ export interface PlatformSnapshot {
   testFindings: TestFinding[];
   designIterations: DesignIteration[];
   risks: Risk[];
+  retrospectiveActions?: import("./eventRetrospective").Retro[];
   workLogs: WorkLog[];
   workLogSubmissions?: { id: string; actorId: string; payloadHash: string }[];
   meetings: Meeting[];
