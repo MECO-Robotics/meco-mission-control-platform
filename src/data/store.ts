@@ -1,3 +1,4 @@
+import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
@@ -3687,8 +3688,6 @@ function buildScopeRequirementsForMilestone(input: {
 
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
-  const milestoneIds = new Set(currentSnapshot.milestones.map((milestone) => milestone.id));
-  for (const hold of currentSnapshot.eventSpares ?? []) milestoneIds.add(hold.eventId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId =
     input.projectIds
@@ -3696,7 +3695,7 @@ export function createMilestone(input: MilestoneInput) {
       .find((candidate): candidate is string => Boolean(candidate)) ??
     fallbackSeasonId;
   const milestone: Milestone = {
-    id: uniqueId(toSlug(`${input.title} ${input.date ?? input.startAt?.slice(0, 10) ?? "undated"}`) || "milestone", milestoneIds),
+    id: randomUUID(),
     seasonId,
     title: input.title,
     type: input.type,
@@ -4447,6 +4446,26 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function readOutreachRegister(projectId: string) {
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveOutreachEvidence(projectId: string, id: string, input: Parameters<typeof revisedEvidence>[3]) {
+  const row = revisedEvidence(currentSnapshot, projectId, id, input);
+  if (!currentSnapshot.outreachEvidence?.includes(row)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, outreachEvidence: [...(currentSnapshot.outreachEvidence ?? []).filter(item => item.id !== id), row] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveAwardPacket(projectId: string, input: Parameters<typeof freezePacket>[2]) {
+  const packet = freezePacket(currentSnapshot, projectId, input);
+  if (!currentSnapshot.awardPackets?.includes(packet)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, awardPackets: [...(currentSnapshot.awardPackets ?? []), packet] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
 export function batteryEvents(project: { id: string; seasonId: string }) {
   return currentSnapshot.milestones.filter(event => ["competition", "practice", "demo"].includes(event.type) &&
     (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId))
@@ -4536,6 +4555,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    outreachEvidence: currentSnapshot.outreachEvidence?.filter(row => row.id !== milestoneId),
     scoutCoverage: currentSnapshot.scoutCoverage?.filter(change => change.eventId !== milestoneId),
     scoutingSheets: currentSnapshot.scoutingSheets?.filter(sheet => sheet.eventId !== milestoneId),
     matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
