@@ -1591,6 +1591,121 @@
               "needsReverification": {
                 "type": "boolean"
               },
+              "practiceComparison": {
+                "type": "object",
+                "properties": {
+                  "drill": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "metric": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "setupA": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "setupB": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "trials": {
+                    "minItems": 2,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "setup": {
+                              "type": "string",
+                              "enum": [
+                                "A",
+                                "B"
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "measured"
+                            },
+                            "value": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "setup",
+                            "status",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "setup": {
+                              "type": "string",
+                              "enum": [
+                                "A",
+                                "B"
+                              ]
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "excluded"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "setup",
+                            "status",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "A",
+                      "B",
+                      "retest"
+                    ]
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "drill",
+                  "metric",
+                  "unit",
+                  "setupA",
+                  "setupB",
+                  "trials",
+                  "decision",
+                  "rationale"
+                ],
+                "additionalProperties": false
+              },
               "reportType": {
                 "type": "string",
                 "enum": [
@@ -5872,6 +5987,121 @@
             },
             "needsReverification": {
               "type": "boolean"
+            },
+            "practiceComparison": {
+              "type": "object",
+              "properties": {
+                "drill": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "metric": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "unit": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "setupA": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "setupB": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "trials": {
+                  "minItems": 2,
+                  "maxItems": 200,
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "setup": {
+                            "type": "string",
+                            "enum": [
+                              "A",
+                              "B"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "const": "measured"
+                          },
+                          "value": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "setup",
+                          "status",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "setup": {
+                            "type": "string",
+                            "enum": [
+                              "A",
+                              "B"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "const": "excluded"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "setup",
+                          "status",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "A",
+                    "B",
+                    "retest"
+                  ]
+                },
+                "rationale": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "drill",
+                "metric",
+                "unit",
+                "setupA",
+                "setupB",
+                "trials",
+                "decision",
+                "rationale"
+              ],
+              "additionalProperties": false
             },
             "reportType": {
               "type": "string",

@@ -1,4 +1,6 @@
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
+import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
+import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
@@ -3828,6 +3830,15 @@ export function createReport(input: ReportInput) {
 
     return reportFromQaReport(undefined, report);
   }
+  if (input.practiceComparison) {
+    const project = currentSnapshot.projects.find(candidate => candidate.id === input.projectId);
+    const belongsToPractice = project && input.targetRefs.some(ref => ref.kind === "milestone" &&
+      currentSnapshot.milestones.some(event => event.id === ref.id && event.type === "practice" &&
+        (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId)));
+    if (input.reportType !== "practice" || !belongsToPractice) {
+      throw Object.assign(new Error("Configuration comparisons require a practice milestone in the report project."), { statusCode: 400 });
+    }
+  }
   const report: TeamReport = { ...input, id: uniqueId(toSlug(input.summary) || "team-report", new Set(currentSnapshot.teamReports.map((item) => item.id))) };
   publishAuditedSnapshot({ ...currentSnapshot, teamReports: [...currentSnapshot.teamReports, report] }, {
     operation: "create", entityType: "report", entityId: report.id, entityLabel: report.summary,
@@ -4081,6 +4092,13 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  if (currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) &&
+    !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
+    throw Object.assign(new Error("A milestone with recorded match checks must remain a robot competition."), { statusCode: 409 });
+  }
+  if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
+    throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
+  }
   assertCalendarInterval(input.startAt === undefined ? currentMilestone.startAt : input.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
   let updatedMilestone: Milestone | null = null;
   const desiredProjectIds = input.projectIds === undefined ? undefined : uniqueIds(input.projectIds);
@@ -4159,6 +4177,43 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function getMatchTurnaround(id: string): Turnaround {
+  return currentSnapshot.matchTurnarounds?.find(row => row.id === id) ?? { id, rounds: [] };
+}
+
+export function recordTurnaround(id: string, command: Parameters<typeof applyTurnaround>[1], memberId: string) {
+  const crew = turnaroundCrew(getSnapshot(), id);
+  const actor = crew.find(row => row.id === memberId);
+  if (!actor) throw Object.assign(new Error("Sign in as an active crew member for this season."), { statusCode: 403 });
+  const current = getMatchTurnaround(id);
+  const saved = applyTurnaround(current, command, actor, crew, new Date().toISOString());
+  if (saved !== current) replaceCurrentSnapshot({ ...currentSnapshot, matchTurnarounds: [...(currentSnapshot.matchTurnarounds ?? []).filter(row => row.id !== id), saved] });
+  return saved;
+}
+
+export function getPackingManifest(id: string): PackingManifest {
+  const milestone = currentSnapshot.milestones.find(row => row.id === id);
+  if (!milestone) {
+    throw Object.assign(new Error("Milestone not found."), { statusCode: 404 });
+  }
+  if (!isPackingMilestone(milestone.type)) throw Object.assign(new Error("Packing manifests require a competition, practice or demo."), { statusCode: 400 });
+  return currentSnapshot.packingManifests?.find(manifest => manifest.id === id) ?? { id, revision: 0, lines: [] };
+}
+
+export function savePackingManifest(id: string, input: Omit<PackingManifest, "id">) {
+  const current = getPackingManifest(id);
+  if (input.revision !== current.revision) {
+    if (current.revision === input.revision + 1 && JSON.stringify(current.lines) === JSON.stringify(input.lines)) return current;
+    throw Object.assign(new Error("Another team member updated this manifest. Reload the saved counts before editing."), { statusCode: 409 });
+  }
+  if (!preservesPackedItems(current.lines, input.lines)) {
+    throw Object.assign(new Error("Correct and save the packed counts before renaming, moving or removing a packed line."), { statusCode: 409 });
+  }
+  const saved = { id, revision: current.revision + 1, lines: input.lines };
+  replaceCurrentSnapshot({ ...currentSnapshot, packingManifests: [...(currentSnapshot.packingManifests ?? []).filter(row => row.id !== id), saved] });
+  return saved;
+}
+
 export function removeMilestone(milestoneId: string) {
   const milestone = currentSnapshot.milestones.find((candidate) => candidate.id === milestoneId);
   if (!milestone) {
@@ -4168,6 +4223,8 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
+    packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),
     milestoneRequirements: (currentSnapshot.milestoneRequirements ?? []).filter(
       (requirement) => requirement.milestoneId !== milestoneId,
     ),

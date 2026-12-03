@@ -1,4 +1,6 @@
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
+import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
+import { packingUpdate } from "../domain/packingManifest";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -40,6 +42,8 @@ import {
   reconstructMissingWorkLogCoverage,
   createWorkstream,
   findMilestone,
+  getPackingManifest,
+  savePackingManifest,
   findArtifact,
   findMaterial,
   findProject,
@@ -1591,6 +1595,21 @@ export async function registerRoutes(
       items: getMilestonesForTask(task.id),
     };
   });
+
+  app.get<{ Params: { milestoneId: string } }>("/api/milestones/:milestoneId/packing", async (request, reply) => {
+    if (!requireApiSessionIfEnabled(request, reply)) return;
+    return { item: getPackingManifest(request.params.milestoneId) };
+  });
+
+  app.put<{ Params: { milestoneId: string }; Body: unknown }>("/api/milestones/:milestoneId/packing",
+    { config: { snapshotMutation: true } }, async (request, reply) => {
+      if (!requireApiSessionIfEnabled(request, reply)) return;
+      const parsed = parseRouteInput(packingUpdate, request.body, reply, "Packing counts are invalid.");
+      if (!parsed) return reply;
+      return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
+    });
+
+  registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
