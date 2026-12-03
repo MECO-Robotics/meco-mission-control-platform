@@ -281,6 +281,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const revision = await import("./test/helpers/revisionDispositionHandoff.ts");
+        await (revision.default ?? revision).verifyRevisionHandoff(first, second, headers, mobileSessionStore);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
         await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
         const fs = await import("node:fs");
@@ -293,6 +295,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const changes = owner.run(() => store.revisionSheet("pd-swerve-encoder-bracket").changes);
+      if (changes.at(-1)?.history.length !== 4 || changes.at(-1)?.toRevision !== "C-review") throw new Error("Lost revision disposition after restart.");
       const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
       if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));

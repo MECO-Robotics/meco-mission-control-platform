@@ -326,3 +326,9 @@ GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's 
 ## Scout station coverage
 
 GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualification station slots, attributed reports and handoff history. Leads, mentors and administrators may POST a station, inclusive match range, outgoing and incoming scout IDs, previous revision and operation ID. A null incoming scout leaves a gap. Completed reports keep their original observer. Preparing an offline sheet includes current assignments. Later handoffs apply to outstanding matches only.
+
+## Part revision dispositions
+
+Changing a catalog definition’s revision captures the physical instances in circulation and active manufacturing jobs referencing that exact definition. The review records the previous catalog revision and the location at the time of the change. Prior QA and test evidence stays attached to its original revision. A catalog change alone does not establish which revision is installed.
+
+`GET /api/revision-dispositions/:id` lists affected items, signed history and actor permissions. `POST` takes a decision, work completion or independent verification for one item. A lead may accept the existing item by exception or assign rework or replacement with acceptance criteria. Assigned workers sign completion. A different lead or mentor accepts the work or returns it with evidence.
