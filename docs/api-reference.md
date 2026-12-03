@@ -250,3 +250,16 @@ Dependencies are stored as typed TaskDependency records. Unresolved problems are
 `POST /api/purchases/:itemId/receipts` requires a client-generated stable `operationId`, positive finite `quantity` (up to 1,000 per command), and nonempty stock `location`. Reuse the same operation ID and payload when retrying one logical receipt: the original receipt result is returned without applying stock effects again; reuse with a different quantity or location returns `409`. Mentor/admin actors may receive ordered, shipped or delivered purchases; cumulative receipts cannot exceed the purchase quantity, with decimal-safe partial sums. Part-instance receipts require whole-number quantities; material and manufacturing-service receipts allow fractional quantities, and existing fractional purchase quantities remain valid. The returned receipt includes its operation ID, quantity, location, timestamp and created part-instance IDs. Missing receipt history and legacy receipt records without operation IDs remain valid. COTS purchases linked to a part definition create stock instances even when a material reference also exists. Raw-material purchases add material quantity; a conflicting destination for existing material stock is rejected atomically. Outsourced fabrication receipts do not create duplicate stock. Receiving does not complete tasks or verify readiness. Receipt-bearing purchases cannot change their kind, linked task, part or material identity, lower quantity below receipts, or be deleted. Materials referenced by purchases or part definitions cannot be deleted; stock edit permissions remain as before.
 
 QA/test evidence records the applicable part-definition revision. Historical evidence remains stored; evidence without a matching revision cannot verify current readiness. Reviewed QA and the latest result for each test title are considered; failures from different tests remain independent. Generated corrective tasks and risks retain report/finding links. Milestones require meaningful required verification criteria; automatic project `in_scope` markers remain scope metadata and do not establish readiness.
+
+### Event packing manifests
+
+Competition, practice and demo milestones have an on-demand manifest. Internal
+team members can read and update it through `GET` and `PUT` at
+`/api/milestones/:milestoneId/packing`. GET returns an item with the milestone
+ID, numeric revision and lines. Each line has an ID, container, item name and
+whole planned, packed, returned and consumed counts. PUT supplies the last-read
+revision and replacement lines. A conflicting edit returns 409. Repeating a
+successful write immediately returns its accepted revision. Packed items retain
+their identities until the crew explicitly corrects their counts to zero.
+Deleting the milestone deletes its manifest. Existing snapshots acquire this
+optional collection on the first write.
