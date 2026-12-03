@@ -1,3 +1,4 @@
+import { pairingRecord, qualificationRecord } from "../domain/machineQualification";
 import { existsSync, linkSync, readFileSync, unlinkSync } from "node:fs";
 import { mkdir, rename as renameAsync, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -12,7 +13,7 @@ import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchem
 export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
-  "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
@@ -23,10 +24,11 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "machineQualifications", "machinePairings", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+  machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({
     id: z.string(), name: z.string(), email: z.string(), photoUrl: z.string().optional(),
     role: z.enum(["student", "lead", "mentor", "admin", "external", "unknown"]), elevated: z.boolean(), seasonId: z.string(),

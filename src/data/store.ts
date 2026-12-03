@@ -1,3 +1,4 @@
+import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
@@ -4490,6 +4491,48 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   if (task?.status === "complete" && evaluateTaskCompletion(task, { ...currentSnapshot, workLogs }).workLogCount === 0) {
     throw Object.assign(new Error("A completed task must retain at least one work log."), { statusCode: 409 });
   }
+}
+
+export function recordMachineQualification(memberId: string, input: Pick<Qualification, "operationId" | "previousId" | "machineId" | "level" | "evidence">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machineQualifications ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.memberId === memberId && prior.machineId === input.machineId && prior.level === input.level && prior.evidence === input.evidence && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different sign-off."), { statusCode: 409 });
+  }
+  const member = snapshot.members.find(row => row.id === memberId);
+  const machine = snapshot.materials.find(row => row.category === "tool" && row.id === input.machineId);
+  if (!member || !machine) throw Object.assign(new Error("Member or machine not found."), { statusCode: 404 });
+  if (member.id === actor.id) throw Object.assign(new Error("An independent reviewer must sign this demonstration."), { statusCode: 403 });
+  const previous = qualificationFor(snapshot, memberId, machine.id);
+  if ((previous?.id ?? null) !== input.previousId || input.level === "revoked" && (!previous || previous.level === "revoked")) {
+    throw Object.assign(new Error("Refresh this machine’s qualification history before recording the change."), { statusCode: 409 });
+  }
+  const record: Qualification = { ...input, id: randomUUID(), memberId, memberName: member.name, machineName: machine.name, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machineQualifications: [...history, record] });
+  return record;
+}
+
+export function recordMachinePairing(taskId: string, input: Pick<Pairing, "operationId" | "previousId" | "machineId" | "operatorId" | "supervisorId" | "operatorSignoff" | "supervisorSignoff">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machinePairings ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.taskId === taskId && prior.machineId === input.machineId && prior.operatorId === input.operatorId && prior.supervisorId === input.supervisorId && prior.operatorSignoff === input.operatorSignoff && prior.supervisorSignoff === input.supervisorSignoff && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different pairing."), { statusCode: 409 });
+  }
+  const previous = history.slice().reverse().find(row => row.taskId === taskId);
+  if ((previous?.id ?? null) !== input.previousId) throw Object.assign(new Error("The pairing changed. Refresh before recording a new one."), { statusCode: 409 });
+  const eligibility = assessPairing(snapshot, taskId, input);
+  if (eligibility.issue || !eligibility.operatorSignoff || !eligibility.operator || !eligibility.machine) throw Object.assign(new Error(eligibility.issue ?? "Operator isn't qualified."), { statusCode: 409 });
+  if (eligibility.operatorSignoff.id !== input.operatorSignoff || (eligibility.supervisorSignoff?.id ?? null) !== input.supervisorSignoff) {
+    throw Object.assign(new Error("A machine qualification changed. Refresh and review the participants again."), { statusCode: 409 });
+  }
+  const record: Pairing = { ...input, id: randomUUID(), taskId, machineName: eligibility.machine.name, operatorName: eligibility.operator.name, supervisorName: eligibility.supervisor?.name ?? null,
+    operatorSignoff: eligibility.operatorSignoff.id, supervisorSignoff: eligibility.supervisorSignoff?.id ?? null, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machinePairings: [...history, record] });
+  return record;
 }
 
 export function updateTask(

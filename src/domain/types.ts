@@ -785,6 +785,8 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  machineQualifications?: import("./machineQualification").Qualification[];
+  machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */
   qaReviewSequence?: number;
