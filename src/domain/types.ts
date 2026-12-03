@@ -1,3 +1,5 @@
+import type { MaterialCategory } from "./materialCategories";
+export type { MaterialCategory } from "./materialCategories";
 import type { TaskTargets } from "./taskTargets";
 
 export type MemberRole = "student" | "lead" | "mentor" | "admin" | "external" | "unknown";
@@ -71,15 +73,6 @@ export interface ManufacturingDetails {
 
 export type MilestoneStatus = "planned" | "active" | "complete";
 export type TaskPriority = "critical" | "high" | "medium" | "low";
-export type MaterialCategory =
-  | "metal"
-  | "plastic"
-  | "filament"
-  | "electronics"
-  | "hardware"
-  | "consumable"
-  | "tool"
-  | "other";
 export type ArtifactKind = "document" | "evidence" | "media" | "other";
 export type ArtifactStatus = "draft" | "in-review" | "published" | "archived";
 export type PurchaseStatus =
