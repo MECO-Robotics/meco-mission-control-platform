@@ -146,10 +146,15 @@ test("parses common Onshape URL shapes without network access", () => {
     errors: [],
   });
 
-  assert.equal(parseOnshapeUrl(versionUrl).referenceType, "version");
-  assert.equal(parseOnshapeUrl(versionUrl).versionId, "222222222222222222222222");
-  assert.equal(parseOnshapeUrl(microversionUrl).referenceType, "microversion");
-  assert.equal(parseOnshapeUrl(microversionUrl).microversionId, "333333333333333333333333");
+  assert.equal(parseOnshapeUrl(workspaceUrl.replace("abcdefabcdefabcdefabcdef", "workspace123")).workspaceId, "workspace123");
+  const version = parseOnshapeUrl(versionUrl);
+  assert.equal(version.ok, true);
+  assert.equal(version.referenceType, "version");
+  assert.equal(version.versionId, "222222222222222222222222");
+  const microversion = parseOnshapeUrl(microversionUrl);
+  assert.equal(microversion.ok, true);
+  assert.equal(microversion.referenceType, "microversion");
+  assert.equal(microversion.microversionId, "333333333333333333333333");
 
   const missingElement = parseOnshapeUrl(
     "https://cad.onshape.com/documents/0123456789abcdef01234567/w/abcdefabcdefabcdefabcdef",
@@ -159,7 +164,8 @@ test("parses common Onshape URL shapes without network access", () => {
   assert.match(missingElement.errors.join(" "), /elementId/i);
 
   assert.equal(parseOnshapeUrl("not-a-url").ok, false);
-  assert.equal(parseOnshapeUrl("https://example.com/documents/abc/w/def/e/ghi").ok, false);
+  assert.equal(parseOnshapeUrl(versionUrl.replace(/\/v\/[^/]+/, "")).ok, false);
+  assert.equal(parseOnshapeUrl(versionUrl.replace("cad.onshape.com", "example.com")).ok, false);
 });
 
 test("builds stable cache keys with immutable version identity", () => {

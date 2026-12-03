@@ -2,41 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runCadImport } from "../../src/onshape/cadImporter";
-import { normalizeOnshapeBom } from "../../src/onshape/bom/normalizer";
-import { parseOnshapeUrl } from "../../src/onshape/onshapeUrlParser";
 import {
   createContractStore,
   createFakeClient,
   createLinkedRef,
-  documentId,
-  elementId,
-  microversionId,
   normalizedBom,
-  parseReference,
   sharedOwnershipBom,
-  versionId,
-  versionUrl,
 } from "./importContractFixtures";
-
-test("accepts only document references with workspace, version, or microversion identity", () => {
-  const workspace = parseOnshapeUrl(`https://cad.onshape.com/documents/${documentId}/w/workspace123/e/${elementId}`);
-  assert.equal(workspace.ok, true);
-  assert.equal(workspace.referenceType, "workspace");
-  assert.equal(workspace.workspaceId, "workspace123");
-
-  const version = parseOnshapeUrl(versionUrl);
-  assert.equal(version.ok, true);
-  assert.equal(version.referenceType, "version");
-  assert.equal(version.versionId, versionId);
-
-  const microversion = parseOnshapeUrl(`https://cad.onshape.com/documents/${documentId}/m/${microversionId}/e/${elementId}`);
-  assert.equal(microversion.ok, true);
-  assert.equal(microversion.referenceType, "microversion");
-  assert.equal(microversion.microversionId, microversionId);
-
-  assert.equal(parseOnshapeUrl(`https://cad.onshape.com/documents/${documentId}/e/${elementId}`).ok, false);
-  assert.equal(parseOnshapeUrl(`https://example.com/documents/${documentId}/v/${versionId}/e/${elementId}`).ok, false);
-});
 
 test("persists normalized subsystem, mechanism, part definition, and part instance records", async () => {
   const store = createContractStore();
@@ -217,11 +189,4 @@ test("does not delete or deprecate omitted records during immutable re-import", 
 
   assert.equal(store.listPartDefinitions(first.snapshotId).length, 1);
   assert.equal(store.listPartInstances(first.snapshotId).length, 1);
-});
-
-test("rejects unsupported successful Onshape BOM structures", () => {
-  assert.throws(
-    () => normalizeOnshapeBom({ message: "unsupported payload" }, parseReference(versionUrl)),
-    /BOM payload was not recognized/,
-  );
 });

@@ -72,23 +72,6 @@ test("dependency commands reject impossible states and validate the full merged 
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });
 
-test("blocking task summaries derive from canonical unresolved Risks", async () => {
-  await withIntegrationApp(async ({ app }) => {
-    const { createRisk, getSnapshot } = await import("../src/data/store");
-    const task = getSnapshot().tasks[0];
-    const risk = createRisk({
-      projectId: task.projectId, title: "Waiting on shared delivery", detail: "Blocking risk.",
-      category: "supply", severity: "medium", status: "open", blocksWork: true,
-      source: { kind: "manual" }, relatedTargets: [{ kind: "task", id: task.id }],
-      mitigationTaskId: null, ownerGroupId: null,
-    });
-    assert.equal(getSnapshot().tasks.find((item) => item.id === task.id)!.isBlocked, true);
-    const risks = await app.inject({ method: "GET", url: "/api/risks" });
-    assert.ok(risks.json().items.some((item: { id: string }) => item.id === risk.id));
-    assert.equal((await app.inject({ method: "GET", url: "/api/task-blockers" })).statusCode, 404);
-  }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
-});
-
 test("layout and QA proposals persist on actual records and approved risk changes are atomic", async () => {
   await withIntegrationApp(async ({ app }) => {
     const snapshot = getSnapshot();

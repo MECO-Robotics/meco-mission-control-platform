@@ -16,6 +16,8 @@ test("unresolved risks are the canonical source of task blocking", async () => {
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(created.json().item.relatedTargets[0].kind, "task");
     resetLimits();
+    const risks = await app.inject({ method: "GET", url: "/api/risks" });
+    assert.ok(risks.json().items.some((risk: { id: string }) => risk.id === created.json().item.id));
     const taskResponse = await app.inject({ method: "GET", url: "/api/tasks" });
     assert.equal(taskResponse.statusCode, 200);
     assert.equal(taskResponse.json().items.find((item: { id: string }) => item.id === task.id).isBlocked, true);
