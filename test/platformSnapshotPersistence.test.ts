@@ -47,6 +47,12 @@ test("default development platform stores acknowledge only durable commits and s
         const tx = await store.acquireSnapshotMutation(); tx.enter();
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
+        const db = store.getSnapshot();
+        const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
+        const dom = (await import("./src/domain/matchTurnaround.ts")).default;
+        const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
+        store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
         await tx.commit(); tx.release();
         if (store.getSnapshot().tasks[0].title !== "Development durable command") throw new Error("Committed state was not published");
         process.exit(0);
@@ -55,6 +61,20 @@ test("default development platform stores acknowledge only durable commits and s
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
+      const dom = (await import("./src/domain/matchTurnaround.ts")).default;
+      const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);
+      const tx = await store.acquireSnapshotMutation(); tx.enter();
+      try {
+        const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
+        const {throws} = await import("node:assert/strict");
+        throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
+        store.recordTurnaround(event.id, {kind:"repair", operationId:"repair", matchId:"Q1", check:0, previousId:"fail", note:"Refastened strap"}, repairer.id);
+        throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
+        store.recordTurnaround(event.id, {kind:"verify", operationId:"verify", matchId:"Q1", check:0, previousId:"repair", note:"Pull check passed"}, student.id);
+        store.recordTurnaround(event.id, pass, student.id);
+        await tx.commit();
+      } finally { tx.release(); }
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
   } finally {
@@ -177,6 +197,10 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const mentor = snapshot.members.find(member => member.role === "mentor");
         const session = await new MobileSessionService(mobileSessionStore).create({ accountId: mentor.id, authProvider: "email", email: mentor.email, name: mentor.name, picture: null, hostedDomain: "mecorobotics.org", role: "mentor", taskSubteamIds: [] }, "shared-owner-test", "Tests");
         const headers = { authorization: "Bearer " + session.token };
+        const student = snapshot.members.find(member => member.role === "student");
+        const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
+        await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
         const patch = async (app, id, payload) => {
           const response = await app.inject({ method: "PATCH", url: "/api/tasks/" + id, headers, payload });
@@ -203,6 +227,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
+      const replay = owner.run(() => store.recordBatchMovement("manufacture-guard-cnc", { kind: "move", version: 0, stage: 0, source: "waiting", advance: 2, rework: 1, scrap: 1, note: "Burr and bent blank", operationId: "shift-1" }, null));
+      if (replay.finished !== 3 || replay.scrapped !== 1 || replay.history.length !== 3) throw new Error("Restart lost or duplicated the manufacturing handoff.");
       const saved = owner.run(() => store.getSnapshot().tasks.filter(task => ${JSON.stringify(taskIds)}.includes(task.id)));
       if (JSON.stringify(saved.map(task => task.title)) !== JSON.stringify(["Sequential first app", "Sequential second app"]) || JSON.stringify(saved.map(task => task.summary)) !== JSON.stringify(["Concurrent first app", "Concurrent second app"])) throw new Error("Concurrent dev writes were not recovered");
     `, "development");
