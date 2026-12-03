@@ -1,6 +1,7 @@
 import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
+import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
 import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
@@ -4404,6 +4405,12 @@ export function recordBattery(project: { id: string; teamId: string; seasonId: s
   if (current !== next) replaceCurrentSnapshot({ ...currentSnapshot, batteryPacks: next });
 }
 
+export function saveScoutCoverage(eventId: string, command: CoverageChange, actor: { id: string; name: string }) {
+  const history = currentSnapshot.scoutCoverage ?? [];
+  const next = changeCoverage(history, currentSnapshot.scoutingSheets ?? [], eventId, command, turnaroundCrew(getSnapshot(), eventId), actor, new Date().toISOString());
+  if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
@@ -4475,6 +4482,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    scoutCoverage: currentSnapshot.scoutCoverage?.filter(change => change.eventId !== milestoneId),
     scoutingSheets: currentSnapshot.scoutingSheets?.filter(sheet => sheet.eventId !== milestoneId),
     matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
     packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),

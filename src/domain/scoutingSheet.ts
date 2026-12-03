@@ -4,9 +4,10 @@ import { z } from "zod";
 
 const key = z.string().trim().min(1).max(120);
 export const sheetKey = z.string().regex(/^[a-f0-9]{64}$/);
+export const scoutStation = z.enum(["Red 1", "Red 2", "Red 3", "Blue 1", "Blue 2", "Blue 3"]);
 export const scoutObservation = z.object({
   id: key, match: z.string().trim().min(1).max(50), team: z.number().int().min(1).max(99999),
-  status: z.enum(["observed", "missed", "no-show"]), cycles: z.number().int().min(0).max(999).nullable(),
+  station: scoutStation.optional(), status: z.enum(["observed", "missed", "no-show"]), cycles: z.number().int().min(0).max(999).nullable(),
   note: z.string().trim().max(500),
 }).strict().refine(row => row.status === "observed" ? row.cycles !== null || Boolean(row.note) : row.cycles === null,
   "Record cycles or notes for observed teams. Missed observations and no-shows have no cycle count.");
@@ -21,7 +22,7 @@ export type ScoutingSheet = z.infer<typeof scoutingSheetRecord>;
 export type ScoutImport = z.infer<typeof sheetImport>;
 export const sheetId = (token: string) => createHash("sha256").update(token).digest("hex");
 
-function matchKey(label: string) {
+export function matchKey(label: string) {
   return label.toLowerCase().trim().replace(/\s+/g, " ").replace(/^(?:qualification|qual|qm|q)\s*0*(\d+)(?=$|[^a-z0-9])/, "q$1");
 }
 
