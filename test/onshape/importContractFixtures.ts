@@ -6,14 +6,12 @@ import type {
   CadImportOnshapeClient,
   OnshapeAssemblyBomResponse,
   OnshapeDocumentMetadataResponse,
-  OnshapeReference,
 } from "../../src/onshape/onshapeTypes";
 
-export const documentId = "0123456789abcdef01234567";
-export const versionId = "222222222222222222222222";
-export const microversionId = "333333333333333333333333";
-export const elementId = "111111111111111111111111";
-export const versionUrl = `https://cad.onshape.com/documents/${documentId}/v/${versionId}/e/${elementId}?renderMode=0`;
+const documentId = "0123456789abcdef01234567";
+const versionId = "222222222222222222222222";
+const elementId = "111111111111111111111111";
+const versionUrl = `https://cad.onshape.com/documents/${documentId}/v/${versionId}/e/${elementId}?renderMode=0`;
 
 export function createContractStore() {
   return createOnshapeRuntimeStore();
@@ -28,21 +26,6 @@ export function createLinkedRef(store: OnshapeRuntimeStore, url = versionUrl) {
     parsed,
     createdBy: "test-user",
   });
-}
-
-export function parseReference(url: string): OnshapeReference {
-  const parsed = parseOnshapeUrl(url);
-  assert.equal(parsed.ok, true);
-  assert.ok(parsed.documentId);
-  return {
-    documentId: parsed.documentId,
-    workspaceId: parsed.workspaceId,
-    versionId: parsed.versionId,
-    microversionId: parsed.microversionId,
-    elementId: parsed.elementId,
-    originalUrl: parsed.originalUrl,
-    referenceType: parsed.referenceType,
-  };
 }
 
 export function createFakeClient(bom: OnshapeAssemblyBomResponse): CadImportOnshapeClient {

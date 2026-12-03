@@ -72,9 +72,11 @@ test("tutorial baseline reset restores canonical season/projects and is idempote
 
     assert.equal(bootstrapResponse.statusCode, 200);
     const bootstrapBody = bootstrapResponse.json() as {
+      projects: Array<{ name: string }>;
       members: Array<{ id: string }>;
       tasks: Array<{ startDate: string; dueDate: string }>;
     };
+    assert.deepEqual(bootstrapBody.projects.map(project => project.name).sort(), [...firstResetBody.tutorial.expectedProjectNames].sort());
     assert.equal(
       bootstrapBody.members.some((member) => member.id === createdMemberBody.item.id),
       false,
