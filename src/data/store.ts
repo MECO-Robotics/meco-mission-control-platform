@@ -1,3 +1,6 @@
+import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
+import { applyReview, type ReviewCommand } from "../domain/observationReview";
+import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import { applyInterview, type InterviewCommand } from "../domain/pitInterview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
@@ -2750,6 +2753,51 @@ export function updateSubsystem(subsystemId: string, input: Partial<SubsystemInp
   return updatedSubsystem;
 }
 
+export function robotFaultSheet(subsystemId: string) {
+  const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
+  const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
+  if (!subsystem || !project) throw Object.assign(new Error("Robot subsystem not found."), { statusCode: 404 });
+  const components = currentSnapshot.partInstances.filter(row => partInstanceSubsystemId(row) === subsystemId).map(row => {
+    const part = currentSnapshot.partDefinitions.find(def => def.id === row.partDefinitionId);
+    return { id: row.id, label: (part ? part.name + " " + part.revision + " · " : "") + row.id };
+  });
+  const cases = (currentSnapshot.robotFaults ?? []).filter(row => row.subsystemId === subsystemId && row.projectId === project.id);
+  return { cases: cases.map(row => ({ ...row, state: faultState(row) })), components, seasonId: project.seasonId, projectId: project.id };
+}
+
+export function recordRobotFault(subsystemId: string, command: FaultCommand, actor: { id: string; name: string }) {
+  const sheet = robotFaultSheet(subsystemId);
+  const cases = currentSnapshot.robotFaults ?? [];
+  const id = command.kind === "observe" ? command.operationId : command.caseId;
+  const existing = cases.find(row => row.id === id);
+  const fail = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (existing && (existing.subsystemId !== subsystemId || existing.projectId !== sheet.projectId)) return fail("Investigation belongs to a different robot subsystem.");
+  const prior = existing?.entries.find(row => row.command.operationId === command.operationId);
+  if (existing && prior) {
+    if (prior.actorId === actor.id && isDeepStrictEqual(command, prior.command)) return existing;
+    return fail("A different entry already used this operation ID.");
+  }
+  let componentLabel: string | null = null;
+  if (command.kind === "observe") {
+    if (existing) return fail("An investigation already uses this ID.");
+    if (command.componentId) {
+      const part = sheet.components.find(row => row.id === command.componentId);
+      if (!part) return fail("The selected component is no longer associated with this subsystem.");
+      componentLabel = part.label;
+    }
+  } else {
+    if (!existing) throw Object.assign(new Error("Investigation not found."), { statusCode: 404 });
+    if (existing.entries.at(-1)?.command.operationId !== command.previousEntryId) return fail("The investigation changed. Refresh its history before signing.");
+    const state = faultState(existing);
+    if (state === "closed" && !(command.kind === "check" && command.outcome === "symptom-returned")) return fail("Record a recurrence to reopen a closed investigation.");
+    if (command.kind === "close" && state !== "monitoring") return fail("Record a check in which the symptom was not reproduced before closing.");
+  }
+  const entry = { at: new Date().toISOString(), actorId: actor.id, actorName: actor.name, command, componentLabel };
+  const saved: RobotFault = { id, projectId: sheet.projectId, subsystemId, entries: [...(existing?.entries ?? []), entry] };
+  replaceCurrentSnapshot({ ...currentSnapshot, robotFaults: existing ? cases.map(row => row.id === id ? saved : row) : [...cases, saved] });
+  return saved;
+}
+
 export function removeSubsystem(subsystemId: string) {
   const subsystem = currentSnapshot.subsystems.find(
     (candidate) => candidate.id === subsystemId,
@@ -2774,6 +2822,9 @@ export function removeSubsystem(subsystemId: string) {
     }
   }
 
+  if (currentSnapshot.robotFaults?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
+    throw Object.assign(new Error("Archive subsystems with recorded fault investigations to retain the case history."), { statusCode: 409 });
+  }
   const mechanismIdsToRemove = new Set(
     currentSnapshot.mechanisms
       .filter((mechanism) => subsystemIdsToRemove.has(mechanism.subsystemId))
@@ -2799,7 +2850,7 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
-  assertTasksHaveNoInventoryReferences(taskIdsToRemove);
+  assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
   const risksToRemove = currentSnapshot.risks.filter((risk) =>
     ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
@@ -2849,7 +2900,9 @@ export function removeSubsystem(subsystemId: string) {
   return subsystem;
 }
 
-function assertTasksHaveNoInventoryReferences(taskIds: ReadonlySet<string>) {
+function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
+  assertNoActiveShopAppointments(taskIds);
+
   if (currentSnapshot.materialTransactions.some((entry) => entry.taskId && taskIds.has(entry.taskId))) {
     throw Object.assign(new Error("Tasks referenced by material history cannot be deleted."), { statusCode: 409 });
   }
@@ -4329,6 +4382,12 @@ export function saveScoutCoverage(eventId: string, command: CoverageChange, acto
   if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
 }
 
+export function recordObservationReview(eventId: string, command: ReviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const current = currentSnapshot.observationReviews ?? [];
+  const next = applyReview(currentSnapshot.scoutingSheets ?? [], current, eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== current) replaceCurrentSnapshot({ ...currentSnapshot, observationReviews: next });
+}
+
 export function recordPitInterview(eventId: string, command: InterviewCommand, actor: { id: string; name: string }, canManage: boolean) {
   const visits = currentSnapshot.pitInterviews ?? [];
   const next = applyInterview(visits, currentSnapshot.scoutingSheets ?? [], eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
@@ -4778,6 +4837,56 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   }
 }
 
+function assertNoActiveShopAppointments(taskIds: ReadonlySet<string>) {
+  if (currentSnapshot.shopAppointments?.some(slot => taskIds.has(slot.taskId) && !slot.withdrawal && Date.parse(slot.booked.end) > Date.now())) {
+    throw Object.assign(new Error("Withdraw the task’s active shop appointments first."), { statusCode: 409 });
+  }
+}
+
+export function shopAppointmentSheet(taskId: string) {
+  const task = currentSnapshot.tasks.find(item => item.id === taskId);
+  if (!task) throw Object.assign(new Error("Task not found."), { statusCode: 404 });
+  const { pairing, issue } = appointmentPairing(currentSnapshot, taskId);
+  const now = Date.now();
+  const rows = currentSnapshot.shopAppointments ?? [];
+  const appointments = rows.filter(slot => slot.taskId === taskId || (!slot.withdrawal && Date.parse(slot.booked.end) > now &&
+    pairing && sharesShopResource(slot, pairing.machineId, [pairing.operatorId, pairing.supervisorId ?? ""])));
+  return { task, pairing, issue, appointments };
+}
+
+export function changeShopAppointment(taskId: string, command: ShopCommand, actor: { id: string; name: string; role: string }, elevated: boolean) {
+  const { task, pairing, issue, appointments } = shopAppointmentSheet(taskId);
+  const records = currentSnapshot.shopAppointments ?? [];
+  const prior = records.find(row => row.id === command.operationId || row.withdrawal?.operationId === command.operationId);
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (prior) {
+    if (command.kind === "book" && prior.taskId === taskId && prior.actorId === actor.id && isDeepStrictEqual(prior.booked, command)) return;
+    if (command.kind === "withdraw" && prior.taskId === taskId && prior.withdrawal?.actorId === actor.id && prior.withdrawal.appointmentId === command.appointmentId && prior.withdrawal.reason === command.reason) return;
+    return conflict("This operation already belongs to another shop appointment change.");
+  }
+  const at = new Date().toISOString();
+  const signature = { actorId: actor.id, actorName: actor.name, at };
+  if (command.kind === "withdraw") {
+    const row = records.find(slot => slot.taskId === taskId && slot.id === command.appointmentId);
+    if (!row) throw Object.assign(new Error("Appointment not found."), { statusCode: 404 });
+    if (!elevated && ![row.actorId, row.mentorId, row.operatorId].includes(actor.id)) throw Object.assign(new Error("Only an appointment participant or mentor can withdraw it."), { statusCode: 403 });
+    if (row.withdrawal || Date.parse(row.booked.end) <= Date.now()) return conflict("This appointment has ended or was withdrawn.");
+    replaceCurrentSnapshot({ ...currentSnapshot, shopAppointments: records.map(slot => slot === row ? { ...row, withdrawal: { ...command, ...signature } } : slot) });
+    return;
+  }
+  if (issue || !pairing?.supervisorId || !pairing.supervisorName || pairing.id !== command.pairingId) return conflict(issue ?? "The signed pairing changed. Refresh before booking.");
+  if (!elevated && ![pairing.operatorId, pairing.supervisorId].includes(actor.id)) throw Object.assign(new Error("Only a paired participant or mentor can book this task."), { statusCode: 403 });
+  const start = Date.parse(command.start);
+  const end = Date.parse(command.end);
+  if (start <= Date.now() || end <= start) return conflict("Choose a future start and an end after the start.");
+  const occupied = appointments.find(slot => !slot.withdrawal && Date.parse(slot.booked.start) < end && start < Date.parse(slot.booked.end) &&
+    sharesShopResource(slot, pairing.machineId, [pairing.operatorId, pairing.supervisorId!]));
+  if (occupied) return conflict("The machine, operator or mentor overlaps " + occupied.taskTitle + ". Choose another interval.");
+  const booked: Appointment = { id: command.operationId, taskId, taskTitle: task.title, machineId: pairing.machineId, machineName: pairing.machineName,
+    operatorId: pairing.operatorId, operatorName: pairing.operatorName, mentorId: pairing.supervisorId, mentorName: pairing.supervisorName, booked: command, withdrawal: null, ...signature };
+  replaceCurrentSnapshot({ ...currentSnapshot, shopAppointments: [...records, booked] });
+}
+
 export function recordMachineQualification(memberId: string, input: Pick<Qualification, "operationId" | "previousId" | "machineId" | "level" | "evidence">, actor: { id: string; name: string }) {
   const snapshot = getSnapshot();
   const history = currentSnapshot.machineQualifications ?? [];
@@ -4859,6 +4968,9 @@ export function updateTask(
 
   assertTaskLinks(updatedTask, input.responsibleGroupId === undefined && currentTask.responsibleGroupId !== null);
 
+  if (updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== currentTask.manufacturingDetails?.fulfillmentSource) {
+    assertNoActiveShopAppointments(new Set([taskId]));
+  }
   if (currentTask.batchTraveler && (
     updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== "in-house" ||
     updatedTask.manufacturingDetails.quantity !== currentTask.batchTraveler.quantity ||
@@ -4909,7 +5021,7 @@ export function removeTask(taskId: string, auditContext: AuditMutationContext = 
   if (!task) {
     return null;
   }
-  assertTasksHaveNoInventoryReferences(new Set([taskId]));
+  assertTasksHaveNoRetainedReferences(new Set([taskId]));
   assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
   const riskIdsToRemove = new Set(currentSnapshot.risks
     .filter((risk) => risk.mitigationTaskId === taskId || (
@@ -5159,6 +5271,10 @@ export function createMember(input: MemberInput) {
     memberIds.add(record.actorId);
   }
   for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
+  for (const slot of currentSnapshot.shopAppointments ?? []) {
+    memberIds.add(slot.actorId);
+    if (slot.withdrawal) memberIds.add(slot.withdrawal.actorId);
+  }
   for (const hold of currentSnapshot.eventSpares ?? []) for (const entry of hold.history) memberIds.add(entry.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;

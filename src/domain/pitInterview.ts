@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { createHash } from "node:crypto";
+import { scoutingObservationId } from "./scoutingSheet";
 import { z } from "zod";
 import type { ReadonlyData } from "./types";
 import type { ScoutingSheet } from "./scoutingSheet";
@@ -28,7 +28,7 @@ export type Interview = z.infer<typeof interviewRecord>;
 
 export function interviewSources(sheets: readonly ReadonlyData<ScoutingSheet>[], eventId: string) {
   return sheets.filter(sheet => sheet.eventId === eventId).flatMap(sheet => sheet.entries.map(({data}) => ({
-    id: createHash("sha256").update(JSON.stringify([sheet.id, data.id])).digest("hex"), match: data.match, team: data.team,
+    id: scoutingObservationId(sheet.id, data.id), match: data.match, team: data.team,
     status: data.status, cycles: data.cycles, note: data.note, scoutName: sheet.scoutName,
   })));
 }

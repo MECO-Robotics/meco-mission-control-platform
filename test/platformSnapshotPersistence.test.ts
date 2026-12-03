@@ -51,6 +51,11 @@ test("default development platform stores acknowledge only durable commits and s
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        const evidence = { session: "Qualification 3", reference: "Driver Station 14h05 log", timeReference: "00:16.3" };
+        store.recordRobotFault("drive", {kind:"observe", operationId:"observed-fault", symptom:"Drive output dropped", componentId:null, evidence}, student);
+        store.recordRobotFault("drive", {kind:"intervene", operationId:"replaced-lead", caseId:"observed-fault", previousEntryId:"observed-fault", work:"Replaced connector", changedComponent:"Spare lead C"}, repairer);
+        store.recordRobotFault("drive", {kind:"check", operationId:"followup-test", caseId:"observed-fault", previousEntryId:"replaced-lead", outcome:"not-reproduced", observation:"Normal response under load", evidence:{...evidence,session:"Bench", reference:"Test video",timeReference:"00:12"}}, student);
+        store.recordRobotFault("drive", {kind:"close", operationId:"case-closure", caseId:"observed-fault", previousEntryId:"followup-test", decision:"Resume field trials"}, repairer);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
         const robot = db.projects.find(row => row.id === "project-robot-2026");
@@ -88,6 +93,14 @@ test("default development platform stores acknowledge only durable commits and s
       try {
         const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
         const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const record = store.robotFaultSheet("drive").cases[0];
+        equal(record.state, "closed");
+        const recurrence = {kind:"check", operationId:"next-recurrence", caseId:record.id, previousEntryId:"case-closure", outcome:"symptom-returned", observation:"Output dropped again", evidence:{session:"Qualification 7",reference:"DS log 17h21",timeReference:"00:49"}};
+        assertThrows(() => store.recordRobotFault("drive", {...recurrence,previousEntryId:"followup-test"}, student), /changed/);
+        store.recordRobotFault("drive", recurrence, student);
+        store.recordRobotFault("drive", recurrence, student);
+        equal(store.robotFaultSheet("drive").cases[0].state,"recurred");
+        equal(store.robotFaultSheet("drive").cases[0].entries.length,5);
         const pack = store.getSnapshot().batteryPacks[0];
         equal(pack.history.length, 6);
         assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
@@ -127,6 +140,26 @@ test("default development platform stores acknowledge only durable commits and s
         assertEqual(changes.at(-1).matches.join(","), "2,3");
         assertScoutThrows(() => store.saveScoutCoverage(event.id, {...rotate, previousId:"cover-relief", operationId:"overlap", fromScout:null, station:"Blue 1", first:2}, repairer), /already covering/);
         const first = scoutSheet.entries[0].data;
+        store.prepareScoutingSheet(event.id, "4".repeat(64), repairer);
+        store.uploadScoutEntries(event.id, {version:1, eventId:event.id, token:"4".repeat(64), observations:[{...first, id:"competing", cycles:2}]}, repairer);
+        const {reviewGroups} = (await import("./src/domain/observationReview.ts")).default;
+        const snapshot = store.getSnapshot();
+        const group = reviewGroups(snapshot.scoutingSheets, [], event.id).find(group => group.team === 42);
+        assertEqual(group.disagreement, true);
+        const assign = {kind:"assign", groupId:group.id, operationId:"film-assign", previousId:null, sourceDigest:group.sourceDigest, assigneeId:student.id, note:"Count completed cycles"};
+        assertScoutThrows(() => store.recordObservationReview(event.id, assign, student, false), /lead/);
+        store.recordObservationReview(event.id, assign, repairer, true);
+        const review = {kind:"review", groupId:group.id, operationId:"film-result", previousId:"film-assign", sourceDigest:group.sourceDigest,
+          finding:{videoUrl:"https://example.invalid/q1", seconds:87, status:"observed", cycles:1, note:"One completed cycle"}};
+        assertScoutThrows(() => store.recordObservationReview(event.id, review, repairer, true), /assigned scout/);
+        store.recordObservationReview(event.id, review, student, false);
+        store.recordObservationReview(event.id, review, student, false);
+        const accept = {kind:"accept", groupId:group.id, operationId:"film-accept", previousId:"film-result", sourceDigest:group.sourceDigest, note:"Checked playback"};
+        store.recordObservationReview(event.id, accept, repairer, true);
+        assertEqual(store.getSnapshot().observationReviews[0].history.length, 3);
+        assertEqual(store.getSnapshot().observationReviews[0].history.at(-1).sourceIds.length, 2);
+        assertEqual(store.getSnapshot().scoutingSheets[0].entries[0].data.cycles, 0);
+
         const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
         assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
         const next = {...first, id:"scout-next", match:"Q2", status:"missed", cycles:null};
@@ -307,7 +340,9 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
-      const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
+      const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
+      if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
+      const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
       const replay = owner.run(() => store.recordBatchMovement("manufacture-guard-cnc", { kind: "move", version: 0, stage: 0, source: "waiting", advance: 2, rework: 1, scrap: 1, note: "Burr and bent blank", operationId: "shift-1" }, null));
