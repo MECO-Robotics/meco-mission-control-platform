@@ -342,3 +342,7 @@ GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualif
 ## Video re-scout review
 
 GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
+
+## External fabrication drawing releases
+
+`GET /api/tasks/:taskId/fabrication-releases` returns the drawing basis, remaining order quantity, purchase receipts available for inspection and signed release history. `POST` accepts `issue`, `acknowledge` and `inspect` commands with an operation ID and the preceding history ID. Issuing freezes the supplier, drawing links and SHA-256 digests, part revision, quantity, process, material and inspection requirements. A superseding issue records how many uninspected pieces the supplier may finish under the preceding drawing. The signed-in team member records the fabricator contact and communication reference. Inspections distinguish accepted and rejected pieces and consume confirmed receipt quantities for linked manufacturing service orders.

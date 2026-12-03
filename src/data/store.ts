@@ -1,3 +1,4 @@
+import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
@@ -3062,6 +3063,9 @@ export function removeSubsystem(subsystemId: string) {
 function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
   assertNoActiveShopAppointments(taskIds);
 
+  if (currentSnapshot.fabricationReleases?.some(entry => taskIds.has(entry.taskId))) {
+    throw Object.assign(new Error("Tasks with signed external fabrication releases retain their drawing and inspection history."), { statusCode: 409 });
+  }
   if (currentSnapshot.materialTransactions.some((entry) => entry.taskId && taskIds.has(entry.taskId))) {
     throw Object.assign(new Error("Tasks referenced by material history cannot be deleted."), { statusCode: 409 });
   }
@@ -5020,6 +5024,62 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   }
 }
 
+export function fabricationSheet(taskId: string) {
+  const history = (currentSnapshot.fabricationReleases ?? []).filter(row => row.taskId === taskId);
+  const orders = currentSnapshot.purchaseItems.filter(item => item.taskId === taskId && item.kind === "manufacturing-service");
+  const receipts = orders.flatMap(order => (order.receipts ?? []).map(receipt => {
+    const inspected = history.reduce((n, entry) => {
+      const cmd = entry.command;
+      return cmd.kind === "inspect" && cmd.receipt?.purchaseId === order.id && cmd.receipt.receiptId === receipt.id ? n + cmd.accepted + cmd.rejected : n;
+    }, 0);
+    return { purchaseId: order.id, receiptId: receipt.id, label: order.title, receivedAt: receipt.receivedAt, available: receipt.quantity - inspected };
+  }));
+  const drawing = drawingBasis(currentSnapshot, taskId);
+  const lots = fabricationLots(history);
+  const priorOutstanding = lots.slice(0, -1).reduce((sum, lot) => sum + lot.allocated - lot.accepted - lot.rejected, 0);
+  const accepted = lots.reduce((sum, lot) => sum + lot.accepted, 0);
+  const maximumNew = (drawing.packet?.quantity ?? 0) - accepted - priorOutstanding;
+  return { ...drawing, history, lots, maximumNew,
+    needsReceipt: orders.some(item => item.orderStatus !== "cancelled" || item.receipts?.length), receipts };
+
+}
+
+export function recordFabricationRelease(taskId: string, command: FabricationCommand, actor: { id: string; name: string }) {
+  const records = currentSnapshot.fabricationReleases ?? [];
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  const replay = records.find(row => row.id === command.operationId);
+  if (replay) {
+    if (replay.taskId === taskId && replay.actorId === actor.id && isDeepStrictEqual(replay.command, command)) return replay;
+    return conflict("This operation ID was used for a different fabrication change.");
+  }
+  const { history, lots, issue, basis, packet, needsReceipt, receipts, maximumNew } = fabricationSheet(taskId);
+  if ((history.at(-1)?.id ?? null) !== command.previousId) return conflict("The release history changed. Refresh before signing.");
+  const row: ReleaseEntry = { id: command.operationId, taskId, command, actorId: actor.id, actorName: actor.name, at: new Date().toISOString(), packet: null, allocated: null };
+  const remaining = (lot: (typeof lots)[number]) => lot.allocated - lot.accepted - lot.rejected;
+  if (command.kind === "issue") {
+    if (!packet || issue || command.basis !== basis) return conflict(issue ?? "The part, drawing or requested quantity changed. Refresh before release.");
+    if (Object.keys(command.fileHashes).length !== packet.files.length || packet.files.some(file => !command.fileHashes[file.id])) return conflict("Provide the SHA-256 of every drawing in this packet.");
+    const prior = lots.at(-1);
+    if (command.keepUnderPriorRevision > (prior ? remaining(prior) : 0)) return conflict("The quantity retained under the prior revision exceeds its uninspected balance.");
+    if (command.keepUnderPriorRevision && !prior?.acknowledged) return conflict("Record the fabricator’s acknowledgement before retaining work under the prior drawing.");
+    const allocate = maximumNew - command.keepUnderPriorRevision;
+    if (allocate <= 0) return conflict("The accepted and retained pieces already cover the requested quantity.");
+    row.allocated = allocate; row.packet = packet;
+  } else {
+    const lot = lots.find(item => item.id === command.releaseId);
+    if (!lot || remaining(lot) <= 0) return conflict("No outstanding pieces remain on this release.");
+    if (command.kind === "acknowledge" && lot.acknowledged) return conflict("The fabricator’s acknowledgement was already recorded.");
+    if (command.kind === "inspect" && (needsReceipt || command.receipt)) {
+      const receipt = receipts.find(item => item.receiptId === command.receipt?.receiptId && item.purchaseId === command.receipt.purchaseId);
+      if (!receipt || command.accepted + command.rejected > receipt.available) return conflict("Choose a receipt for this manufacturing service with enough uninspected pieces.");
+    }
+    if (command.kind === "inspect" && (!lot.acknowledged || command.accepted + command.rejected > remaining(lot))) return conflict("Inspect only acknowledged, outstanding pieces from this revision.");
+  }
+  if (!releaseEntry.safeParse(row).success) return conflict("The job or drawing fields cannot be stored in a signed packet. Check the job and its linked files.");
+  replaceCurrentSnapshot({ ...currentSnapshot, fabricationReleases: [...records, row] });
+  return row;
+}
+
 function assertNoActiveShopAppointments(taskIds: ReadonlySet<string>) {
   if (currentSnapshot.shopAppointments?.some(slot => taskIds.has(slot.taskId) && !slot.withdrawal && Date.parse(slot.booked.end) > Date.now())) {
     throw Object.assign(new Error("Withdraw the task’s active shop appointments first."), { statusCode: 409 });
@@ -5151,6 +5211,13 @@ export function updateTask(
 
   assertTaskLinks(updatedTask, input.responsibleGroupId === undefined && currentTask.responsibleGroupId !== null);
 
+  if (currentSnapshot.fabricationReleases?.some(entry => entry.taskId === taskId) &&
+      (updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== "outsourced" ||
+       JSON.stringify(updatedTask.manufacturingDetails.part) !== JSON.stringify(currentTask.manufacturingDetails?.part) &&
+         (updatedTask.manufacturingDetails.part.kind !== "provisional" || currentTask.manufacturingDetails?.part.kind !== "provisional" ||
+          updatedTask.manufacturingDetails.part.partNumber !== currentTask.manufacturingDetails.part.partNumber))) {
+    throw Object.assign(new Error("Start a new outsourced task for a different released part or project."), { statusCode: 409 });
+  }
   if (updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== currentTask.manufacturingDetails?.fulfillmentSource) {
     assertNoActiveShopAppointments(new Set([taskId]));
   }

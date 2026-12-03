@@ -1,3 +1,4 @@
+import { releaseEntry } from "../domain/fabricationRelease";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
 import { appointmentRecord } from "../domain/shopAppointment";
 import { configurationRecord } from "../domain/robotConfiguration";
@@ -30,7 +31,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "observationReviews",
-  "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "fabricationReleases", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "stockCuts",
@@ -47,7 +48,7 @@ type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKey
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "outreachEvidence", "awardPackets",
-  "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "fabricationReleases", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotConfigurations",
   "observationReviews",
   "robotFaults",
@@ -58,6 +59,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
   awardPackets: packetRow,
   batteryPacks: packRecord,
+  fabricationReleases: releaseEntry,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,
   eventSpares: spareRecord,
