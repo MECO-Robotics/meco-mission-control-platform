@@ -788,6 +788,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
   pitAssistance?: import("./pitAssistance").Assistance[];
@@ -796,6 +797,7 @@ export interface PlatformSnapshot {
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */

@@ -203,6 +203,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
 
+### Robot fault investigations
+
+Read or append cases under `/api/robot-faults/:subsystemId`. An active robot-season roster member signs each entry. An observed symptom records the match or bench session, source reference and time or offset. A component selection retains its label at the time of observation. Interventions record work performed. Follow-up observations distinguish recurrence, failure to reproduce and inconclusive evidence. Closing a case requires a check that did not reproduce the symptom. A subsequent recurrence reopens the same case. A stable operation ID and the previous entry ID protect against duplicate or stale sign-offs.
+
 ## Media Uploads
 
 - `POST /api/media/presign-upload`: accepts `{ projectId, fileName, contentType, sizeBytes }` and returns an exact-length presigned image PUT in the project's team bucket.
@@ -314,6 +318,10 @@ Read or change a stock material’s reservations at `/api/materials/:materialId/
 ## Robot battery fleet
 
 GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.
+
+## Machine and mentor appointments
+
+GET or POST `/api/tasks/:taskId/shop-appointments` to review the signed pairing's appointments or book a future interval. Both paired crew members and the machine must be free. An active roster mentor/admin or either paired person may book. Provide the current pairing ID, UTC start/end and an operation ID. Appointments that end exactly when the next begins may share resources. Withdrawal uses the owning task route, appointment ID, reason and a new operation ID. A change in qualification flags an existing appointment for withdrawal and rebooking. A withdrawn appointment retains its original interval, participants, signatures and reason.
 
 ## Event scouting imports
 
