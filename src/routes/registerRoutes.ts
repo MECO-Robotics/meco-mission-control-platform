@@ -1,4 +1,5 @@
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
+import { registerRobotConfigurationRoutes } from "./robotConfigurationRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerLinearStockRoutes } from "./linearStockRoutes";
 import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
@@ -1650,6 +1651,7 @@ export async function registerRoutes(
     });
 
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
+  registerRobotConfigurationRoutes(app, requireApiSessionIfEnabled);
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);

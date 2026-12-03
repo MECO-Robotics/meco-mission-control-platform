@@ -203,6 +203,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
 
+### Fitted hardware captures
+
+GET `/api/robot-configurations/:subsystemId` returns current installed components, eligible test evidence and signed historical captures. A season roster member can POST a capture for the practice or competition robot using the displayed catalog digest and selected test digests. Copying a capture preserves its fitted references and allows explicitly adding newly installed components. The server rejects stale evidence and identifies retries by actor, operation ID and command contents.
+
 ### Robot fault investigations
 
 Read or append cases under `/api/robot-faults/:subsystemId`. An active robot-season roster member signs each entry. An observed symptom records the match or bench session, source reference and time or offset. A component selection retains its label at the time of observation. Interventions record work performed. Follow-up observations distinguish recurrence, failure to reproduce and inconclusive evidence. Closing a case requires a check that did not reproduce the symptom. A subsequent recurrence reopens the same case. A stable operation ID and the previous entry ID protect against duplicate or stale sign-offs.
