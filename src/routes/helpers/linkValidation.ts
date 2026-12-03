@@ -10,9 +10,7 @@ import {
   getTasks,
   getSnapshot,
 } from "../../data/store";
-import { uniqueIds } from "../../domain/ids";
 import { isActiveInSeason } from "../../domain/seasonMembership";
-import { partInstanceMechanismId, partInstanceSubsystemId } from "../../domain/partInstanceLocation";
 import type { PartInstance, PurchaseItem } from "../../domain/types";
 
 function taskParticipantLinksError(taskId: string, participantIds: readonly string[]) {
