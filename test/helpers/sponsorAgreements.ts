@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { getSnapshot, readSponsorDesk, updateSponsorDesk } from "../../src/data/store";
-import { canSignSponsorAgreement, type SponsorAgreement } from "../../src/domain/sponsorAgreement";
+import { canSignSponsorAgreement, sponsorDesk, type SponsorAgreement } from "../../src/domain/sponsorAgreement";
 
 const project = "project-outreach-2026";
 const id = () => "local-" + randomUUID().replaceAll("-", "");
@@ -43,4 +43,16 @@ export function confirmSponsorRenewal() {
   assert.equal(original.history[4].command.kind, "accept");
   assert.equal(original.history[5].signer.id, successor.period.lead.id);
   assert.equal(original.history[5].command.kind, "complete");
+  const state = getSnapshot();
+  const source = state.projects.find(row => row.id === project)!;
+  const nextProject = { ...source, id: "next-outreach", seasonId: "next-season" };
+  const newLead = { ...state.members[0], id: "spring-lead", seasonId: nextProject.seasonId, activeSeasonIds: [] };
+  const prior = { ...original, history: original.history.map(entry => entry.command.kind === "renew"
+    ? { ...entry, command: { ...entry.command, projectId: nextProject.id } } : entry) };
+  const next = { ...successor, period: { ...successor.period, projectId: nextProject.id } };
+  const nextState = { ...state, projects: [...state.projects, nextProject], members: [...state.members, newLead], sponsorAgreements: [prior, next] };
+  assert.throws(() => sponsorDesk(nextState, project, newLead.id), /membership/);
+  const [term] = sponsorDesk(nextState, nextProject.id, newLead.id).records;
+  assert.equal(term.predecessor?.commitments.find(row => row.title === "Robot demonstration")?.evidence, "School demo attendance sheet");
+  assert.deepEqual(term.predecessor?.history, prior.history);
 }

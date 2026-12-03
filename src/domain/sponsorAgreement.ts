@@ -57,10 +57,17 @@ export function sponsorDesk(state: PlatformSnapshot, projectId: string, actorId:
   const destinations = state.projects.filter(p => p.teamId === project.teamId && p.projectType !== "robot" &&
     (p.id === projectId || (p.seasonId !== project.seasonId && isActiveInSeason(member, p.seasonId) &&
       (state.seasons.find(s => s.id === p.seasonId)?.startDate ?? "") > (state.seasons.find(s => s.id === project.seasonId)?.startDate ?? ""))));
+  const agreements = state.sponsorAgreements ?? [];
+  const summarize = (record: SponsorAgreement) => ({ ...record, ...sponsorState(record) });
   return {
     actor: member.id,
     targets: destinations.map(p => ({ id: p.id, name: p.name, leads: state.members.filter(m => canSignSponsorAgreement(m.role) && isActiveInSeason(m, p.seasonId)).map(identity) })),
-    records: (state.sponsorAgreements ?? []).filter(record => record.period.projectId === projectId).map(record => ({ ...record, ...sponsorState(record) })),
+    records: agreements.filter(record => record.period.projectId === projectId).map(record => {
+      const previous = record.period.previous;
+      const prior = previous && agreements.find(row => row.id === previous.id && row.period.projectId === previous.projectId &&
+        row.history.some(entry => entry.command.kind === "renew" && entry.command.nextId === record.id && entry.command.projectId === projectId));
+      return { ...summarize(record), ...(prior && { predecessor: summarize(prior) }) };
+    }),
   };
 }
 export function applySponsorCommand(state: PlatformSnapshot, projectId: string, request: Request, actorId: string, mentor: boolean): SponsorAgreement[] {
