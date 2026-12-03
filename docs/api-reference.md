@@ -168,6 +168,12 @@ Retention policy:
 
 Workflow endpoints return `403` for insufficient role, `404` for a missing item, and `409` for a non-adjacent or otherwise invalid transition.
 
+### Physical inventory reconciliation
+
+`GET /api/materials/:materialId/counts` returns the current location, unit, movement and observation anchors, signed history and caller permissions. A roster-linked student, lead, mentor or admin submits the physical shelf quantity and optional note with those anchors to `POST /api/materials/:materialId/counts`. Retrying the same observation as its author returns its record. A new movement or observation requires a fresh count.
+
+A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:countId/approve`. Approval atomically records the reviewer and posts the absolute shelf quantity as a physical-count ledger entry. Previously unknown stock can therefore be established by an observed count. Prior movements, observations and subsequent receipts remain in history.
+
 ## Team And Robot Structure
 
 - `GET /api/responsible-groups`: list canonical team groups.
@@ -251,6 +257,16 @@ Dependencies are stored as typed TaskDependency records. Unresolved problems are
 
 QA/test evidence records the applicable part-definition revision. Historical evidence remains stored; evidence without a matching revision cannot verify current readiness. Reviewed QA and the latest result for each test title are considered; failures from different tests remain independent. Generated corrective tasks and risks retain report/finding links. Milestones require meaningful required verification criteria; automatic project `in_scope` markers remain scope metadata and do not establish readiness.
 
+### Pit equipment loans
+
+GET `/api/pit-loans` lists equipment issued to other teams, including partial
+returns and donations. POST to the same endpoint with an operation ID, material
+ID, positive whole quantity, team number, disposition (loan or donation), and
+nullable return date. POST `/api/pit-loans/:loanId/returns` with a new operation
+ID and quantity for a partial or full return. Issue and return each publish the
+stock movement and loan record in one snapshot commit. Retrying the same
+operation with identical quantities returns the existing result.
+
 ### Event packing manifests
 
 Competition, practice and demo milestones have an on-demand manifest. Internal
@@ -264,6 +280,18 @@ their identities until the crew explicitly corrects their counts to zero.
 Deleting the milestone deletes its manifest. Existing snapshots acquire this
 optional collection on the first write.
 
+## Machine qualifications and supervised manufacturing
+
+GET or POST `/api/members/:id/machine-qualifications` to read history or record a demonstration. Every write supplies the machine’s Tools record ID, level, observed evidence, previous sign-off ID (null on the first entry) and retry operation ID. The authenticated mentor/admin reviewer must be roster-linked and distinct from the subject. Historical records capture the participants' names and identifiers.
+
+GET or POST `/api/tasks/:id/machine-pairing` to review or record an in-house task pairing. Supply the machine, assigned operator, optional qualified supervisor, sign-off IDs, previous pairing ID and retry operation ID. The current pairing reports a review issue if its sign-offs or participants change. Previous decisions remain available. Reads require internal access; signatures require an identified reviewer.
+
+## Manufacturing batch traveler
+
+`GET /api/tasks/:taskId/traveler` returns the ordered station balances, finished and scrapped counts, movement history, and the current actor's start/move permissions. An unstarted task returns a null item.
+
+`POST /api/tasks/:taskId/traveler` accepts a start command with quantity, ordered station names in stages, and operationId. The quantity must match the saved in-house manufacturing task. A move command carries operationId, version (number of previously recorded moves), zero-based stage, source (waiting or rework), three whole-piece counts (advance, rework and scrap), and note. Supervisors may start a batch. Supervisors and assigned operators may record moves. A split is atomic. The final station advances to finished. Holding or scrapping requires a note. Identical command retries return the current result. Conflicting retries, stale versions and unavailable quantities return 409.
+
 ### Match turnaround
 
 Robot competition milestones expose `GET /api/milestones/:milestoneId/turnaround`
@@ -274,3 +302,7 @@ also name the expected previous signature. The assigned crew member records the
 repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
+
+## Robot battery fleet
+
+GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.

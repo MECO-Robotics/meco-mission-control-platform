@@ -59,6 +59,18 @@ test("default development platform stores acknowledge only durable commits and s
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const robot = db.projects.find(row => row.id === "project-robot-2026");
+        const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
+        store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
+        store.recordBattery(robot, charge, student, false);
+        const use = {kind:"checkout", packId:"pack-A", previousId:"charge-A", operationId:"use-A", robot:"Competition"};
+        store.recordBattery(robot, use, student, false);
+        store.recordBattery(robot, use, student, false);
+        const {throws} = await import("node:assert/strict");
+        throws(() => store.recordBattery(robot, {...use, robot:"Practice", operationId:"race"}, repairer, false), /changed/);
+        store.recordBattery(robot, {kind:"return", packId:"pack-A", previousId:"use-A", operationId:"return-A"}, student, false);
+        store.recordBattery(robot, {kind:"hold", packId:"pack-A", previousId:"return-A", operationId:"hold-A", note:"Case damage reported"}, student, false);
+        store.recordBattery(robot, {...charge, previousId:"hold-A", operationId:"recharge-A"}, student, false);
         await tx.commit(); tx.release();
         if (store.getSnapshot().tasks[0].title !== "Development durable command") throw new Error("Committed state was not published");
         process.exit(0);
@@ -74,6 +86,15 @@ test("default development platform stores acknowledge only durable commits and s
       const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);
       const tx = await store.acquireSnapshotMutation(); tx.enter();
       try {
+        const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
+        const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const pack = store.getSnapshot().batteryPacks[0];
+        equal(pack.history.length, 6);
+        assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
+        const clearance = {kind:"clear", packId:pack.id, previousId:"recharge-A", operationId:"clear-A", note:"Mentor reviewed reported damage"};
+        assertThrows(() => store.recordBattery(robot, clearance, student, false), /mentor/);
+        store.recordBattery(robot, clearance, repairer, true);
+        store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"clear-A", operationId:"practice-use", robot:"Practice"}, student, false);
         const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
         const {throws} = await import("node:assert/strict");
         throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
@@ -205,6 +226,10 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const mentor = snapshot.members.find(member => member.role === "mentor");
         const session = await new MobileSessionService(mobileSessionStore).create({ accountId: mentor.id, authProvider: "email", email: mentor.email, name: mentor.name, picture: null, hostedDomain: "mecorobotics.org", role: "mentor", taskSubteamIds: [] }, "shared-owner-test", "Tests");
         const headers = { authorization: "Bearer " + session.token };
+        const student = snapshot.members.find(member => member.role === "student");
+        const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
+        await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
         const patch = async (app, id, payload) => {
           const response = await app.inject({ method: "PATCH", url: "/api/tasks/" + id, headers, payload });
@@ -218,6 +243,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const pairing = await import("./test/helpers/machinePairingHandoff.ts");
+        await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
         const fs = await import("node:fs");
         fs.writeFileSync(${JSON.stringify(join(directory, "result.json"))}, JSON.stringify([a.id,b.id]));
       } finally { await first.close(); await second.close(); }
@@ -226,6 +253,11 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
+      const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
+      if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
+      const replay = owner.run(() => store.recordBatchMovement("manufacture-guard-cnc", { kind: "move", version: 0, stage: 0, source: "waiting", advance: 2, rework: 1, scrap: 1, note: "Burr and bent blank", operationId: "shift-1" }, null));
+      if (replay.finished !== 3 || replay.scrapped !== 1 || replay.history.length !== 3) throw new Error("Restart lost or duplicated the manufacturing handoff.");
       const saved = owner.run(() => store.getSnapshot().tasks.filter(task => ${JSON.stringify(taskIds)}.includes(task.id)));
       if (JSON.stringify(saved.map(task => task.title)) !== JSON.stringify(["Sequential first app", "Sequential second app"]) || JSON.stringify(saved.map(task => task.summary)) !== JSON.stringify(["Concurrent first app", "Concurrent second app"])) throw new Error("Concurrent dev writes were not recovered");
     `, "development");

@@ -596,8 +596,13 @@
               "opening-balance",
               "receipt",
               "consumption",
-              "adjustment"
+              "adjustment",
+              "physical-count"
             ]
+          },
+          "countedQuantity": {
+            "type": "number",
+            "minimum": 0
           },
           "quantityDelta": {
             "type": [

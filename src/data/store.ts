@@ -1,6 +1,12 @@
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
+import { isDeepStrictEqual } from "node:util";
+import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
+import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
+import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
+import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
+import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
@@ -28,6 +34,7 @@ import type {
   MilestoneRequirement,
   Milestone,
   Material,
+  MaterialTransaction,
   Mechanism,
   ManufacturingProcessRecord,
   Member,
@@ -2214,6 +2221,7 @@ export function archiveManufacturingProcess(processId: string) {
 
 export function createMaterial(input: MaterialInput) {
   const materialIds = new Set(currentSnapshot.materials.map((material) => material.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) materialIds.add(record.machineId);
   const material: Material = {
     id: uniqueId(toSlug(input.name) || "material", materialIds),
     name: input.name,
@@ -2246,6 +2254,10 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
   const previousMaterial = currentSnapshot.materials.find((material) => material.id === materialId);
   if (!previousMaterial) {
     return null;
+  }
+
+  if (input.unit && input.unit !== previousMaterial.unit && currentSnapshot.physicalCounts?.some(row => row.materialId === materialId && row.approval)) {
+    throw Object.assign(new Error("This material has reconciled stock in its recorded unit."), { statusCode: 409 });
   }
 
   const updatedMaterial: Material = {
@@ -2308,6 +2320,100 @@ export function createMaterialTransaction(
   return { material: findMaterial(materialId), transaction, replayed: false as const };
 }
 
+export function materialCountSheet(materialId: string) {
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
+  const history = (currentSnapshot.physicalCounts ?? []).filter(row => row.materialId === materialId);
+  const movement = currentSnapshot.materialTransactions.filter(row => row.materialId === materialId).at(-1);
+  return { material, previousMovementId: movement?.id ?? null, previousCountId: history.at(-1)?.id ?? null, history };
+}
+
+export function observeMaterialCount(materialId: string, observation: CountObservation, counterId: string) {
+  const sheet = materialCountSheet(materialId);
+  const all = currentSnapshot.physicalCounts ?? [];
+  const previous = all.find(row => row.id === observation.operationId);
+  if (previous) {
+    if (previous.materialId === materialId && previous.counterId === counterId && isDeepStrictEqual(previous.observation, observation)) return previous;
+    throw Object.assign(new Error("Count operation ID already used."), { statusCode: 409 });
+  }
+  if (sheet.previousMovementId !== observation.previousMovementId || sheet.previousCountId !== observation.previousCountId ||
+      sheet.material.unit !== observation.unit || sheet.material.location !== observation.location) {
+    throw Object.assign(new Error("Stock, location or another count changed. Reload and recount before submitting."), { statusCode: 409 });
+  }
+  const row: PhysicalCount = { id: observation.operationId, materialId, observation, counterId, observedAt: new Date().toISOString(),
+    expectedQuantity: sheet.material.onHandQuantity, approval: null };
+  replaceCurrentSnapshot({ ...currentSnapshot, physicalCounts: [...all, row] });
+  return row;
+}
+
+export function approveMaterialCount(materialId: string, countId: string, reviewerId: string) {
+  const sheet = materialCountSheet(materialId);
+  const row = sheet.history.find(count => count.id === countId);
+  if (!row) throw Object.assign(new Error("Count not found."), { statusCode: 404 });
+  if (row.approval) return row;
+  const obs = row.observation;
+  if (row.id !== sheet.previousCountId || obs.previousMovementId !== sheet.previousMovementId ||
+      sheet.material.location !== obs.location || sheet.material.unit !== obs.unit) {
+    throw Object.assign(new Error("The observed count is stale. Record a fresh count."), { statusCode: 409 });
+  }
+  const recordedAt = new Date().toISOString();
+  const approval = { at: recordedAt, reviewerId };
+  const saved = { ...row, approval };
+  const transaction: MaterialTransaction = {
+    id: uniqueId("material-count-" + countId, new Set(currentSnapshot.materialTransactions.map(t => t.id))),
+    operationId: uniqueId("count-" + countId, new Set(currentSnapshot.materialTransactions.filter(t => t.materialId === materialId).map(t => t.operationId))),
+    movementType: "physical-count", materialId, countedQuantity: obs.countedQuantity,
+    quantityDelta: null, recordedAt, actorMemberId: reviewerId, reason: obs.note || "Physical count verified",
+  };
+  publishAuditedSnapshot({ ...currentSnapshot, materialTransactions: [...currentSnapshot.materialTransactions, transaction],
+    physicalCounts: (currentSnapshot.physicalCounts ?? []).map(count => count.id === countId ? saved : count),
+    materials: currentSnapshot.materials.map(item => item.id === materialId ? { ...item, onHandQuantity: obs.countedQuantity } : item),
+  }, { operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: sheet.material.name, actorMemberId: reviewerId });
+  return saved;
+}
+
+export function getPitLoans() {
+  return currentSnapshot.pitLoans ?? [];
+}
+
+export function postPitLoan(input: IssueEquipment | ReceiveEquipment, loanId: string | null, actor: AuditMutationContext) {
+  const rows = getPitLoans();
+  const existing = rows.find(row => row.id === (loanId ?? input.operationId));
+  const received = "materialId" in input ? null : existing?.returns.find(row => row.id === input.operationId);
+  const returning = !("materialId" in input);
+  if (returning && !existing) throw Object.assign(new Error("Loan not found."), { statusCode: 404 });
+  if (existing && !returning && existing.materialId === input.materialId && existing.team === input.team &&
+      existing.disposition === input.disposition && existing.quantity === input.quantity && existing.due === input.due) return existing;
+  if (received && received.quantity === input.quantity) return existing!;
+  if (rows.some(row => row.id === input.operationId || row.returns.some(r => r.id === input.operationId))) {
+    throw Object.assign(new Error("Operation ID already used for a different transaction."), { statusCode: 409 });
+  }
+  const materialId = "materialId" in input ? input.materialId : existing!.materialId;
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Inventory item not found."), { statusCode: 404 });
+  if ((!returning && input.disposition === "donation" && material.category === "tool") ||
+      (returning && (existing!.disposition !== "loan" || existing!.quantity - existing!.returns.reduce((sum, entry) => sum + entry.quantity, 0) < input.quantity))) {
+    throw Object.assign(new Error("This quantity or disposition is unavailable."), { statusCode: 409 });
+  }
+  const at = new Date().toISOString();
+  const actorMemberId = actor.actorMemberId ?? null;
+  const row: PitLoan = "materialId" in input ? {
+    id: input.operationId, materialId, team: input.team, disposition: input.disposition,
+    quantity: input.quantity, due: input.due, issuedAt: at, actorMemberId, returns: [],
+  } : { ...existing!, returns: [...existing!.returns, { id: input.operationId, quantity: input.quantity, at, actorMemberId }] };
+  const move = planManualMovement(material, currentSnapshot.materialTransactions, {
+    operationId: input.operationId, movementType: "adjustment", adjustmentDirection: returning ? "increase" : "decrease",
+    quantity: input.quantity, reason: (returning ? "Return from" : row.disposition === "loan" ? "Loan to" : "Donation to") + " team " + row.team,
+  }, { referencesExist: true, actorMemberId, recordedAt: at });
+  if ("error" in move || move.replayed) throw Object.assign(new Error("error" in move ? move.error : "Stock operation already used."), { statusCode: 409 });
+  publishAuditedSnapshot({
+    ...currentSnapshot, materials: currentSnapshot.materials.map(item => item.id === materialId ? move.material : item),
+    materialTransactions: [...currentSnapshot.materialTransactions, move.transaction],
+    pitLoans: existing ? rows.map(item => item.id === row.id ? row : item) : [...rows, row],
+  }, { operation: "create", entityType: "material-transaction", entityId: move.transaction.id, entityLabel: material.name, actorMemberId });
+  return row;
+}
+
 export function removeMaterial(materialId: string) {
   const material = currentSnapshot.materials.find(
     (candidate) => candidate.id === materialId,
@@ -2317,6 +2423,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.physicalCounts?.some(count => count.materialId === materialId) ||
     currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
     currentSnapshot.purchaseItems.some((item) => item.materialId === materialId) ||
     currentSnapshot.partDefinitions.some((part) => part.materialId === materialId) ||
@@ -4155,6 +4262,18 @@ export function saveAwardPacket(projectId: string, input: Parameters<typeof free
   return outreachRegister(currentSnapshot, projectId);
 }
 
+export function batteryEvents(project: { id: string; seasonId: string }) {
+  return currentSnapshot.milestones.filter(event => ["competition", "practice", "demo"].includes(event.type) &&
+    (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId))
+    .map(({ id, title, status }) => ({ id, title, active: status === "active" }));
+}
+
+export function recordBattery(project: { id: string; teamId: string; seasonId: string }, command: BatteryCommand, actor: { id: string; name: string }, canClear: boolean) {
+  const current = currentSnapshot.batteryPacks ?? [];
+  const next = recordPackCommand(current, project, command, actor, canClear, new Date().toISOString(), batteryEvents(project));
+  if (current !== next) replaceCurrentSnapshot({ ...currentSnapshot, batteryPacks: next });
+}
+
 export function getMatchTurnaround(id: string): Turnaround {
   return currentSnapshot.matchTurnarounds?.find(row => row.id === id) ?? { id, rounds: [] };
 }
@@ -4571,6 +4690,60 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   }
 }
 
+export function recordMachineQualification(memberId: string, input: Pick<Qualification, "operationId" | "previousId" | "machineId" | "level" | "evidence">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machineQualifications ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.memberId === memberId && prior.machineId === input.machineId && prior.level === input.level && prior.evidence === input.evidence && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different sign-off."), { statusCode: 409 });
+  }
+  const member = snapshot.members.find(row => row.id === memberId);
+  const machine = snapshot.materials.find(row => row.category === "tool" && row.id === input.machineId);
+  if (!member || !machine) throw Object.assign(new Error("Member or machine not found."), { statusCode: 404 });
+  if (member.id === actor.id) throw Object.assign(new Error("An independent reviewer must sign this demonstration."), { statusCode: 403 });
+  const previous = qualificationFor(snapshot, memberId, machine.id);
+  if ((previous?.id ?? null) !== input.previousId || input.level === "revoked" && (!previous || previous.level === "revoked")) {
+    throw Object.assign(new Error("Refresh this machine’s qualification history before recording the change."), { statusCode: 409 });
+  }
+  const record: Qualification = { ...input, id: randomUUID(), memberId, memberName: member.name, machineName: machine.name, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machineQualifications: [...history, record] });
+  return record;
+}
+
+export function recordMachinePairing(taskId: string, input: Pick<Pairing, "operationId" | "previousId" | "machineId" | "operatorId" | "supervisorId" | "operatorSignoff" | "supervisorSignoff">, actor: { id: string; name: string }) {
+  const snapshot = getSnapshot();
+  const history = currentSnapshot.machinePairings ?? [];
+  const prior = history.find(row => row.operationId === input.operationId);
+  if (prior) {
+    if (prior.actorId === actor.id && prior.taskId === taskId && prior.machineId === input.machineId && prior.operatorId === input.operatorId && prior.supervisorId === input.supervisorId && prior.operatorSignoff === input.operatorSignoff && prior.supervisorSignoff === input.supervisorSignoff && prior.previousId === input.previousId) return prior;
+    throw Object.assign(new Error("This operation was previously used for a different pairing."), { statusCode: 409 });
+  }
+  const previous = history.slice().reverse().find(row => row.taskId === taskId);
+  if ((previous?.id ?? null) !== input.previousId) throw Object.assign(new Error("The pairing changed. Refresh before recording a new one."), { statusCode: 409 });
+  const eligibility = assessPairing(snapshot, taskId, input);
+  if (eligibility.issue || !eligibility.operatorSignoff || !eligibility.operator || !eligibility.machine) throw Object.assign(new Error(eligibility.issue ?? "Operator isn't qualified."), { statusCode: 409 });
+  if (eligibility.operatorSignoff.id !== input.operatorSignoff || (eligibility.supervisorSignoff?.id ?? null) !== input.supervisorSignoff) {
+    throw Object.assign(new Error("A machine qualification changed. Refresh and review the participants again."), { statusCode: 409 });
+  }
+  const record: Pairing = { ...input, id: randomUUID(), taskId, machineName: eligibility.machine.name, operatorName: eligibility.operator.name, supervisorName: eligibility.supervisor?.name ?? null,
+    operatorSignoff: eligibility.operatorSignoff.id, supervisorSignoff: eligibility.supervisorSignoff?.id ?? null, actorId: actor.id, actorName: actor.name, recordedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, machinePairings: [...history, record] });
+  return record;
+}
+
+export function recordBatchMovement(taskId: string, command: Parameters<typeof applyTravelerCommand>[1], actor: string | null) {
+  const task = currentSnapshot.tasks.find(item => item.id === taskId);
+  if (!task?.manufacturingDetails || task.manufacturingDetails.fulfillmentSource !== "in-house") {
+    throw Object.assign(new Error("An in-house manufacturing task is required."), { statusCode: 409 });
+  }
+  const traveler = applyTravelerCommand(task.batchTraveler, command, actor, task.manufacturingDetails.quantity);
+  if (traveler !== task.batchTraveler) {
+    replaceCurrentSnapshot({ ...currentSnapshot, tasks: currentSnapshot.tasks.map(item => item.id === taskId ? { ...item, batchTraveler: traveler } : item) });
+  }
+  return { quantity: traveler.quantity, history: traveler.history, ...travelerBalances(traveler) };
+}
+
 export function updateTask(
   taskId: string,
   input: Partial<TaskInput>,
@@ -4598,6 +4771,14 @@ export function updateTask(
 
   assertTaskLinks(updatedTask, input.responsibleGroupId === undefined && currentTask.responsibleGroupId !== null);
 
+  if (currentTask.batchTraveler && (
+    updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== "in-house" ||
+    updatedTask.manufacturingDetails.quantity !== currentTask.batchTraveler.quantity ||
+    JSON.stringify(updatedTask.manufacturingDetails.part) !== JSON.stringify(currentTask.manufacturingDetails?.part) ||
+    updatedTask.manufacturingDetails.processId !== currentTask.manufacturingDetails?.processId
+  )) {
+    throw Object.assign(new Error("A running batch traveler fixes the project, part, process and batch quantity. Create a new task for a different batch."), { statusCode: 409 });
+  }
   const completionScopeChanged = taskCompletionScopeChanged(currentTask, updatedTask);
   if (completionScopeChanged) updatedTask = { ...updatedTask, completionScopeReviewOrder: currentQaReviewOrder() };
   if (updatedTask.status === "complete" && (currentTask.status !== "complete" || completionScopeChanged)) {
@@ -4885,6 +5066,11 @@ export function removePurchaseItem(
 
 export function createMember(input: MemberInput) {
   const memberIds = new Set(currentSnapshot.members.map((member) => member.id));
+  for (const record of currentSnapshot.machineQualifications ?? []) {
+    memberIds.add(record.memberId);
+    memberIds.add(record.actorId);
+  }
+  for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
   const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
@@ -5008,7 +5194,8 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
-  if (currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
+  if (currentSnapshot.physicalCounts?.some(row => row.counterId === memberId || row.approval?.reviewerId === memberId) ||
+      currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
     throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
   }
   const cancelledQaTaskIds = new Set(getQaRequests()
