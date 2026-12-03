@@ -51,6 +51,11 @@ test("default development platform stores acknowledge only durable commits and s
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        const evidence = { session: "Qualification 3", reference: "Driver Station 14h05 log", timeReference: "00:16.3" };
+        store.recordRobotFault("drive", {kind:"observe", operationId:"observed-fault", symptom:"Drive output dropped", componentId:null, evidence}, student);
+        store.recordRobotFault("drive", {kind:"intervene", operationId:"replaced-lead", caseId:"observed-fault", previousEntryId:"observed-fault", work:"Replaced connector", changedComponent:"Spare lead C"}, repairer);
+        store.recordRobotFault("drive", {kind:"check", operationId:"followup-test", caseId:"observed-fault", previousEntryId:"replaced-lead", outcome:"not-reproduced", observation:"Normal response under load", evidence:{...evidence,session:"Bench", reference:"Test video",timeReference:"00:12"}}, student);
+        store.recordRobotFault("drive", {kind:"close", operationId:"case-closure", caseId:"observed-fault", previousEntryId:"followup-test", decision:"Resume field trials"}, repairer);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
         const robot = db.projects.find(row => row.id === "project-robot-2026");
@@ -88,6 +93,14 @@ test("default development platform stores acknowledge only durable commits and s
       try {
         const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
         const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const record = store.robotFaultSheet("drive").cases[0];
+        equal(record.state, "closed");
+        const recurrence = {kind:"check", operationId:"next-recurrence", caseId:record.id, previousEntryId:"case-closure", outcome:"symptom-returned", observation:"Output dropped again", evidence:{session:"Qualification 7",reference:"DS log 17h21",timeReference:"00:49"}};
+        assertThrows(() => store.recordRobotFault("drive", {...recurrence,previousEntryId:"followup-test"}, student), /changed/);
+        store.recordRobotFault("drive", recurrence, student);
+        store.recordRobotFault("drive", recurrence, student);
+        equal(store.robotFaultSheet("drive").cases[0].state,"recurred");
+        equal(store.robotFaultSheet("drive").cases[0].entries.length,5);
         const pack = store.getSnapshot().batteryPacks[0];
         equal(pack.history.length, 6);
         assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
@@ -284,7 +297,9 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
       const released = owner.run(() => store.fabricationSheet("manufacture-tablet-bracket-cut"));
       if (released.history.length !== 6 || released.lots[0]?.accepted !== 2 || released.lots[1]?.allocated !== 5 || released.lots[1]?.rejected !== 1 || released.receipts[0]?.available !== 0) throw new Error("Lost external drawing packet or inspection history.");
-      const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
+      const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
+      if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
+      const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");
       const replay = owner.run(() => store.recordBatchMovement("manufacture-guard-cnc", { kind: "move", version: 0, stage: 0, source: "waiting", advance: 2, rework: 1, scrap: 1, note: "Burr and bent blank", operationId: "shift-1" }, null));
