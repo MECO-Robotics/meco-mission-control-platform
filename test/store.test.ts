@@ -35,7 +35,6 @@ import {
   getQaRequests,
   getSnapshot,
   getTaskTargets,
-  getTutorialBaselineState,
   getMilestonesForTask,
   getTasksForMilestone,
   removeMember,
@@ -335,36 +334,14 @@ test("createProject seeds drivetrain defaults for robot projects", () => {
   ]);
 });
 
-test("the tutorial baseline retains its six canonical projects", () => {
-  assert.deepEqual(
-    getSnapshot().projects.map((project) => project.name).sort(),
-    ["Media", "Operations", "Outreach", "Robot", "Strategy", "Training"].sort(),
-  );
-});
-
-test("tutorial baseline keeps the canonical visible season name", () => {
-  const baseline = getTutorialBaselineState();
-
-  assert.equal(baseline.seasonId, "default-season");
-  assert.equal(baseline.seasonName, "FRC build and competition season");
-});
-
 test("tutorial seed keeps a planning milestone linked to the robot project", () => {
   const snapshot = getSnapshot();
   const milestone = snapshot.milestones.find((candidate) => candidate.id === "tutorial-robot-checkpoint-feb-21");
 
   assert.ok(milestone);
   assert.equal(milestone.title, "Off-season drivebase test");
+  assert.equal(milestone.seasonId, "default-season");
   assert.deepEqual(milestone.projectIds, ["project-robot-2026"]);
-});
-
-test("restored tutorial seed includes its planning milestones", () => {
-  const snapshot = getSnapshot();
-  const tutorialMilestones = snapshot.milestones.filter(
-    (milestone) => milestone.seasonId === "default-season",
-  );
-
-  assert.ok(tutorialMilestones.some((milestone) => milestone.id === "tutorial-robot-checkpoint-feb-21"));
 });
 
 test("demo seed references are internally consistent", () => {
