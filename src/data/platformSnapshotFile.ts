@@ -1,5 +1,6 @@
 import { appointmentRecord } from "../domain/shopAppointment";
 import { faultRecord } from "../domain/robotFault";
+import { linearStockRecord } from "../domain/linearStock";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
 import { coverageRecord } from "../domain/scoutCoverage";
@@ -26,6 +27,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 const snapshotCollectionKeys = [
   "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "stockCuts",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
@@ -38,6 +40,7 @@ type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKey
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotFaults",
+  "stockCuts",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   batteryPacks: packRecord,
@@ -50,6 +53,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
   pitLoans: pitLoanRecord,
+  stockCuts: linearStockRecord,
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({

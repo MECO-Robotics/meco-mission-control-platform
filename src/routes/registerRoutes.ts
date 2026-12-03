@@ -1,4 +1,5 @@
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
+import { registerLinearStockRoutes } from "./linearStockRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
@@ -1647,6 +1648,7 @@ export async function registerRoutes(
     });
 
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
+  registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);

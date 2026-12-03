@@ -812,6 +812,7 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  stockCuts?: import("./linearStock").CutRecord[];
   physicalCounts?: import("./physicalCount").PhysicalCount[];
   pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
