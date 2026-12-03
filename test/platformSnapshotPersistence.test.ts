@@ -76,6 +76,8 @@ test("default development platform stores acknowledge only durable commits and s
         if (store.createMilestone(eventDraft).id === deletedId) throw new Error("A recreated event reused its deleted evidence identity");
         store.saveOutreachEvidence("project-outreach-2026", activity, { revision: 0, date: "2026-11-30", sourceId: outreach.sources[0].id, visits: 40, volunteers: 6 });
         store.saveAwardPacket("project-outreach-2026", { id: "local-" + "3".repeat(32), title: "Fall report", from: "2026-11-01", through: "2026-11-30", revisions: { [activity]: 1 } });
+        const sponsors = (await import("./test/helpers/sponsorAgreements.ts")).default;
+        sponsors.exerciseSponsorRenewal();
         const grantChecks = (await import("./test/helpers/grantApplications.ts")).default;
         grantChecks.exerciseGrantApplications("local-" + "3".repeat(32));
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
@@ -134,6 +136,8 @@ test("default development platform stores acknowledge only durable commits and s
     assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const sponsors = (await import("./test/helpers/sponsorAgreements.ts")).default;
+      sponsors.confirmSponsorRenewal();
       const outreach = store.readOutreachRegister("project-outreach-2026");
       const grantDesk = store.readGrantDesk("project-outreach-2026");
       if (grantDesk.grants.length !== 2 || !grantDesk.grants.some(g => g.entries.at(-1).command.kind === "report" && g.entries.at(-1).actorName)) throw new Error("Grant decisions, report or signer was lost after restart");
@@ -261,6 +265,30 @@ test("default development platform stores acknowledge only durable commits and s
         const remaining = selectionBoard(store.getSnapshot().allianceSelections,event.id);
         assertEqual(remaining.focus, "");
         assertEqual(remaining.roles.length, 1);
+        const startBrief={kind:"start",operationId:"brief-Q12",match:"Q12",alliance:"Red",teams:[42,9,1],positions:["Left","Center","Right"]};
+        const signBrief=(command,actor=repairer,lead=true)=>store.recordMatchBrief(event.id,command,actor,lead);
+        signBrief(startBrief);
+        const proposal={kind:"propose",briefId:"brief-Q12",previousId:"brief-Q12",operationId:"plan-42",team:42,start:0,opening:"Leave zone",role:"Score",contingency:"Defend"};
+        signBrief(proposal,student,false);
+        signBrief({...proposal,team:9,operationId:"plan-9",previousId:"plan-42",start:0});
+        signBrief({...proposal,team:1,operationId:"plan-1",previousId:"plan-9",start:2});
+        const confirmation={kind:"confirm",briefId:"brief-Q12",previousId:"plan-1",operationId:"yes-42",team:42,contact:"Driver",method:"Pit conversation"};
+        assertScoutThrows(()=>signBrief(confirmation),/distinct starts/);
+        signBrief({...proposal,team:9,operationId:"center-9",previousId:"plan-1",start:1});
+        signBrief({...confirmation,previousId:"center-9"},student,false);
+        signBrief({...confirmation,team:9,operationId:"yes-9",previousId:"yes-42"});
+        signBrief({...confirmation,team:1,operationId:"yes-1",previousId:"yes-9"});
+        const issue={kind:"issue",briefId:"brief-Q12",previousId:"yes-1",operationId:"queue-brief",queueNote:"Meet at the red gate"};
+        assertScoutThrows(()=>signBrief(issue,student,false),/drive lead/);
+        signBrief(issue);signBrief(issue);
+        signBrief({kind:"replace",briefId:"brief-Q12",previousId:"queue-brief",operationId:"replace-1",team:1,replacement:2,reason:"Field announced replacement"});
+        const {briefState}=(await import("./src/domain/matchBrief.ts")).default;
+        const brief=store.getSnapshot().matchBriefs[0];
+        assertEqual(briefState(brief).issuedId,null);
+        assertEqual(briefState(brief).confirmations.length,0);
+        assertEqual(briefState(brief).plans.length,2);
+        assertEqual(briefState(brief,"queue-brief").teams.join(","),"42,9,1");
+        assertEqual(briefState(brief,"queue-brief").confirmations.length,3);
         const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
         store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
         assertEqual(store.getSnapshot().scoutCoverage.at(-1).matches.join(","), "2");
