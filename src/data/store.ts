@@ -1,3 +1,4 @@
+import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
@@ -4038,6 +4039,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
+    throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
+  }
   assertCalendarInterval(input.startAt === undefined ? currentMilestone.startAt : input.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
   let updatedMilestone: Milestone | null = null;
   const desiredProjectIds = input.projectIds === undefined ? undefined : uniqueIds(input.projectIds);
@@ -4116,6 +4120,29 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function getPackingManifest(id: string): PackingManifest {
+  const milestone = currentSnapshot.milestones.find(row => row.id === id);
+  if (!milestone) {
+    throw Object.assign(new Error("Milestone not found."), { statusCode: 404 });
+  }
+  if (!isPackingMilestone(milestone.type)) throw Object.assign(new Error("Packing manifests require a competition, practice or demo."), { statusCode: 400 });
+  return currentSnapshot.packingManifests?.find(manifest => manifest.id === id) ?? { id, revision: 0, lines: [] };
+}
+
+export function savePackingManifest(id: string, input: Omit<PackingManifest, "id">) {
+  const current = getPackingManifest(id);
+  if (input.revision !== current.revision) {
+    if (current.revision === input.revision + 1 && JSON.stringify(current.lines) === JSON.stringify(input.lines)) return current;
+    throw Object.assign(new Error("Another team member updated this manifest. Reload the saved counts before editing."), { statusCode: 409 });
+  }
+  if (!preservesPackedItems(current.lines, input.lines)) {
+    throw Object.assign(new Error("Correct and save the packed counts before renaming, moving or removing a packed line."), { statusCode: 409 });
+  }
+  const saved = { id, revision: current.revision + 1, lines: input.lines };
+  replaceCurrentSnapshot({ ...currentSnapshot, packingManifests: [...(currentSnapshot.packingManifests ?? []).filter(row => row.id !== id), saved] });
+  return saved;
+}
+
 export function removeMilestone(milestoneId: string) {
   const milestone = currentSnapshot.milestones.find((candidate) => candidate.id === milestoneId);
   if (!milestone) {
@@ -4125,6 +4152,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),
     milestoneRequirements: (currentSnapshot.milestoneRequirements ?? []).filter(
       (requirement) => requirement.milestoneId !== milestoneId,
     ),
