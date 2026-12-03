@@ -4105,22 +4105,19 @@ export function createTestResult(input: TestResultInput) {
 }
 
 function captureTargetRevisions(targetRefs: readonly { kind: string; id: string }[]): Record<string, string> {
-  const instanceIds = new Set<string>();
-  const revisions: Record<string, string> = {};
+  const definitions = new Set<string>();
   for (const ref of targetRefs) {
-    if (ref.kind === "part-definition") {
-      const definition = currentSnapshot.partDefinitions.find((item) => item.id === ref.id);
-      if (definition) revisions[definition.id] = definition.revision;
+    if (ref.kind === "part-definition") definitions.add(ref.id);
+    if (ref.kind === "task") {
+      const part = currentSnapshot.tasks.find(item => item.id === ref.id)?.manufacturingDetails?.part;
+      if (part?.kind === "part-definition") definitions.add(part.partDefinitionId);
     }
-    if (ref.kind === "part-instance") instanceIds.add(ref.id);
   }
-  for (const id of captureInspectedPartInstanceIds(targetRefs)) instanceIds.add(id);
-  for (const instanceId of instanceIds) {
-    const instance = currentSnapshot.partInstances.find((item) => item.id === instanceId);
-    const definition = instance && currentSnapshot.partDefinitions.find((item) => item.id === instance.partDefinitionId);
-    if (definition) revisions[definition.id] = definition.revision;
+  const inspected = new Set(captureInspectedPartInstanceIds(targetRefs));
+  for (const instance of currentSnapshot.partInstances) {
+    if (inspected.has(instance.id)) definitions.add(instance.partDefinitionId);
   }
-  return revisions;
+  return Object.fromEntries(currentSnapshot.partDefinitions.filter(part => definitions.has(part.id)).map(part => [part.id, part.revision]));
 }
 
 export function createReport(input: ReportInput) {

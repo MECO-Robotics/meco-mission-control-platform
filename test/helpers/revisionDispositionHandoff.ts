@@ -5,7 +5,7 @@ import type { MobileSessionStore } from "../../src/auth/mobileSessionStoreTypes"
 import { getSnapshot } from "../../src/data/store";
 
 export async function verifyRevisionHandoff(first: FastifyInstance, second: FastifyInstance, headers: { authorization: string }, sessions: MobileSessionStore) {
-  const partId = "pd-swerve-encoder-bracket", taskId = "manufacture-tablet-bracket-cut";
+  const partId = "pd-swerve-encoder-bracket", taskId = "manufacture-frame-weldment";
   const task = getSnapshot().tasks.find(row => row.id === taskId)!;
   const worker = getSnapshot().members.find(row => row.id === "lucas")!;
   const token = await new MobileSessionService(sessions).create({ accountId: worker.id, authProvider: "email", email: worker.email, name: worker.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "revision-test", "Test");
@@ -20,8 +20,10 @@ export async function verifyRevisionHandoff(first: FastifyInstance, second: Fast
     manufacturingDetails: { ...task.manufacturingDetails!, part: {kind: "part-definition", partDefinitionId: partId} } } });
   assert.equal(taskEdit.statusCode, 200, taskEdit.body);
   const tested = await first.inject({method: "POST", url: "/api/test-results", headers, payload: {projectId: task.projectId,
-    targetRefs: [{kind:"task",id:taskId},{kind:"part-instance",id:"pi-swerve-encoder-bracket-front-left"}], title:"Bench fit before change", status:"pass"}});
+    targetRefs: [{kind:"task",id:taskId}], title:"Bench fit before change", status:"pass"}});
   assert.equal(tested.statusCode, 201, tested.body);
+  assert.equal(tested.json().item.targetRevisions[partId], getSnapshot().partDefinitions.find(part => part.id === partId)!.revision);
+  assert.deepEqual(tested.json().item.inspectedPartInstanceIds, []);
   const partUrl = "/api/part-definitions/" + partId;
   const update = await second.inject({ method: "PATCH", url: partUrl, headers, payload: { revision: "C-review" } });
   assert.equal(update.statusCode, 200, update.body);

@@ -3,22 +3,23 @@ import { z } from "zod";
 import type { PartDefinition, SnapshotView } from "./types";
 
 const key = z.string().trim().min(1).max(200);
+const reference = z.string().min(1);
 const note = z.string().trim().min(1).max(800);
-const base = z.object({ operationId: key, changeId: key, targetId: key, previousId: key.nullable() });
+const base = z.object({ operationId: key, changeId: key, targetId: reference, previousId: key.nullable() });
 export const dispositionCommand = z.discriminatedUnion("kind", [
-  base.extend({ kind: z.literal("decide"), decision: z.enum(["accept", "rework", "replace"]), ownerId: key.nullable(), rationale: note }).strict(),
+  base.extend({ kind: z.literal("decide"), decision: z.enum(["accept", "rework", "replace"]), ownerId: reference.nullable(), rationale: note }).strict(),
   base.extend({ kind: z.literal("complete"), evidence: note }).strict(),
   base.extend({ kind: z.literal("verify"), accepted: z.boolean(), evidence: note }).strict(),
 ]);
 export type DispositionCommand = z.infer<typeof dispositionCommand>;
 const target = z.object({
-  id: key, kind: z.enum(["instance", "job"]), label: z.string(), context: z.string(),
+  id: reference, kind: z.enum(["instance", "job"]), label: z.string(), context: z.string(),
   priorEvidence: z.array(z.object({ id: z.string(), kind: z.enum(["QA","Test"]), title: z.string(), result: z.string() }).strict()),
 }).strict();
 export const revisionRecord = z.object({
-  id: key, partId: key, partNumber: z.string(), fromRevision: z.string(), toRevision: z.string(), at: z.iso.datetime(),
+  id: key, partId: reference, partNumber: z.string(), fromRevision: z.string(), toRevision: z.string(), at: z.iso.datetime(),
   targets: z.array(target), history: z.array(z.object({
-    command: dispositionCommand, actorId: key, actorName: z.string(), at: z.iso.datetime(), ownerName: z.string().nullable(),
+    command: dispositionCommand, actorId: reference, actorName: z.string(), at: z.iso.datetime(), ownerName: z.string().nullable(),
   }).strict()),
 }).strict();
 export type RevisionChange = z.infer<typeof revisionRecord>;
@@ -54,7 +55,8 @@ export function dispositionState(history: Readonly<RevisionChange["history"]>, t
   const last = entries.at(-1);
   const decision = [...entries].reverse().find(row => row.command.kind === "decide");
   const command = last?.command;
-  const status = !command ? "decision needed" : command.kind === "decide" && command.decision === "accept" || command.kind === "verify" && command.accepted ? "closed" :
+  const closed = command?.kind === "decide" && command.decision === "accept" || command?.kind === "verify" && command.accepted;
+  const status = !command ? "decision needed" : closed ? "closed" :
     command.kind === "complete" ? "verification due" : "work assigned";
   return { status, previousId: command?.operationId ?? null, ownerId: decision?.command.kind === "decide" ? decision.command.ownerId : null };
 }
