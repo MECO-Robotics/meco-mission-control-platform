@@ -47,6 +47,12 @@ test("default development platform stores acknowledge only durable commits and s
         const tx = await store.acquireSnapshotMutation(); tx.enter();
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
+        const db = store.getSnapshot();
+        const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
+        const dom = (await import("./src/domain/matchTurnaround.ts")).default;
+        const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
+        store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
         await tx.commit(); tx.release();
         if (store.getSnapshot().tasks[0].title !== "Development durable command") throw new Error("Committed state was not published");
         process.exit(0);
@@ -55,6 +61,20 @@ test("default development platform stores acknowledge only durable commits and s
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
+      const dom = (await import("./src/domain/matchTurnaround.ts")).default;
+      const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);
+      const tx = await store.acquireSnapshotMutation(); tx.enter();
+      try {
+        const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
+        const {throws} = await import("node:assert/strict");
+        throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
+        store.recordTurnaround(event.id, {kind:"repair", operationId:"repair", matchId:"Q1", check:0, previousId:"fail", note:"Refastened strap"}, repairer.id);
+        throws(() => store.recordTurnaround(event.id, pass, student.id), /Resolve the open defect/);
+        store.recordTurnaround(event.id, {kind:"verify", operationId:"verify", matchId:"Q1", check:0, previousId:"repair", note:"Pull check passed"}, student.id);
+        store.recordTurnaround(event.id, pass, student.id);
+        await tx.commit();
+      } finally { tx.release(); }
       if (store.createPlatformStore().run(() => store.getSnapshot().tasks[0].title) !== "Development durable command") throw new Error("Development commit did not survive restart");
     `, "development");
   } finally {

@@ -269,3 +269,14 @@ optional collection on the first write.
 `GET /api/tasks/:taskId/traveler` returns the ordered station balances, finished and scrapped counts, movement history, and the current actor's start/move permissions. An unstarted task returns a null item.
 
 `POST /api/tasks/:taskId/traveler` accepts a start command with quantity, ordered station names in stages, and operationId. The quantity must match the saved in-house manufacturing task. A move command carries operationId, version (number of previously recorded moves), zero-based stage, source (waiting or rework), three whole-piece counts (advance, rework and scrap), and note. Supervisors may start a batch. Supervisors and assigned operators may record moves. A split is atomic. The final station advances to finished. Holding or scrapping requires a note. Identical command retries return the current result. Conflicting retries, stale versions and unavailable quantities return 409.
+
+### Match turnaround
+
+Robot competition milestones expose `GET /api/milestones/:milestoneId/turnaround`
+for inspection history, the current member and eligible season crew. POST to the
+same path to start a match checklist, sign a check, hand off a defect, record
+a repair or verify it. Every action carries a client operation ID. Check actions
+also name the expected previous signature. The assigned crew member records the
+repair, then a different signed-in crew member verifies it or returns it for
+more work. A fresh match starts with unsigned checks. All prior match history
+remains available until its milestone is deleted.

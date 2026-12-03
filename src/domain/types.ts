@@ -787,6 +787,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */

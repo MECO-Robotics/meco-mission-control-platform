@@ -1,3 +1,4 @@
+import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
@@ -4049,6 +4050,10 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  if (currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) &&
+    !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
+    throw Object.assign(new Error("A milestone with recorded match checks must remain a robot competition."), { statusCode: 409 });
+  }
   if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
   }
@@ -4130,6 +4135,20 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function getMatchTurnaround(id: string): Turnaround {
+  return currentSnapshot.matchTurnarounds?.find(row => row.id === id) ?? { id, rounds: [] };
+}
+
+export function recordTurnaround(id: string, command: Parameters<typeof applyTurnaround>[1], memberId: string) {
+  const crew = turnaroundCrew(getSnapshot(), id);
+  const actor = crew.find(row => row.id === memberId);
+  if (!actor) throw Object.assign(new Error("Sign in as an active crew member for this season."), { statusCode: 403 });
+  const current = getMatchTurnaround(id);
+  const saved = applyTurnaround(current, command, actor, crew, new Date().toISOString());
+  if (saved !== current) replaceCurrentSnapshot({ ...currentSnapshot, matchTurnarounds: [...(currentSnapshot.matchTurnarounds ?? []).filter(row => row.id !== id), saved] });
+  return saved;
+}
+
 export function getPackingManifest(id: string): PackingManifest {
   const milestone = currentSnapshot.milestones.find(row => row.id === id);
   if (!milestone) {
@@ -4162,6 +4181,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
     packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),
     milestoneRequirements: (currentSnapshot.milestoneRequirements ?? []).filter(
       (requirement) => requirement.milestoneId !== milestoneId,

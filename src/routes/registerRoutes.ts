@@ -1,3 +1,4 @@
+import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
 import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
@@ -1631,6 +1632,8 @@ export async function registerRoutes(
       if (!parsed) return reply;
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
+
+  registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {
