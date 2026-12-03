@@ -1,3 +1,4 @@
+import { registerStudentSuccessionRoutes } from "./studentSuccessionRoutes";
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
 import { registerLinearStockRoutes } from "./linearStockRoutes";
@@ -1653,6 +1654,7 @@ export async function registerRoutes(
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
+  registerStudentSuccessionRoutes(app, requireApiSessionIfEnabled);
   registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);

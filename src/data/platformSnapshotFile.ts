@@ -1,3 +1,4 @@
+import { successionRecord } from "../domain/studentSuccession";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
 import { appointmentRecord } from "../domain/shopAppointment";
 import { reviewRecord } from "../domain/observationReview";
@@ -37,6 +38,7 @@ const snapshotCollectionKeys = [
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "outreachEvidence", "awardPackets",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "studentHandoffs",
   "robotFaults",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
@@ -49,11 +51,13 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "observationReviews",
   "robotFaults",
   "stockCuts",
+  "studentHandoffs",
   "pitAssistance",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
   awardPackets: packetRow,
+  studentHandoffs: successionRecord,
   batteryPacks: packRecord,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,

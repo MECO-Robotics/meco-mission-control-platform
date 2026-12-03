@@ -131,6 +131,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Reports, QA, And Risks
 
 - `GET /api/reports`: list reports.
+- `GET/POST /api/student-handoffs/:seasonId` tracks recurring duties in the receiving season. The nominee signs a demonstration. A separate outgoing holder or season lead records the assessment. Transfer preserves the outstanding exception until its new holder or a lead records closure.
 - `POST /api/reports`: create a typed report (`qa`, `practice`, `competition`, or `review`) with project ownership and typed `targetRefs`. QA creation accepts `draft` or `submitted`; a QA `status: "reviewed"` request returns 400 with the required transition route. Use this endpoint for nonapproval evidence only.
 - `GET /api/report-findings`: list report findings.
 - `POST /api/report-findings`: create a report finding only from a mentor/admin reviewed QA report. The corrective task and optional QA risk must belong to that report and overlap its target scope.

@@ -1,3 +1,4 @@
+import { applySuccession, type SuccessionCommand } from "../domain/studentSuccession";
 import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
 import { applyReview, type ReviewCommand } from "../domain/observationReview";
@@ -4545,6 +4546,16 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
   }
   const saved = { id, revision: current.revision + 1, lines: input.lines };
   replaceCurrentSnapshot({ ...currentSnapshot, packingManifests: [...(currentSnapshot.packingManifests ?? []).filter(row => row.id !== id), saved] });
+  return saved;
+}
+
+export function recordStudentHandoff(seasonId: string, command: SuccessionCommand, actor: { id: string; name: string }, manager: boolean) {
+  const saved = applySuccession(getSnapshot(), seasonId, command, actor, manager);
+  const rows = currentSnapshot.studentHandoffs ?? [];
+  const prior = rows.find(row => row.id === saved.id);
+  if (!prior || prior.history.length !== saved.history.length) {
+    replaceCurrentSnapshot({ ...currentSnapshot, studentHandoffs: prior ? rows.map(row => row.id === saved.id ? saved : row) : [...rows,saved] });
+  }
   return saved;
 }
 
