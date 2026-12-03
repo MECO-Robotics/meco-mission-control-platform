@@ -217,10 +217,11 @@ export function applySuccession(
     if (!outgoing)
       return fail("Choose a responsibility holder from the source season.");
     const dutyKey = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
-    const previous = [...sheet.handoffs]
+    const previous = [...all]
       .reverse()
       .find(
         (h) =>
+          (h.seasonId===seasonId || h.seasonId===cmd.fromSeasonId || h.fromSeasonId===cmd.fromSeasonId) &&
           dutyKey(h.duty) === dutyKey(cmd.duty) && !successionState(h).canceled,
       );
     if (previous) {
@@ -229,9 +230,9 @@ export function applySuccession(
         return fail(
           "Finish or cancel the current nomination for this responsibility.",
         );
-      if (state.successor.id !== outgoing.id || cmd.fromSeasonId !== seasonId)
+      if (state.successor.id !== outgoing.id || cmd.fromSeasonId !== previous.seasonId)
         return fail(
-          "Start the next handoff from the duty’s current holder in this season.",
+          "Start the next handoff from the duty’s current holder and their receiving season.",
         );
       if (state.pendingException)
         return fail(

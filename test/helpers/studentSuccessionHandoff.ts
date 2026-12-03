@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
-import type { SuccessionCommand } from "../../src/domain/studentSuccession";
+import { getSnapshot } from "../../src/data/store";
+import { applySuccession, type SuccessionCommand } from "../../src/domain/studentSuccession";
 
 export async function verifyStudentSuccession(
   app: FastifyInstance,
@@ -121,5 +122,16 @@ export async function verifyStudentSuccession(
     studentHeaders,
     409,
   );
-  await sign(resolution, studentHeaders);
+  const closed=await sign(resolution, studentHeaders);
+  const original=getSnapshot();
+  const source=original.seasons.find(s=>s.id===mentor.seasonId)!;
+  const nextSeason={...source,id:"next-handoff-season",startDate:"2031-01-01"};
+  const nominee={...original.members.find(m=>m.role==="student")!,id:"next-student",seasonId:nextSeason.id};
+  const workspace={...original,seasons:[...original.seasons.map(s=>s.id===source.id?{...s,startDate:"2030-01-01"}:s),nextSeason],members:[...original.members,nominee],studentHandoffs:[saved.item]};
+  const carry={...plan,operationId:"next-season-transfer",successorId:nominee.id,exception:""};
+  const witness={id:mentor.id,name:"Witness"};
+  assert.throws(()=>applySuccession(workspace,nextSeason.id,carry,witness,true),/current holder/);
+  assert.throws(()=>applySuccession(workspace,nextSeason.id,{...carry,outgoingId:student.id},witness,true),/Resolve the carried exception/);
+  assert.equal(applySuccession({...workspace,studentHandoffs:[closed.item]},nextSeason.id,{...carry,outgoingId:student.id},witness,true).outgoing.id,student.id);
+
 }
