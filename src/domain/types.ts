@@ -461,6 +461,7 @@ export interface QaReport extends ReportBase {
 }
 
 export interface TeamReport extends ReportBase {
+  practiceComparison?: import("./practiceComparison").PracticeComparison;
   reportType: "practice" | "competition" | "review";
   result: string | null;
 }
@@ -785,6 +786,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  packingManifests?: import("./packingManifest").PackingManifest[];
   machineQualifications?: import("./machineQualification").Qualification[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
