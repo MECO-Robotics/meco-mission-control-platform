@@ -14,6 +14,10 @@ test("material inventory rejects direct edits and reconciles signed counts again
   assert.deepEqual(cut.allocation.map(row => row.predicted), [0, 0]);
   assert.equal(planCuts(bars, { job: "Crossrail", kerf: 0.1, parts: [{ label: "rail", length: 12, quantity: 1 }] }).unplaced.length, 1);
 
+  const constrained = planCuts([{ ...bars[0], length: 6 }, bars[1]], { job: "Intake rails", kerf: 1,
+    parts: [5, 4].map(length => ({ label: "rail", length, quantity: 1 })) }, 10);
+  assert.deepEqual(constrained.allocation.map(row => [row.piece.id, row.predicted]), [["right", 0]]);
+
   await withWorkflowAuthApp(async ({ app, resetLimits }) => {
     const student = await createWorkflowAuthHeaders("student");
     const mentor = await createWorkflowAuthHeaders("mentor");

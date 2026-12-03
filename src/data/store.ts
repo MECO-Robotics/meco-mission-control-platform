@@ -2392,8 +2392,9 @@ export function getLinearStock(materialId: string) {
   if (!supportsLinearStock(material.unit) || material.category === "tool") throw Object.assign(new Error("Choose material inventoried by length."), { statusCode: 400 });
   const history = (currentSnapshot.stockCuts ?? []).filter(row => row.materialId === materialId);
   const movement = currentSnapshot.materialTransactions.filter(entry => entry.materialId === materialId).at(-1);
-  return { material, available: eventSpareSheet(materialId).available, pieces: availablePieces(history), history, anchor: {
-    unit: material.unit, location: material.location, movementId: movement?.id ?? null, lastOperationId: history.at(-1)?.id ?? null,
+  const available = eventSpareSheet(materialId).available;
+  return { material, available, pieces: availablePieces(history), history, anchor: {
+    available, unit: material.unit, location: material.location, movementId: movement?.id ?? null, lastOperationId: history.at(-1)?.id ?? null,
   } };
 }
 
@@ -2406,7 +2407,7 @@ export function layoutLinearStock(materialId: string, anchor: CutCommand["anchor
   if (!isDeepStrictEqual(anchor, sheet.anchor)) cutConflict("Stock changed. Refresh the measured pieces and plan again.");
   const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
   if (sheet.material.onHandQuantity === null || tracked > sheet.material.onHandQuantity) cutConflict("Reconcile the marked pieces with the physical shelf balance before cutting.");
-  const layout = planCuts(sheet.pieces, list);
+  const layout = planCuts(sheet.pieces, list, sheet.available ?? 0);
   const plannedUse = Number(layout.allocation.reduce((sum, cut) => sum + cut.piece.length - cut.predicted, 0).toFixed(6));
   if (!layout.unplaced.length && (sheet.available === null || plannedUse > sheet.available)) cutConflict("The cut list would use stock reserved for an event. Reduce the list or release the hold before cutting.");
   return layout;
@@ -2433,7 +2434,7 @@ export function recordLinearStock(materialId: string, command: CutCommand, actor
       if (Number((tracked + command.length).toFixed(6)) > balance) cutConflict("Measured pieces exceed the shelf balance.");
       if (sheet.pieces.some(piece => piece.mark.toLowerCase() === command.mark.toLowerCase())) cutConflict("This mark already identifies a piece on the shelf.");
     } else {
-      const { allocation, unplaced } = planCuts(sheet.pieces, command.list);
+      const { allocation, unplaced } = layoutLinearStock(materialId, command.anchor, command.list);
       if (unplaced.length) cutConflict("Some parts do not fit the available individual lengths.");
       const measured = new Map(command.offcuts.map(piece => [piece.pieceId, piece.length]));
       if (measured.size !== allocation.length || measured.size !== command.offcuts.length) cutConflict("Enter one measured remainder per source piece.");

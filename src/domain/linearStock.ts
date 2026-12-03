@@ -7,7 +7,7 @@ export const lengthValue = z.number().nonnegative().max(1_000_000).refine(value 
 const positiveLength = lengthValue.refine(value => value > 0);
 const mark = z.string().trim().min(1).max(60);
 const key = z.string().regex(/^[a-zA-Z0-9_-]{8,100}$/);
-const anchor = z.object({ movementId: z.string().nullable(), lastOperationId: key.nullable(), unit: z.string(), location: z.string() }).strict();
+const anchor = z.object({ movementId: z.string().nullable(), lastOperationId: key.nullable(), available: z.number().nullable().optional(), unit: z.string(), location: z.string() }).strict();
 const base = z.object({ operationId: key, anchor }).strict();
 const cutList = z.object({
   job: z.string().trim().min(1).max(100), kerf: lengthValue,
@@ -50,7 +50,7 @@ export function availablePieces(history: readonly CutRecord[]) {
 }
 
 // Cutting a whole remnant to length requires no separation or kerf.
-export function planCuts(pieces: readonly Piece[], list: CutList) {
+export function planCuts(pieces: readonly Piece[], list: CutList, available = Infinity) {
   const parts = list.parts.flatMap(part => Array.from({ length: part.quantity }, () => ({ label: part.label, length: part.length })))
     .sort((a, b) => b.length - a.length);
   const kerf = ticks(list.kerf);
@@ -74,22 +74,25 @@ export function planCuts(pieces: readonly Piece[], list: CutList) {
       best.parts.push(part);
     }
   }
-  if (!unplaced.length) return { allocation: allocation(greedy), unplaced, searchLimited: false };
+  const budget = ticks(available);
+  const greedyUse = greedy.reduce((sum, bin) => sum + ticks(bin.piece.length) - bin.remaining, 0);
+  if (!unplaced.length && greedyUse <= budget) return { allocation: allocation(greedy), unplaced, searchLimited: false };
   // A bounded search recovers ordinary shop layouts where the tightest-fit choice strands a later part.
   const alternate = newBins();
   let remainingNodes = 25_000;
-  function place(index: number): boolean {
+  function place(index: number, used: number): boolean {
     if (index === parts.length) return true;
     if (--remainingNodes <= 0) return false;
     const part = parts[index], length = ticks(part.length);
     const tried = new Set<number>();
     for (const bin of fitting(alternate, length)) {
       const before = bin.remaining;
-      if (tried.has(before)) continue;
+      const nextUse = used + cost(bin, length);
+      if (nextUse > budget || tried.has(before)) continue;
       tried.add(before);
       bin.remaining -= cost(bin, length);
       bin.parts.push(part);
-      if (place(index + 1)) return true;
+      if (place(index + 1, nextUse)) return true;
       bin.parts.pop();
       bin.remaining = before;
       if (remainingNodes <= 0) break;
@@ -97,6 +100,6 @@ export function planCuts(pieces: readonly Piece[], list: CutList) {
     return false;
   }
   const smallList = parts.length <= 32 && alternate.length <= 24;
-  if (smallList && place(0)) return { allocation: allocation(alternate), unplaced: [], searchLimited: false };
+  if (smallList && place(0, 0)) return { allocation: allocation(alternate), unplaced: [], searchLimited: false };
   return { allocation: allocation(greedy), unplaced, searchLimited: !smallList || remainingNodes <= 0 };
 }
