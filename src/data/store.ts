@@ -1,3 +1,4 @@
+import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
@@ -4134,6 +4135,26 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function readOutreachRegister(projectId: string) {
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveOutreachEvidence(projectId: string, id: string, input: Parameters<typeof revisedEvidence>[3]) {
+  const row = revisedEvidence(currentSnapshot, projectId, id, input);
+  if (!currentSnapshot.outreachEvidence?.includes(row)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, outreachEvidence: [...(currentSnapshot.outreachEvidence ?? []).filter(item => item.id !== id), row] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveAwardPacket(projectId: string, input: Parameters<typeof freezePacket>[2]) {
+  const packet = freezePacket(currentSnapshot, projectId, input);
+  if (!currentSnapshot.awardPackets?.includes(packet)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, awardPackets: [...(currentSnapshot.awardPackets ?? []), packet] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
 export function getMatchTurnaround(id: string): Turnaround {
   return currentSnapshot.matchTurnarounds?.find(row => row.id === id) ?? { id, rounds: [] };
 }
@@ -4180,6 +4201,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    outreachEvidence: currentSnapshot.outreachEvidence?.filter(row => row.id !== milestoneId),
     matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
     packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),
     milestoneRequirements: (currentSnapshot.milestoneRequirements ?? []).filter(

@@ -1,3 +1,4 @@
+import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
@@ -1607,6 +1608,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerOutreachRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {

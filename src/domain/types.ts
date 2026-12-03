@@ -786,6 +786,8 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
+  awardPackets?: import("./outreachEvidence").AwardPacket[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   snapshotSchemaVersion: 3;
