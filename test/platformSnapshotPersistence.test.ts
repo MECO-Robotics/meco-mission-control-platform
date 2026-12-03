@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { checkOutreachSnapshotOwnership } from "./helpers/outreachEvidence";
 
 function runProductionStoreScript(snapshotPath: string, source: string, nodeEnv = "production", expectedStatus = 0) {
   const isolatedSource = `
@@ -36,6 +37,7 @@ function runProductionStoreScript(snapshotPath: string, source: string, nodeEnv 
 }
 
 test("default development platform stores acknowledge only durable commits and survive forced process exit", () => {
+  checkOutreachSnapshotOwnership();
   const directory = mkdtempSync(join(tmpdir(), "meco-development-durable-"));
   const snapshotPath = join(directory, "platform-snapshot.json");
   try {
@@ -48,6 +50,14 @@ test("default development platform stores acknowledge only durable commits and s
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
+        const outreach = store.readOutreachRegister("project-outreach-2026");
+        const activity = outreach.events[0].id;
+        const eventDraft = { ...db.milestones.find(item => item.id === activity), title: "Recreated showcase" };
+        const deletedId = store.createMilestone(eventDraft).id;
+        store.removeMilestone(deletedId);
+        if (store.createMilestone(eventDraft).id === deletedId) throw new Error("A recreated event reused its deleted evidence identity");
+        store.saveOutreachEvidence("project-outreach-2026", activity, { revision: 0, date: "2026-11-30", sourceId: outreach.sources[0].id, visits: 40, volunteers: 6 });
+        store.saveAwardPacket("project-outreach-2026", { id: "local-" + "3".repeat(32), title: "Fall report", from: "2026-11-01", through: "2026-11-30", revisions: { [activity]: 1 } });
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
@@ -86,6 +96,8 @@ test("default development platform stores acknowledge only durable commits and s
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
+      const outreach = store.readOutreachRegister("project-outreach-2026");
+      if (outreach.packets[0]?.evidence[0]?.visits !== 40 || outreach.evidence[0]?.volunteers !== 6) throw new Error("Award packet or live count was lost at restart");
       const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
       const dom = (await import("./src/domain/matchTurnaround.ts")).default;
       const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);

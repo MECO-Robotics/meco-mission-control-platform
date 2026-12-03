@@ -1,6 +1,8 @@
+import { evidenceRow, packetRow } from "../domain/outreachEvidence";
 import { appointmentRecord } from "../domain/shopAppointment";
 import { reviewRecord } from "../domain/observationReview";
 import { faultRecord } from "../domain/robotFault";
+import { linearStockRecord } from "../domain/linearStock";
 import { interviewRecord } from "../domain/pitInterview";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
@@ -26,11 +28,14 @@ import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchem
 export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
+  "observationReviews",
   "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "stockCuts",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
-  "observationReviews", "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "outreachEvidence", "awardPackets",
+  "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
   "robotFaults",
   "pitInterviews",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
@@ -39,12 +44,16 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
+  "outreachEvidence", "awardPackets",
   "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "observationReviews",
   "robotFaults",
+  "stockCuts",
   "pitInterviews",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
+  outreachEvidence: evidenceRow,
+  awardPackets: packetRow,
   batteryPacks: packRecord,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,
@@ -57,6 +66,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
   pitLoans: pitLoanRecord,
+  stockCuts: linearStockRecord,
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({

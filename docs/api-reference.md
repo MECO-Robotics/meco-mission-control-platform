@@ -307,6 +307,10 @@ repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
 
+### Linear stock cutting
+
+A material inventoried by length has a cut rack at `/api/materials/:materialId/cutting`. GET returns marked pieces, movement and rack anchors, and job history. A roster-linked shop member posts a measured mark, removes a mark with a reason, or records cuts and measured remainders. Registering or untracking a mark does not change the stock ledger. The `/layout` subroute accepts the rack anchor, job, part dimensions and kerf. Lengths are expressed in the material unit. A measured return longer than predicted requires an explanation and cannot exceed source length minus finished parts. Recording a job checks the anchors again and atomically debits just the consumed stock.
+
 ## Event spare reservations
 
 Read or change a stock material’s reservations at `/api/materials/:materialId/event-spares`. A roster-linked lead, mentor or administrator can reserve units for a competition, practice or demo through an inclusive UTC date. A reserve request supplies an operation ID, event ID, quantity and expiry. Use or release requests supply the reservation ID, quantity, last operation ID and a new operation ID. Repeating an identical acknowledged operation is safe. Recording use deducts physical inventory in the same write. Release and expiry free stock without adding a receipt. Ordinary stock withdrawals, donations and loans respect active holds. Physical counts can reveal a shortage requiring the affected leads to release or replace stock. The build planner reads current physical and held quantities at `/api/event-spares/stock`.
