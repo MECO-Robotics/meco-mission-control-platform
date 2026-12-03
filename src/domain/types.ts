@@ -792,6 +792,7 @@ export interface PlatformSnapshot {
   awardPackets?: import("./outreachEvidence").AwardPacket[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  matchBriefs?: import("./matchBrief").MatchBrief[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];

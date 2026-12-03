@@ -2,6 +2,10 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Match queue briefs
+
+The competition scouting match-briefs endpoint supports GET and POST. Lead signers set three-team lineups, reopen briefs or issue a queue card. Event crew record each proposed start, opening, role, fallback and named agreement. Each updated plan or replacement retires all current confirmations. Historical issued cards reproduce the signed state.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.
