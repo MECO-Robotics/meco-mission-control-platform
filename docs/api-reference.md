@@ -264,6 +264,12 @@ their identities until the crew explicitly corrects their counts to zero.
 Deleting the milestone deletes its manifest. Existing snapshots acquire this
 optional collection on the first write.
 
+## Manufacturing batch traveler
+
+`GET /api/tasks/:taskId/traveler` returns the ordered station balances, finished and scrapped counts, movement history, and the current actor's start/move permissions. An unstarted task returns a null item.
+
+`POST /api/tasks/:taskId/traveler` accepts a start command with quantity, ordered station names in stages, and operationId. The quantity must match the saved in-house manufacturing task. A move command carries operationId, version (number of previously recorded moves), zero-based stage, source (waiting or rework), three whole-piece counts (advance, rework and scrap), and note. Supervisors may start a batch. Supervisors and assigned operators may record moves. A split is atomic. The final station advances to finished. Holding or scrapping requires a note. Identical command retries return the current result. Conflicting retries, stale versions and unavailable quantities return 409.
+
 ### Match turnaround
 
 Robot competition milestones expose `GET /api/milestones/:milestoneId/turnaround`
