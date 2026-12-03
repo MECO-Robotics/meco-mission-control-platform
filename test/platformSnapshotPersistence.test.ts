@@ -199,6 +199,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         const headers = { authorization: "Bearer " + session.token };
         const student = snapshot.members.find(member => member.role === "student");
         const studentSession = await new MobileSessionService(mobileSessionStore).create({ accountId: student.id, authProvider: "email", email: student.email, name: student.name, picture: null, hostedDomain: "mecorobotics.org", role: "student", taskSubteamIds: [] }, "traveler-operator-test", "Tests");
+        const spares = await import("./test/helpers/eventSpareHandoff.ts");
+        await (spares.default ?? spares).verifyEventSpares(first, second, headers);
         const handoff = await import("./test/helpers/batchTravelerHandoff.ts");
         await (handoff.default ?? handoff).verifyBatchTravelerHandoff(first, second, headers, { authorization: "Bearer " + studentSession.token });
         const [a,b] = snapshot.tasks.slice(0, 2);
@@ -224,6 +226,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
+      if (spares.onHand !== 4 || spares.available !== 2 || spares.records[0]?.history.length !== 3) throw new Error("Lost event spare handoff.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.at(-1));
       const revocation = owner.run(() => store.getSnapshot().machineQualifications?.at(-1));
       if (pairing?.operatorId !== "lucas" || pairing?.supervisorId !== "riley" || revocation?.level !== "revoked" || revocation?.memberId !== "riley") throw new Error("Machine pairing and revocation were not recovered.");

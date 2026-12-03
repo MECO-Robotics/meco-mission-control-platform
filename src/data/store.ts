@@ -1,5 +1,7 @@
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
+import { isDeepStrictEqual } from "node:util";
+import { heldSpares, remainingSpare, type SpareCommand } from "../domain/eventSpares";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
 import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
@@ -2284,6 +2286,61 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
   return updatedMaterial;
 }
 
+export function eventSpareSheet(materialId: string) {
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
+  const today = new Date().toISOString().slice(0, 10);
+  const records = (currentSnapshot.eventSpares ?? []).filter(row => row.materialId === materialId);
+  const held = heldSpares(records, materialId, today);
+  return { records, today, held, onHand: material.onHandQuantity,
+    available: material.onHandQuantity === null ? null : Number(Math.max(0, material.onHandQuantity - held).toFixed(9)) };
+}
+
+export function changeEventSpares(materialId: string, command: SpareCommand, actor: { id: string; name: string }) {
+  const records = currentSnapshot.eventSpares ?? [];
+  const material = currentSnapshot.materials.find(row => row.id === materialId);
+  if (!material || material.category === "tool") throw Object.assign(new Error("Choose a stock material."), { statusCode: 404 });
+  const fail = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  const recordedAt = new Date().toISOString();
+  const today = recordedAt.slice(0, 10);
+  const previous = records.flatMap(row => row.history.map(entry => ({ row, entry }))).find(({ entry }) => entry.command.operationId === command.operationId);
+  if (previous) {
+    if (previous.row.materialId === materialId && previous.entry.actorId === actor.id && isDeepStrictEqual(previous.entry.command, command)) return;
+    fail("That spare operation was already used for a different change.");
+  }
+  const entry = { actorId: actor.id, actorName: actor.name, recordedAt, command };
+  if (command.kind === "reserve") {
+    const event = currentSnapshot.milestones.find(row => row.id === command.eventId && row.status !== "complete" && isPackingMilestone(row.type));
+    if (!event) throw Object.assign(new Error("Choose an existing competition, practice or demo."), { statusCode: 400 });
+    if (command.expiresOn < today) fail("Choose a release date today or later (UTC).");
+    const available = eventSpareSheet(materialId).available;
+    if (available === null || command.quantity > available) fail("There is insufficient unreserved stock. Refresh the material.");
+    replaceCurrentSnapshot({ ...currentSnapshot, eventSpares: [...records, { id: command.operationId, materialId, eventId: event.id, eventTitle: event.title, expiresOn: command.expiresOn, history: [entry] }] });
+    return;
+  }
+  const reservation = records.find(row => row.id === command.reservationId && row.materialId === materialId);
+  if (!reservation) throw Object.assign(new Error("Spare reservation not found."), { statusCode: 404 });
+  if (reservation.history.at(-1)?.command.operationId !== command.previousId || command.quantity > remainingSpare(reservation) || reservation.expiresOn < today) {
+    fail("This reservation changed, expired, or has insufficient units. Refresh the material.");
+  }
+  const nextRecords = records.map(row => row === reservation ? { ...row, history: [...row.history, entry] } : row);
+  if (command.kind === "release") {
+    replaceCurrentSnapshot({ ...currentSnapshot, eventSpares: nextRecords });
+    return;
+  }
+  if (material.onHandQuantity === null || material.onHandQuantity < heldSpares(records, materialId, today)) {
+    fail("The shelf cannot cover all event reservations. Review the affected events and release uncovered units first.");
+  }
+  const movement = planManualMovement(material, currentSnapshot.materialTransactions, {
+    operationId: "event-spare-" + command.operationId, movementType: "consumption", quantity: command.quantity,
+    reason: "Event spare used at " + reservation.eventTitle,
+  }, { referencesExist: true, recordedAt, actorMemberId: actor.id });
+  if ("error" in movement || movement.replayed) throw Object.assign(new Error("Insufficient physical stock or conflicting movement. Check the ledger."), { statusCode: 409 });
+  publishAuditedSnapshot({ ...currentSnapshot, eventSpares: nextRecords, materials: currentSnapshot.materials.map(row => row.id === materialId ? movement.material : row),
+    materialTransactions: [...currentSnapshot.materialTransactions, movement.transaction] },
+    { operation: "create", entityType: "material-transaction", entityId: movement.transaction.id, entityLabel: material.name, actorMemberId: actor.id });
+}
+
 export function getMaterialTransactions(materialId: string) {
   return currentSnapshot.materialTransactions.filter((transaction) => transaction.materialId === materialId).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 }
@@ -2301,6 +2358,8 @@ export function createMaterialTransaction(
     referencesExist, actorMemberId: auditContext.actorMemberId ?? null, recordedAt: new Date().toISOString(),
   });
   if ("error" in movement || movement.replayed) return movement;
+  if (movement.transaction.quantityDelta !== null && movement.transaction.quantityDelta < 0 &&
+      (movement.material.onHandQuantity ?? 0) < heldSpares(currentSnapshot.eventSpares ?? [], materialId, new Date().toISOString().slice(0, 10))) return { error: "reserved-stock" as const };
   const { transaction } = movement;
   replaceCurrentSnapshot({
     ...currentSnapshot,
@@ -2340,6 +2399,9 @@ export function postPitLoan(input: IssueEquipment | ReceiveEquipment, loanId: st
     id: input.operationId, materialId, team: input.team, disposition: input.disposition,
     quantity: input.quantity, due: input.due, issuedAt: at, actorMemberId, returns: [],
   } : { ...existing!, returns: [...existing!.returns, { id: input.operationId, quantity: input.quantity, at, actorMemberId }] };
+  if (!returning && input.quantity > (eventSpareSheet(materialId).available ?? 0)) {
+    throw Object.assign(new Error("Insufficient unreserved stock for this loan or donation."), { statusCode: 409 });
+  }
   const move = planManualMovement(material, currentSnapshot.materialTransactions, {
     operationId: input.operationId, movementType: "adjustment", adjustmentDirection: returning ? "increase" : "decrease",
     quantity: input.quantity, reason: (returning ? "Return from" : row.disposition === "loan" ? "Loan to" : "Donation to") + " team " + row.team,
@@ -2362,6 +2424,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.eventSpares?.some(row => row.materialId === materialId) ||
     currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
     currentSnapshot.purchaseItems.some((item) => item.materialId === materialId) ||
     currentSnapshot.partDefinitions.some((part) => part.materialId === materialId) ||
@@ -4218,6 +4281,9 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
 }
 
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.eventSpares?.some(row => row.eventId === milestoneId && row.expiresOn >= new Date().toISOString().slice(0, 10) && remainingSpare(row) > 0)) {
+    throw Object.assign(new Error("Release the event’s active spare reservations before deleting it."), { statusCode: 409 });
+  }
   const milestone = currentSnapshot.milestones.find((candidate) => candidate.id === milestoneId);
   if (!milestone) {
     return null;
