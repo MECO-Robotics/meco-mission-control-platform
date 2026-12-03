@@ -135,6 +135,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Reports, QA, And Risks
 
 - `GET /api/reports`: list reports.
+- `GET/POST /api/reports/:sourceId/drive-evidence` reads and signs aligned video and Driver Station log markers, drive decisions and later measured practice runs for submitted robot results. A signed decision freezes which practice reports already existed. A check preserves its measurement, setup, unit and report provenance.
 - `POST /api/reports`: create a typed report (`qa`, `practice`, `competition`, or `review`) with project ownership and typed `targetRefs`. QA creation accepts `draft` or `submitted`; a QA `status: "reviewed"` request returns 400 with the required transition route. Use this endpoint for nonapproval evidence only.
 - `GET /api/report-findings`: list report findings.
 - `POST /api/report-findings`: create a report finding only from a mentor/admin reviewed QA report. The corrective task and optional QA risk must belong to that report and overlap its target scope.
@@ -362,3 +363,9 @@ Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-vis
 ## External fabrication drawing releases
 
 `GET /api/tasks/:taskId/fabrication-releases` returns the drawing basis, remaining order quantity, purchase receipts available for inspection and signed release history. `POST` accepts `issue`, `acknowledge` and `inspect` commands with an operation ID and the preceding history ID. Issuing freezes the supplier, drawing links and SHA-256 digests, part revision, quantity, process, material and inspection requirements. A superseding issue records how many uninspected pieces the supplier may finish under the preceding drawing. The signed-in team member records the fabricator contact and communication reference. Inspections distinguish accepted and rejected pieces and consume confirmed receipt quantities for linked manufacturing service orders.
+
+## Part revision dispositions
+
+Changing a catalog definition’s revision captures the physical instances in circulation and active manufacturing jobs referencing that exact definition. The review records the previous catalog revision and the location at the time of the change. Prior QA and test evidence stays attached to its original revision. A catalog change alone does not establish which revision is installed.
+
+`GET /api/revision-dispositions/:id` lists affected items, signed history and actor permissions. `POST` takes a decision, work completion or independent verification for one item. A lead may accept the existing item by exception or assign rework or replacement with acceptance criteria. Assigned workers sign completion. A different lead or mentor accepts the work or returns it with evidence.

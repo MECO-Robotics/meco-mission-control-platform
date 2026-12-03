@@ -7,10 +7,12 @@ import { registerLinearStockRoutes } from "./linearStockRoutes";
 import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
+import { registerDriveEvidenceRoutes } from "./driveEvidenceRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerDispositionRoutes } from "./revisionDispositionRoutes";
 import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
@@ -432,6 +434,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerDispositionRoutes(app, requireApiSessionIfEnabled);
   registerFabricationReleaseRoutes(app, requireApiSessionIfEnabled);
   registerShopAppointmentRoutes(app, requireApiSessionIfEnabled);
   registerEventSpareRoutes(app, requireApiSessionIfEnabled);
@@ -1661,6 +1664,7 @@ export async function registerRoutes(
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
   registerLinearStockRoutes(app, requireApiSessionIfEnabled);
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
+  registerDriveEvidenceRoutes(app, requireApiSessionIfEnabled);
   registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);

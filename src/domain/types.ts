@@ -789,6 +789,7 @@ export interface SlackHomeResponse {
 
 export interface PlatformSnapshot {
   sponsorAgreements?: import("./sponsorAgreement").SponsorAgreement[];
+  revisionChanges?: import("./revisionDisposition").RevisionChange[];
   grantApplications?: import("./grantApplications").GrantApplication[];
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
@@ -834,6 +835,7 @@ export interface PlatformSnapshot {
   milestoneRequirements?: MilestoneRequirement[];
   taskDependencies: TaskDependency[];
   qaReports: QaReport[];
+  driveEvidenceReviews?: import("./driveEvidence").DriveReview[];
   teamReports: TeamReport[];
   qaRequests?: QaRequest[];
   testResults: TestResult[];

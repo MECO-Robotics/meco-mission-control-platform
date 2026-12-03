@@ -1,4 +1,5 @@
 import { sponsorRecord } from "../domain/sponsorAgreement";
+import { revisionRecord } from "../domain/revisionDisposition";
 import { grantRecord } from "../domain/grantApplications";
 import { releaseEntry } from "../domain/fabricationRelease";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
@@ -26,6 +27,7 @@ import { z } from "zod";
 import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
+import { driveReview } from "../domain/driveEvidence";
 import { assistanceRecord } from "../domain/pitAssistance";
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
 import type { PlatformSnapshot } from "../domain/types";
@@ -35,12 +37,13 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "observationReviews",
-  "fabricationReleases", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "stockCuts",
   "pitAssistance",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
+  "driveEvidenceReviews",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "sponsorAgreements",
   "grantApplications",
@@ -56,9 +59,10 @@ type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKey
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "sponsorAgreements",
+  "driveEvidenceReviews",
   "grantApplications",
   "outreachEvidence", "awardPackets",
-  "fabricationReleases", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotConfigurations",
   "observationReviews",
   "allianceSelections",
@@ -73,6 +77,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   sponsorAgreements: sponsorRecord,
   awardPackets: packetRow,
   batteryPacks: packRecord,
+  revisionChanges: revisionRecord,
   fabricationReleases: releaseEntry,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,
@@ -84,6 +89,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   scoutingSheets: scoutingSheetRecord,
   pitAssistance: assistanceRecord,
   matchTurnarounds: turnaroundRecord,
+  driveEvidenceReviews: driveReview,
   robotConfigurations: configurationRecord,
   physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
