@@ -1,3 +1,4 @@
+import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
@@ -4178,6 +4179,18 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   }
 
   return updatedMilestone;
+}
+
+export function batteryEvents(project: { id: string; seasonId: string }) {
+  return currentSnapshot.milestones.filter(event => ["competition", "practice", "demo"].includes(event.type) &&
+    (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId))
+    .map(({ id, title, status }) => ({ id, title, active: status === "active" }));
+}
+
+export function recordBattery(project: { id: string; teamId: string; seasonId: string }, command: BatteryCommand, actor: { id: string; name: string }, canClear: boolean) {
+  const current = currentSnapshot.batteryPacks ?? [];
+  const next = recordPackCommand(current, project, command, actor, canClear, new Date().toISOString(), batteryEvents(project));
+  if (current !== next) replaceCurrentSnapshot({ ...currentSnapshot, batteryPacks: next });
 }
 
 export function getMatchTurnaround(id: string): Turnaround {
