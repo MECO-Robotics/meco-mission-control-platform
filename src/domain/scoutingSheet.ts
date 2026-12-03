@@ -21,7 +21,7 @@ export type ScoutingSheet = z.infer<typeof scoutingSheetRecord>;
 export type ScoutImport = z.infer<typeof sheetImport>;
 export const sheetId = (token: string) => createHash("sha256").update(token).digest("hex");
 
-function matchKey(label: string) {
+export function matchKey(label: string) {
   return label.toLowerCase().trim().replace(/\s+/g, " ").replace(/^(?:qualification|qual|qm|q)\s*0*(\d+)(?=$|[^a-z0-9])/, "q$1");
 }
 

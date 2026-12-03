@@ -1,3 +1,4 @@
+import { applyReview, type ReviewCommand } from "../domain/observationReview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
@@ -4319,6 +4320,12 @@ export function recordBattery(project: { id: string; teamId: string; seasonId: s
   const current = currentSnapshot.batteryPacks ?? [];
   const next = recordPackCommand(current, project, command, actor, canClear, new Date().toISOString(), batteryEvents(project));
   if (current !== next) replaceCurrentSnapshot({ ...currentSnapshot, batteryPacks: next });
+}
+
+export function recordObservationReview(eventId: string, command: ReviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const current = currentSnapshot.observationReviews ?? [];
+  const next = applyReview(currentSnapshot.scoutingSheets ?? [], current, eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== current) replaceCurrentSnapshot({ ...currentSnapshot, observationReviews: next });
 }
 
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
