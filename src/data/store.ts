@@ -4720,6 +4720,9 @@ export function recordPitAssistance(eventId: string, command: AssistanceCommand,
 }
 
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length > 0)) {
+    throw Object.assign(new Error("This competition has signed match turnaround records."), { statusCode: 409 });
+  }
   if (currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId)) {
     throw Object.assign(new Error("This event has signed pit assistance records."), { statusCode: 409 });
   }

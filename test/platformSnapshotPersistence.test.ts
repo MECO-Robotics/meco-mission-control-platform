@@ -81,6 +81,9 @@ test("default development platform stores acknowledge only durable commits and s
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        const inspectionsOnly = store.createMilestone({ ...event, title: "Turnaround-only competition" });
+        store.recordTurnaround(inspectionsOnly.id, { kind: "start", operationId: "isolated-round", match: "Q1", checks: ["Battery retention"] }, student.id);
+        rejectPit(() => store.removeMilestone(inspectionsOnly.id), { statusCode: 409, message: /signed match turnaround/ });
         const evidence = { session: "Qualification 3", reference: "Driver Station 14h05 log", timeReference: "00:16.3" };
         store.recordRobotFault("drive", {kind:"observe", operationId:"observed-fault", symptom:"Drive output dropped", componentId:null, evidence}, student);
         store.recordRobotFault("drive", {kind:"intervene", operationId:"replaced-lead", caseId:"observed-fault", previousEntryId:"observed-fault", work:"Replaced connector", changedComponent:"Spare lead C"}, repairer);
