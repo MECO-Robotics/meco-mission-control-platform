@@ -251,6 +251,16 @@ Dependencies are stored as typed TaskDependency records. Unresolved problems are
 
 QA/test evidence records the applicable part-definition revision. Historical evidence remains stored; evidence without a matching revision cannot verify current readiness. Reviewed QA and the latest result for each test title are considered; failures from different tests remain independent. Generated corrective tasks and risks retain report/finding links. Milestones require meaningful required verification criteria; automatic project `in_scope` markers remain scope metadata and do not establish readiness.
 
+### Pit equipment loans
+
+GET `/api/pit-loans` lists equipment issued to other teams, including partial
+returns and donations. POST to the same endpoint with an operation ID, material
+ID, positive whole quantity, team number, disposition (loan or donation), and
+nullable return date. POST `/api/pit-loans/:loanId/returns` with a new operation
+ID and quantity for a partial or full return. Issue and return each publish the
+stock movement and loan record in one snapshot commit. Retrying the same
+operation with identical quantities returns the existing result.
+
 ### Event packing manifests
 
 Competition, practice and demo milestones have an on-demand manifest. Internal

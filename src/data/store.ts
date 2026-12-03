@@ -1,3 +1,4 @@
+import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
@@ -2308,6 +2309,48 @@ export function createMaterialTransaction(
   });
   recordAuditAction({ operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: material.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null });
   return { material: findMaterial(materialId), transaction, replayed: false as const };
+}
+
+export function getPitLoans() {
+  return currentSnapshot.pitLoans ?? [];
+}
+
+export function postPitLoan(input: IssueEquipment | ReceiveEquipment, loanId: string | null, actor: AuditMutationContext) {
+  const rows = getPitLoans();
+  const existing = rows.find(row => row.id === (loanId ?? input.operationId));
+  const received = "materialId" in input ? null : existing?.returns.find(row => row.id === input.operationId);
+  const returning = !("materialId" in input);
+  if (returning && !existing) throw Object.assign(new Error("Loan not found."), { statusCode: 404 });
+  if (existing && !returning && existing.materialId === input.materialId && existing.team === input.team &&
+      existing.disposition === input.disposition && existing.quantity === input.quantity && existing.due === input.due) return existing;
+  if (received && received.quantity === input.quantity) return existing!;
+  if (rows.some(row => row.id === input.operationId || row.returns.some(r => r.id === input.operationId))) {
+    throw Object.assign(new Error("Operation ID already used for a different transaction."), { statusCode: 409 });
+  }
+  const materialId = "materialId" in input ? input.materialId : existing!.materialId;
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Inventory item not found."), { statusCode: 404 });
+  if ((!returning && input.disposition === "donation" && material.category === "tool") ||
+      (returning && (existing!.disposition !== "loan" || existing!.quantity - existing!.returns.reduce((sum, entry) => sum + entry.quantity, 0) < input.quantity))) {
+    throw Object.assign(new Error("This quantity or disposition is unavailable."), { statusCode: 409 });
+  }
+  const at = new Date().toISOString();
+  const actorMemberId = actor.actorMemberId ?? null;
+  const row: PitLoan = "materialId" in input ? {
+    id: input.operationId, materialId, team: input.team, disposition: input.disposition,
+    quantity: input.quantity, due: input.due, issuedAt: at, actorMemberId, returns: [],
+  } : { ...existing!, returns: [...existing!.returns, { id: input.operationId, quantity: input.quantity, at, actorMemberId }] };
+  const move = planManualMovement(material, currentSnapshot.materialTransactions, {
+    operationId: input.operationId, movementType: "adjustment", adjustmentDirection: returning ? "increase" : "decrease",
+    quantity: input.quantity, reason: (returning ? "Return from" : row.disposition === "loan" ? "Loan to" : "Donation to") + " team " + row.team,
+  }, { referencesExist: true, actorMemberId, recordedAt: at });
+  if ("error" in move || move.replayed) throw Object.assign(new Error("error" in move ? move.error : "Stock operation already used."), { statusCode: 409 });
+  publishAuditedSnapshot({
+    ...currentSnapshot, materials: currentSnapshot.materials.map(item => item.id === materialId ? move.material : item),
+    materialTransactions: [...currentSnapshot.materialTransactions, move.transaction],
+    pitLoans: existing ? rows.map(item => item.id === row.id ? row : item) : [...rows, row],
+  }, { operation: "create", entityType: "material-transaction", entityId: move.transaction.id, entityLabel: material.name, actorMemberId });
+  return row;
 }
 
 export function removeMaterial(materialId: string) {

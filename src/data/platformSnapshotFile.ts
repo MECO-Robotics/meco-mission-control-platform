@@ -1,3 +1,4 @@
+import { pitLoanRecord } from "../domain/pitLoans";
 import { turnaroundRecord } from "../domain/matchTurnaround";
 import { packingRecord } from "../domain/packingManifest";
 import { pairingRecord, qualificationRecord } from "../domain/machineQualification";
@@ -17,7 +18,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
-  "materials", "materialTransactions", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "materials", "materialTransactions", "pitLoans", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
@@ -27,11 +28,12 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "machineQualifications", "machinePairings", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "machineQualifications", "machinePairings", "pitLoans", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   matchTurnarounds: turnaroundRecord,
   packingManifests: packingRecord,
+  pitLoans: pitLoanRecord,
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({

@@ -805,6 +805,7 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
   partDefinitions: PartDefinition[];
   partInstances: PartInstance[];
