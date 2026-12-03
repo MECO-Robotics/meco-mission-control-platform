@@ -1,3 +1,4 @@
+import { scoutingObservationId } from "./scoutingSheet";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -33,7 +34,7 @@ export function reviewGroups(sheets: readonly ReadonlyData<ScoutingSheet>[], rev
       const groupId = digest([eventId, matchKey(data.match), data.team]);
       let group = groups.get(groupId);
       if (!group) { group = { id: groupId, match: data.match, team: data.team, sources: [] }; groups.set(groupId, group); }
-      group.sources.push({ id: digest([sheet.id, data.id]), scoutId: sheet.scoutId, scoutName: sheet.scoutName, status: data.status, cycles: data.cycles, note: data.note });
+      group.sources.push({ id: scoutingObservationId(sheet.id, data.id), scoutId: sheet.scoutId, scoutName: sheet.scoutName, status: data.status, cycles: data.cycles, note: data.note });
     }
   }
   const history = new Map(reviews.filter(row => row.eventId === eventId).map(row => [row.id, row.history]));

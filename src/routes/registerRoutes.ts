@@ -1,3 +1,4 @@
+import { registerGrantRoutes } from "./grantRoutes";
 import { registerOutreachRoutes } from "./outreachEvidenceRoutes";
 import { registerRobotConfigurationRoutes } from "./robotConfigurationRoutes";
 import { registerRobotFaultRoutes } from "./robotFaultRoutes";
@@ -10,6 +11,7 @@ import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
@@ -430,6 +432,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerFabricationReleaseRoutes(app, requireApiSessionIfEnabled);
   registerShopAppointmentRoutes(app, requireApiSessionIfEnabled);
   registerEventSpareRoutes(app, requireApiSessionIfEnabled);
   registerMachineQualificationRoutes(app, requireApiSessionIfEnabled);
@@ -1651,6 +1654,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerGrantRoutes(app, requireApiSessionIfEnabled);
   registerOutreachRoutes(app, requireApiSessionIfEnabled);
   registerRobotConfigurationRoutes(app, requireApiSessionIfEnabled);
   registerRobotFaultRoutes(app, requireApiSessionIfEnabled);
