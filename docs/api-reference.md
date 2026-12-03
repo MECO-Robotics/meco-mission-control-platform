@@ -199,6 +199,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
 
+### Robot fault investigations
+
+Read or append cases under `/api/robot-faults/:subsystemId`. An active robot-season roster member signs each entry. An observed symptom records the match or bench session, source reference and time or offset. A component selection retains its label at the time of observation. Interventions record work performed. Follow-up observations distinguish recurrence, failure to reproduce and inconclusive evidence. Closing a case requires a check that did not reproduce the symptom. A subsequent recurrence reopens the same case. A stable operation ID and the previous entry ID protect against duplicate or stale sign-offs.
+
 ## Media Uploads
 
 - `POST /api/media/presign-upload`: accepts `{ projectId, fileName, contentType, sizeBytes }` and returns an exact-length presigned image PUT in the project's team bucket.
@@ -303,6 +307,10 @@ repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
 
+### Linear stock cutting
+
+A material inventoried by length has a cut rack at `/api/materials/:materialId/cutting`. GET returns marked pieces, movement and rack anchors, and job history. A roster-linked shop member posts a measured mark, removes a mark with a reason, or records cuts and measured remainders. Registering or untracking a mark does not change the stock ledger. The `/layout` subroute accepts the rack anchor, job, part dimensions and kerf. Lengths are expressed in the material unit. A measured return longer than predicted requires an explanation and cannot exceed source length minus finished parts. Recording a job checks the anchors again and atomically debits just the consumed stock.
+
 ## Event spare reservations
 
 Read or change a stock material’s reservations at `/api/materials/:materialId/event-spares`. A roster-linked lead, mentor or administrator can reserve units for a competition, practice or demo through an inclusive UTC date. A reserve request supplies an operation ID, event ID, quantity and expiry. Use or release requests supply the reservation ID, quantity, last operation ID and a new operation ID. Repeating an identical acknowledged operation is safe. Recording use deducts physical inventory in the same write. Release and expiry free stock without adding a receipt. Ordinary stock withdrawals, donations and loans respect active holds. Physical counts can reveal a shortage requiring the affected leads to release or replace stock. The build planner reads current physical and held quantities at `/api/event-spares/stock`.
@@ -311,8 +319,22 @@ Read or change a stock material’s reservations at `/api/materials/:materialId/
 
 GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same path records registration, charging, charge confirmation, checkout, return, observation, hold or clearance. Use the pack label printed on the physical battery. Writes require an active roster-linked crew member and an operation ID. Updates include the last history entry’s operation ID as `previousId`. Clearance requires a mentor or administrator. Recording a charge does not clear a hold. Checkout may include a project event ID. The ledger preserves its title even if the event changes later. Observations accept a note and optional measured voltage.
 
+## Machine and mentor appointments
+
+GET or POST `/api/tasks/:taskId/shop-appointments` to review the signed pairing's appointments or book a future interval. Both paired crew members and the machine must be free. An active roster mentor/admin or either paired person may book. Provide the current pairing ID, UTC start/end and an operation ID. Appointments that end exactly when the next begins may share resources. Withdrawal uses the owning task route, appointment ID, reason and a new operation ID. A change in qualification flags an existing appointment for withdrawal and rebooking. A withdrawn appointment retains its original interval, participants, signatures and reason.
+
 ## Event scouting imports
 
 GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
 
+## Grant applications
+
 Active project-season roster members can read and append signed grant records with `GET` and `POST /api/grants/:projectId` for a non-robot project. Mutations carry a grant ID, expected entry count, operation ID and one command (`open`, `screen`, `submit`, `decision` or `report`). Applicants attach a frozen outreach snapshot from the same team and season. Application and report leads or mentors sign submissions. Mentors or admins record funder decisions.
+
+## Scout station coverage
+
+GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualification station slots, attributed reports and handoff history. Leads, mentors and administrators may POST a station, inclusive match range, outgoing and incoming scout IDs, previous revision and operation ID. A null incoming scout leaves a gap. Completed reports keep their original observer. Preparing an offline sheet includes current assignments. Later handoffs apply to outstanding matches only.
+
+## Video re-scout review
+
+GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
