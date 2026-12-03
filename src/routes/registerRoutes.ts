@@ -1,3 +1,4 @@
+import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
 import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
@@ -1608,6 +1609,7 @@ export async function registerRoutes(
     });
 
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
+  registerMaterialCountRoutes(app, requireApiSessionIfEnabled);
 
   app.get("/api/milestones", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) {

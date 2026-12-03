@@ -1,3 +1,4 @@
+import { physicalCountRecord } from "../domain/physicalCount";
 import { turnaroundRecord } from "../domain/matchTurnaround";
 import { packingRecord } from "../domain/packingManifest";
 import { existsSync, linkSync, readFileSync, unlinkSync } from "node:fs";
@@ -15,7 +16,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
-  "materials", "materialTransactions", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "materials", "materialTransactions", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
@@ -25,10 +26,11 @@ type AssertNever<T extends never> = T;
 type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKeys>;
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
-  "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   matchTurnarounds: turnaroundRecord,
+  physicalCounts: physicalCountRecord,
   packingManifests: packingRecord,
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   members: z.object({
@@ -46,7 +48,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   meetings: meetingSchema.extend({ id: z.string(), rsvpsYes: z.number(), rsvpsMaybe: z.number(), openSignIns: z.number() }).strict(),
   artifacts: artifactSchema.extend({ id: z.string() }).strict(),
   materials: materialSchema.extend({ id: z.string() }).strict(),
-  materialTransactions: z.object({ id: z.string(), operationId: z.string(), materialId: z.string(), movementType: z.enum(["opening-balance", "receipt", "consumption", "adjustment"]), quantityDelta: z.number().finite().refine((value) => value !== 0).nullable(), reason: z.string(), recordedAt: z.string(), actorMemberId: z.string().nullable(), taskId: z.string().optional(), projectId: z.string().optional(), purchaseItemId: z.string().optional(), purchaseReceiptId: z.string().optional(), occurredAt: z.string().date().nullable().optional(), sourceReference: z.string().optional() }).strict(),
+  materialTransactions: z.object({ id: z.string(), operationId: z.string(), materialId: z.string(), movementType: z.enum(["opening-balance", "receipt", "consumption", "adjustment", "physical-count"]), countedQuantity: z.number().finite().nonnegative().optional(), quantityDelta: z.number().finite().refine((value) => value !== 0).nullable(), reason: z.string(), recordedAt: z.string(), actorMemberId: z.string().nullable(), taskId: z.string().optional(), projectId: z.string().optional(), purchaseItemId: z.string().optional(), purchaseReceiptId: z.string().optional(), occurredAt: z.string().date().nullable().optional(), sourceReference: z.string().optional() }).strict(),
   partDefinitions: partDefinitionSchema.extend({ id: z.string() }).strict(),
   partInstances: partInstanceSchema.extend({ id: z.string() }).strict(),
   purchaseItems: purchaseItemRecordSchema.extend({ id: z.string(), receipts: z.array(purchaseReceiptRecordSchema).optional() }).strict(),
@@ -94,12 +96,16 @@ function looksLikePlatformSnapshot(value: unknown): value is PlatformSnapshot {
   const purchaseItems = snapshot.purchaseItems as PlatformSnapshot["purchaseItems"];
   const transactionRefsValid = (snapshot.materialTransactions as PlatformSnapshot["materialTransactions"]).every((transaction) =>
     materialIds.has(transaction.materialId) &&
+    (transaction.movementType === "physical-count" ? transaction.countedQuantity !== undefined && transaction.quantityDelta === null : transaction.countedQuantity === undefined) &&
     (!transaction.taskId || taskIds.has(transaction.taskId)) &&
     (!transaction.projectId || projectIds.has(transaction.projectId)) &&
     (!transaction.actorMemberId || memberIds.has(transaction.actorMemberId)) &&
     (!transaction.purchaseItemId || purchaseItems.some((item) => item.id === transaction.purchaseItemId)) &&
     (!transaction.purchaseReceiptId || purchaseItems.some((item) => item.receipts?.some((receipt) => receipt.id === transaction.purchaseReceiptId))));
-  return transactionRefsValid && (snapshot.qaReviewSequence === undefined || (Number.isInteger(snapshot.qaReviewSequence) && Number(snapshot.qaReviewSequence) >= 0)) && seasons.every((season) => [...projectKeys].some((key) => key.startsWith(`${season.id}:`)));
+  const counts = (snapshot.physicalCounts ?? []) as NonNullable<PlatformSnapshot["physicalCounts"]>;
+  const countRefsValid = counts.every(row => row.id === row.observation.operationId && materialIds.has(row.materialId) &&
+    memberIds.has(row.counterId) && (!row.approval || memberIds.has(row.approval.reviewerId)));
+  return countRefsValid && transactionRefsValid && (snapshot.qaReviewSequence === undefined || (Number.isInteger(snapshot.qaReviewSequence) && Number(snapshot.qaReviewSequence) >= 0)) && seasons.every((season) => [...projectKeys].some((key) => key.startsWith(`${season.id}:`)));
 }
 
 export function loadPlatformSnapshotFile(path: string): PlatformSnapshot | null {

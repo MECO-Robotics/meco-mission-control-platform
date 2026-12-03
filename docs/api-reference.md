@@ -168,6 +168,12 @@ Retention policy:
 
 Workflow endpoints return `403` for insufficient role, `404` for a missing item, and `409` for a non-adjacent or otherwise invalid transition.
 
+### Physical inventory reconciliation
+
+`GET /api/materials/:materialId/counts` returns the current location, unit, movement and observation anchors, signed history and caller permissions. A roster-linked student, lead, mentor or admin submits the physical shelf quantity and optional note with those anchors to `POST /api/materials/:materialId/counts`. Retrying the same observation as its author returns its record. A new movement or observation requires a fresh count.
+
+A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:countId/approve`. Approval atomically records the reviewer and posts the absolute shelf quantity as a physical-count ledger entry. Previously unknown stock can therefore be established by an observed count. Prior movements, observations and subsequent receipts remain in history.
+
 ## Team And Robot Structure
 
 - `GET /api/responsible-groups`: list canonical team groups.
