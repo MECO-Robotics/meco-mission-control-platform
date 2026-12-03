@@ -135,6 +135,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Reports, QA, And Risks
 
 - `GET /api/reports`: list reports.
+- `GET/POST /api/reports/:sourceId/drive-evidence` reads and signs aligned video and Driver Station log markers, drive decisions and later measured practice runs for submitted robot results. A signed decision freezes which practice reports already existed. A check preserves its measurement, setup, unit and report provenance.
 - `POST /api/reports`: create a typed report (`qa`, `practice`, `competition`, or `review`) with project ownership and typed `targetRefs`. QA creation accepts `draft` or `submitted`; a QA `status: "reviewed"` request returns 400 with the required transition route. Use this endpoint for nonapproval evidence only.
 - `GET /api/report-findings`: list report findings.
 - `POST /api/report-findings`: create a report finding only from a mentor/admin reviewed QA report. The corrective task and optional QA risk must belong to that report and overlap its target scope.
