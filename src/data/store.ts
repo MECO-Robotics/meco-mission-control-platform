@@ -10,7 +10,7 @@ import { heldSpares, remainingSpare, type SpareCommand } from "../domain/eventSp
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
 import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
-import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
+import { MAX_MANUAL_MOVEMENT_QUANTITY, planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
@@ -2409,8 +2409,9 @@ export function layoutLinearStock(materialId: string, anchor: CutCommand["anchor
   if (!isDeepStrictEqual(anchor, sheet.anchor)) cutConflict("Stock changed. Refresh the measured pieces and plan again.");
   const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
   if (sheet.material.onHandQuantity === null || tracked > sheet.material.onHandQuantity) cutConflict("Reconcile the marked pieces with the physical shelf balance before cutting.");
-  const layout = planCuts(sheet.pieces, list, sheet.available ?? 0);
+  const layout = planCuts(sheet.pieces, list, Math.min(sheet.available ?? 0, MAX_MANUAL_MOVEMENT_QUANTITY));
   const plannedUse = Number(layout.allocation.reduce((sum, cut) => sum + cut.piece.length - cut.predicted, 0).toFixed(6));
+  if (!layout.unplaced.length && plannedUse > MAX_MANUAL_MOVEMENT_QUANTITY) cutConflict("Split the job into smaller cut lists so each withdrawal fits the inventory ledger limit.");
   if (!layout.unplaced.length && (sheet.available === null || plannedUse > sheet.available)) cutConflict("The cut list would use stock reserved for an event. Reduce the list or release the hold before cutting.");
   return layout;
 }
@@ -2448,6 +2449,7 @@ export function recordLinearStock(materialId: string, command: CutCommand, actor
         if (actual > cut.predicted && !command.measurementNote) cutConflict("Explain the measured return above the planned remainder.");
         consumed += cut.piece.length - actual;
       }
+      if (Number(consumed.toFixed(6)) > MAX_MANUAL_MOVEMENT_QUANTITY) cutConflict("Measured consumption exceeds the inventory ledger limit. Split the cut list before recording.");
       if (sheet.available === null || Number(consumed.toFixed(6)) > sheet.available) cutConflict("Measured consumption exceeds free stock. Review event holds before recording.");
       row.allocation = allocation;
       const move = planManualMovement(sheet.material, currentSnapshot.materialTransactions, {
