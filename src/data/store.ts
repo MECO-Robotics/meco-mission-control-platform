@@ -1,3 +1,4 @@
+import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
@@ -4095,9 +4096,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if (currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) &&
+  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("A milestone with recorded match checks must remain a robot competition."), { statusCode: 409 });
+    throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
   }
   if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
@@ -4180,6 +4181,25 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
+  const sheets = currentSnapshot.scoutingSheets ?? [];
+  const id = sheetId(token);
+  const prior = sheets.find(sheet => sheet.id === id);
+  if (prior) {
+    if (prior.eventId === eventId && prior.scoutId === actor.id) return;
+    throw Object.assign(new Error("This sheet was issued for another scout or event."), { statusCode: 409 });
+  }
+  const sheet = { id, eventId, scoutId: actor.id, scoutName: actor.name, openedAt: new Date().toISOString(), entries: [] };
+  replaceCurrentSnapshot({ ...currentSnapshot, scoutingSheets: [...sheets, sheet] });
+}
+
+export function uploadScoutEntries(eventId: string, input: ScoutImport, actor: { id: string; name: string }) {
+  const current = currentSnapshot.scoutingSheets ?? [];
+  const result = importScoutEntries(current, eventId, input, actor);
+  if (current !== result.sheets) replaceCurrentSnapshot({ ...currentSnapshot, scoutingSheets: result.sheets });
+  return result.saved;
+}
+
 export function getMatchTurnaround(id: string): Turnaround {
   return currentSnapshot.matchTurnarounds?.find(row => row.id === id) ?? { id, rounds: [] };
 }
@@ -4218,6 +4238,9 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
 }
 
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
+    throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
+  }
   const milestone = currentSnapshot.milestones.find((candidate) => candidate.id === milestoneId);
   if (!milestone) {
     return null;
@@ -4226,6 +4249,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    scoutingSheets: currentSnapshot.scoutingSheets?.filter(sheet => sheet.eventId !== milestoneId),
     matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
     packingManifests: currentSnapshot.packingManifests?.filter(row => row.id !== milestoneId),
     milestoneRequirements: (currentSnapshot.milestoneRequirements ?? []).filter(

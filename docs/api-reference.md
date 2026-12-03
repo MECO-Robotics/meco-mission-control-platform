@@ -296,3 +296,7 @@ also name the expected previous signature. The assigned crew member records the
 repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
+
+## Event scouting imports
+
+GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
