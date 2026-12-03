@@ -318,3 +318,5 @@ GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's 
 ## Scout station coverage
 
 GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualification station slots, attributed reports and handoff history. Leads, mentors and administrators may POST a station, inclusive match range, outgoing and incoming scout IDs, previous revision and operation ID. A null incoming scout leaves a gap. Completed reports keep their original observer. Preparing an offline sheet includes current assignments. Later handoffs apply to outstanding matches only.
+
+Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-visits`. A lead schedules team interviews and evidence-based follow-ups. The assigned event scout records the team's answer or an unsuccessful visit. Follow-up comparisons retain the selected event observation, scout, and reason. Closing records a signed disposition. Each change includes an operation ID, and updates require the previous visit entry.

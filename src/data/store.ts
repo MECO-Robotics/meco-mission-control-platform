@@ -1,3 +1,4 @@
+import { applyInterview, type InterviewCommand } from "../domain/pitInterview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -4225,7 +4226,7 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
+  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0) || currentSnapshot.pitInterviews?.some(visit => visit.eventId === milestoneId)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
     throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
   }
@@ -4328,6 +4329,12 @@ export function saveScoutCoverage(eventId: string, command: CoverageChange, acto
   if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
 }
 
+export function recordPitInterview(eventId: string, command: InterviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const visits = currentSnapshot.pitInterviews ?? [];
+  const next = applyInterview(visits, currentSnapshot.scoutingSheets ?? [], eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== visits) replaceCurrentSnapshot({ ...currentSnapshot, pitInterviews: next });
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
@@ -4385,6 +4392,7 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
 }
 
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.pitInterviews?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has recorded pit visits."), { statusCode: 409 });
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }
