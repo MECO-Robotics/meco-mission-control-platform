@@ -91,29 +91,26 @@ manual dispatches, and caller-supplied release manifests do not start this
 workflow. The source gate verifies that `GITHUB_SHA` is the current public
 `origin/main` revision before validation or deployment continues.
 
-The validation job sets `DATABASE_URL` to
-`postgresql://postgres:postgres@localhost:5432/meco_platform?schema=public`
-for dependency installation, Prisma generation, typechecking, tests, build, and
-schema validation. This configuration URL does not require a running database
-for client generation or schema validation.
+The validation job waits up to 20 minutes for the latest main push run of
+`.github/workflows/ci.yml` on the deployment commit. That run must succeed
+with green `ci-validate` and `snapshot-validate` jobs.
+CI owns dependency installation, Prisma generation and validation, test
+typechecking, the PostgreSQL-backed suite, the production build and container
+health check. If CI is missing or unsuccessful, deployment stops. Once CI
+passes, rerun failed deployment jobs for the current main revision.
 
 The workflow deploy path is:
 
 1. Validate the deploy source.
-2. Install dependencies with `npm ci`.
-3. Generate the Prisma client before typechecking with `npm run prisma:generate`.
-4. Run `npm run typecheck`.
-5. Run `npm test` on a validation host to use an isolated PostgreSQL database.
-6. Run `npm run build`.
-7. Validate Prisma schema with `npx prisma validate`.
-8. Validate required deploy secrets.
-9. Configure SSH to the VPS.
-10. Back up the existing VPS deployment.
-11. Ensure `/opt/pm-server` exists.
-12. Sync repository files to `/opt/pm-server` with `rsync --delete`.
-13. Upload `.env.production.partial` from GitHub secrets.
-14. Merge `.env.production.partial` into `/opt/pm-server/.env.production`.
-15. Run:
+2. Require passing main push CI for the same commit.
+3. Validate required deploy secrets.
+4. Configure SSH to the VPS.
+5. Back up the existing VPS deployment.
+6. Ensure `/opt/pm-server` exists.
+7. Sync repository files to `/opt/pm-server` with `rsync --delete`.
+8. Upload `.env.production.partial` from GitHub secrets.
+9. Merge `.env.production.partial` into `/opt/pm-server/.env.production`.
+10. Run:
 
     ```bash
     docker compose --env-file .env.production -f docker-compose.prod.yml up -d postgres
@@ -125,8 +122,8 @@ The workflow deploy path is:
     Building `app` before `prisma:deploy` ensures schema updates run with the
     same revision that will be started after schema synchronization.
 
-16. Run `docker image prune -f`.
-17. Poll `http://127.0.0.1:8080/health` for up to 30 attempts.
+11. Run `docker image prune -f`.
+12. Poll `http://127.0.0.1:8080/health` for up to 30 attempts.
 
 The Compose stack contains:
 
