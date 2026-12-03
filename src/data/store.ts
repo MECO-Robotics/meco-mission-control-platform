@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
+import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
@@ -33,6 +34,7 @@ import type {
   MilestoneRequirement,
   Milestone,
   Material,
+  MaterialTransaction,
   Mechanism,
   ManufacturingProcessRecord,
   Member,
@@ -2254,6 +2256,10 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     return null;
   }
 
+  if (input.unit && input.unit !== previousMaterial.unit && currentSnapshot.physicalCounts?.some(row => row.materialId === materialId && row.approval)) {
+    throw Object.assign(new Error("This material has reconciled stock in its recorded unit."), { statusCode: 409 });
+  }
+
   const updatedMaterial: Material = {
     ...previousMaterial,
     name: input.name ?? previousMaterial.name,
@@ -2314,6 +2320,58 @@ export function createMaterialTransaction(
   return { material: findMaterial(materialId), transaction, replayed: false as const };
 }
 
+export function materialCountSheet(materialId: string) {
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
+  const history = (currentSnapshot.physicalCounts ?? []).filter(row => row.materialId === materialId);
+  const movement = currentSnapshot.materialTransactions.filter(row => row.materialId === materialId).at(-1);
+  return { material, previousMovementId: movement?.id ?? null, previousCountId: history.at(-1)?.id ?? null, history };
+}
+
+export function observeMaterialCount(materialId: string, observation: CountObservation, counterId: string) {
+  const sheet = materialCountSheet(materialId);
+  const all = currentSnapshot.physicalCounts ?? [];
+  const previous = all.find(row => row.id === observation.operationId);
+  if (previous) {
+    if (previous.materialId === materialId && previous.counterId === counterId && isDeepStrictEqual(previous.observation, observation)) return previous;
+    throw Object.assign(new Error("Count operation ID already used."), { statusCode: 409 });
+  }
+  if (sheet.previousMovementId !== observation.previousMovementId || sheet.previousCountId !== observation.previousCountId ||
+      sheet.material.unit !== observation.unit || sheet.material.location !== observation.location) {
+    throw Object.assign(new Error("Stock, location or another count changed. Reload and recount before submitting."), { statusCode: 409 });
+  }
+  const row: PhysicalCount = { id: observation.operationId, materialId, observation, counterId, observedAt: new Date().toISOString(),
+    expectedQuantity: sheet.material.onHandQuantity, approval: null };
+  replaceCurrentSnapshot({ ...currentSnapshot, physicalCounts: [...all, row] });
+  return row;
+}
+
+export function approveMaterialCount(materialId: string, countId: string, reviewerId: string) {
+  const sheet = materialCountSheet(materialId);
+  const row = sheet.history.find(count => count.id === countId);
+  if (!row) throw Object.assign(new Error("Count not found."), { statusCode: 404 });
+  if (row.approval) return row;
+  const obs = row.observation;
+  if (row.id !== sheet.previousCountId || obs.previousMovementId !== sheet.previousMovementId ||
+      sheet.material.location !== obs.location || sheet.material.unit !== obs.unit) {
+    throw Object.assign(new Error("The observed count is stale. Record a fresh count."), { statusCode: 409 });
+  }
+  const recordedAt = new Date().toISOString();
+  const approval = { at: recordedAt, reviewerId };
+  const saved = { ...row, approval };
+  const transaction: MaterialTransaction = {
+    id: uniqueId("material-count-" + countId, new Set(currentSnapshot.materialTransactions.map(t => t.id))),
+    operationId: uniqueId("count-" + countId, new Set(currentSnapshot.materialTransactions.filter(t => t.materialId === materialId).map(t => t.operationId))),
+    movementType: "physical-count", materialId, countedQuantity: obs.countedQuantity,
+    quantityDelta: null, recordedAt, actorMemberId: reviewerId, reason: obs.note || "Physical count verified",
+  };
+  publishAuditedSnapshot({ ...currentSnapshot, materialTransactions: [...currentSnapshot.materialTransactions, transaction],
+    physicalCounts: (currentSnapshot.physicalCounts ?? []).map(count => count.id === countId ? saved : count),
+    materials: currentSnapshot.materials.map(item => item.id === materialId ? { ...item, onHandQuantity: obs.countedQuantity } : item),
+  }, { operation: "create", entityType: "material-transaction", entityId: transaction.id, entityLabel: sheet.material.name, actorMemberId: reviewerId });
+  return saved;
+}
+
 export function getPitLoans() {
   return currentSnapshot.pitLoans ?? [];
 }
@@ -2365,6 +2423,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.physicalCounts?.some(count => count.materialId === materialId) ||
     currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
     currentSnapshot.purchaseItems.some((item) => item.materialId === materialId) ||
     currentSnapshot.partDefinitions.some((part) => part.materialId === materialId) ||
@@ -5162,7 +5221,8 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
-  if (currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
+  if (currentSnapshot.physicalCounts?.some(row => row.counterId === memberId || row.approval?.reviewerId === memberId) ||
+      currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
     throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
   }
   const cancelledQaTaskIds = new Set(getQaRequests()
