@@ -1,3 +1,4 @@
+import { sourceMeasurements, metricDefinition } from "./scoutingForm";
 import { isDeepStrictEqual } from "node:util";
 import { scoutingObservationId } from "./scoutingSheet";
 import { z } from "zod";
@@ -19,7 +20,7 @@ export const interviewCommand = z.discriminatedUnion("kind", [
   action.extend({ kind: z.literal("finish"), reason: text }).strict(),
 ]);
 export type InterviewCommand = z.infer<typeof interviewCommand>;
-const sourceRecord = z.object({ id, match: id, team: teamNumber, status: z.string(), cycles: z.number().nullable(), note: z.string(), scoutName: z.string() }).strict();
+const sourceRecord = z.object({ id, match: id, team: teamNumber, status: z.string(), cycles: z.number().nullable(), note: z.string(), scoutName: z.string(), measures:z.array(metricDefinition.extend({value:z.number()})).optional() }).strict();
 export const interviewRecord = z.object({
   id, eventId: id, team: teamNumber, history: z.array(z.object({ command: interviewCommand, at: z.iso.datetime(),
     actorId: id, actorName: z.string(), assignedName: z.string().optional(), source: sourceRecord.optional() }).strict()).min(1),
@@ -29,7 +30,7 @@ export type Interview = z.infer<typeof interviewRecord>;
 export function interviewSources(sheets: readonly ReadonlyData<ScoutingSheet>[], eventId: string) {
   return sheets.filter(sheet => sheet.eventId === eventId).flatMap(sheet => sheet.entries.map(({data}) => ({
     id: scoutingObservationId(sheet.id, data.id), match: data.match, team: data.team,
-    status: data.status, cycles: data.cycles, note: data.note, scoutName: sheet.scoutName,
+    status: data.status, cycles: data.cycles, note: data.note, scoutName: sheet.scoutName, measures:sourceMeasurements(sheet.form,data.metrics),
   })));
 }
 

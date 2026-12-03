@@ -15,6 +15,7 @@ import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { applyBrief, type BriefCommand } from "../domain/matchBrief";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
+import { applyPublication, formScope, type Publication } from "../domain/scoutingForm";
 import { sheetId, importScoutEntries, type ScoutImport } from "../domain/scoutingSheet";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
@@ -4499,6 +4500,11 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
+  const publishedForm = currentSnapshot.scoutingForms?.find(f => f.eventId === milestoneId);
+  if (publishedForm) {
+    const scope=formScope({...getSnapshot(),milestones:currentSnapshot.milestones.map(m=>m.id===milestoneId?{...m,...input}:m)},milestoneId);
+    if (scope.teamId!==publishedForm.teamId || scope.seasonId!==publishedForm.seasonId) throw Object.assign(new Error("A published scouting form must remain in its original competition team and season."),{statusCode:409});
+  }
   if (currentSnapshot.matchBriefs?.some(row=>row.eventId===milestoneId) && !isRobotCompetition(getSnapshot(),{...currentMilestone,...input})) {
     throw Object.assign(new Error("A signed match brief must remain in its robot competition."),{statusCode:409});
   }
@@ -4675,16 +4681,29 @@ export function recordMatchBrief(eventId: string, command: BriefCommand, actor: 
   if (next !== rows) replaceCurrentSnapshot({ ...currentSnapshot, matchBriefs: next });
 }
 
+export function publishScoutForm(eventId:string,command:Publication,actor:{id:string;name:string}) {
+  const form=applyPublication(getSnapshot(),eventId,command,actor);
+  const existing=currentSnapshot.scoutingForms??[];
+  if(!existing.some(f=>f.id===form.id))replaceCurrentSnapshot({...currentSnapshot,scoutingForms:[...existing,form]});
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
   const prior = sheets.find(sheet => sheet.id === id);
   if (prior) {
-    if (prior.eventId === eventId && prior.scoutId === actor.id) return;
+    if (prior.eventId === eventId && prior.scoutId === actor.id) return prior.form;
     throw Object.assign(new Error("This sheet was issued for another scout or event."), { statusCode: 409 });
   }
-  const sheet = { id, eventId, scoutId: actor.id, scoutName: actor.name, openedAt: new Date().toISOString(), entries: [] };
+  const published=currentSnapshot.scoutingForms?.filter(f=>f.eventId===eventId).at(-1);
+  if (published) {
+    const scope=formScope(getSnapshot(),eventId);
+    if (scope.teamId!==published.teamId || scope.seasonId!==published.seasonId) throw Object.assign(new Error("Publish a scouting form for the current competition scope before issuing worksheets."),{statusCode:409});
+  }
+  const form=published && {id:published.id,title:published.title,metrics:published.metrics};
+  const sheet = { id, eventId, ...(form?{form}:{}), scoutId: actor.id, scoutName: actor.name, openedAt: new Date().toISOString(), entries: [] };
   replaceCurrentSnapshot({ ...currentSnapshot, scoutingSheets: [...sheets, sheet] });
+  return form;
 }
 
 export function uploadScoutEntries(eventId: string, input: ScoutImport, actor: { id: string; name: string }) {
@@ -4760,6 +4779,7 @@ export function removeMilestone(milestoneId: string) {
   if (currentSnapshot.pitInterviews?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has recorded pit visits."), { statusCode: 409 });
   if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has alliance selection decisions."), { statusCode: 409 });
   if (currentSnapshot.matchBriefs?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has signed match briefs."), { statusCode: 409 });
+  if (currentSnapshot.scoutingForms?.some(f=>f.eventId===milestoneId)) throw Object.assign(new Error("This event owns published scouting forms."),{statusCode:409});
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }

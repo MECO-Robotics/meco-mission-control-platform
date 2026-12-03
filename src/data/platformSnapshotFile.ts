@@ -15,6 +15,7 @@ import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
 import { briefRecord } from "../domain/matchBrief";
 import { coverageRecord } from "../domain/scoutCoverage";
+import { scoutingFormRecord } from "../domain/scoutingForm";
 import { scoutingSheetRecord } from "../domain/scoutingSheet";
 import { pitLoanRecord } from "../domain/pitLoans";
 import { spareRecord } from "../domain/eventSpares";
@@ -40,6 +41,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "matchBriefs",
+  "scoutingForms",
   "observationReviews",
   "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
@@ -69,6 +71,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "driveEvidenceReviews",
   "grantApplications",
   "matchBriefs",
+  "scoutingForms",
   "outreachEvidence", "awardPackets",
   "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotConfigurations",
@@ -99,6 +102,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   matchBriefs: briefRecord,
   scoutingSheets: scoutingSheetRecord,
   pitAssistance: assistanceRecord,
+  scoutingForms: scoutingFormRecord,
   matchTurnarounds: turnaroundRecord,
   retrospectiveActions: retrospectiveRecord,
   driveEvidenceReviews: driveReview,

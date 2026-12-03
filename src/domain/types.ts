@@ -802,6 +802,7 @@ export interface PlatformSnapshot {
   pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
   pitInterviews?: import("./pitInterview").Interview[];
+  scoutingForms?: import("./scoutingForm").ScoutingForm[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];

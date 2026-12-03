@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { matchKey } from "./scoutingSheet";
+import { matchKey } from "./scoutingMatch";
 import type { ReadonlyData } from "./types";
 
 const id = z.string().trim().min(1).max(150);

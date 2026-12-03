@@ -1,7 +1,8 @@
+import { matchKey } from "./scoutingMatch";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import type { ReadonlyData } from "./types";
-import { matchKey, scoutStation, type ScoutingSheet } from "./scoutingSheet";
+import { scoutStation, type ScoutingSheet } from "./scoutingSheet";
 
 const key = z.string().trim().min(1).max(120);
 const match = z.number().int().min(1).max(250);

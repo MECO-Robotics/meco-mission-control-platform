@@ -10,6 +10,10 @@ This reference describes the current Fastify route surface for the Mission Contr
 
 The competition scouting match-briefs endpoint supports GET and POST. Lead signers set three-team lineups, reopen briefs or issue a queue card. Event crew record each proposed start, opening, role, fallback and named agreement. Each updated plan or replacement retires all current confirmations. Historical issued cards reproduce the signed state.
 
+## Season scouting forms
+
+The competition scouting forms endpoint accepts signed publications from an active lead. Each issued worksheet binds its event and scout to an immutable metric definition. Imports enforce the bound definition, and reissuing the same worksheet key always returns its original form. Compatible metrics share an immutable identity, definition, type and unit across revisions.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.
