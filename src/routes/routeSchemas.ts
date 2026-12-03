@@ -1,3 +1,4 @@
+import { practiceComparisonSchema } from "../domain/practiceComparison";
 import { MAX_MANUAL_MOVEMENT_QUANTITY } from "../domain/materialLedger";
 import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
@@ -303,7 +304,7 @@ const reportBaseSchema = z.object({
 });
 export const reportSchema = z.discriminatedUnion("reportType", [
   reportBaseSchema.extend({ reportType: z.literal("qa"), result: z.enum(["pass", "minor-fix", "iteration-worthy"]), reviewedById: z.string().trim().min(1).nullable(), reviewedAt: z.string().datetime({ offset: true }).nullable(), targetRevisions: z.record(z.string(), z.string()).optional(), inspectedPartInstanceIds: z.array(z.string()).optional(), reviewOrder: z.number().int().positive().optional(), followUpTaskId: z.string().nullable().optional(), followUpRiskId: z.string().nullable().optional() }).strict(),
-  reportBaseSchema.extend({ reportType: z.enum(["practice", "competition", "review"]), result: z.string().trim().nullable() }).strict(),
+  reportBaseSchema.extend({ practiceComparison: practiceComparisonSchema.optional(), reportType: z.enum(["practice", "competition", "review"]), result: z.string().trim().nullable() }).strict(),
 ]);
 
 export const reportFindingSchema = z.object({

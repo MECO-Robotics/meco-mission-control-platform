@@ -462,6 +462,7 @@ export interface QaReport extends ReportBase {
 }
 
 export interface TeamReport extends ReportBase {
+  practiceComparison?: import("./practiceComparison").PracticeComparison;
   reportType: "practice" | "competition" | "review";
   result: string | null;
 }
@@ -786,6 +787,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  packingManifests?: import("./packingManifest").PackingManifest[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */
   qaReviewSequence?: number;

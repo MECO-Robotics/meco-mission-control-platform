@@ -251,6 +251,19 @@ Dependencies are stored as typed TaskDependency records. Unresolved problems are
 
 QA/test evidence records the applicable part-definition revision. Historical evidence remains stored; evidence without a matching revision cannot verify current readiness. Reviewed QA and the latest result for each test title are considered; failures from different tests remain independent. Generated corrective tasks and risks retain report/finding links. Milestones require meaningful required verification criteria; automatic project `in_scope` markers remain scope metadata and do not establish readiness.
 
+### Event packing manifests
+
+Competition, practice and demo milestones have an on-demand manifest. Internal
+team members can read and update it through `GET` and `PUT` at
+`/api/milestones/:milestoneId/packing`. GET returns an item with the milestone
+ID, numeric revision and lines. Each line has an ID, container, item name and
+whole planned, packed, returned and consumed counts. PUT supplies the last-read
+revision and replacement lines. A conflicting edit returns 409. Repeating a
+successful write immediately returns its accepted revision. Packed items retain
+their identities until the crew explicitly corrects their counts to zero.
+Deleting the milestone deletes its manifest. Existing snapshots acquire this
+optional collection on the first write.
+
 ## Manufacturing batch traveler
 
 `GET /api/tasks/:taskId/traveler` returns the ordered station balances, finished and scrapped counts, movement history, and the current actor's start/move permissions. An unstarted task returns a null item.
