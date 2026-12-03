@@ -11,7 +11,7 @@ export const captureConfiguration = z.object({
 export const configurationRecord = z.object({
   id: key, subsystemId: key, projectId: key, subsystemName: z.string(), capturedAt: z.iso.datetime(),
   actorId: key, actorName: z.string(), request: captureConfiguration, parts: z.array(fitted),
-  results: z.array(z.object({ id: key, title: z.string(), status: z.string(), basis: key, instanceIds: z.array(key), subsystemWide: z.boolean() }).strict()),
+  results: z.array(z.object({ id: key, title: z.string(), status: z.string(), basis: key, targetRevisions: z.record(z.string(), z.string()), instanceIds: z.array(key), subsystemWide: z.boolean() }).strict()),
 }).strict();
 export type Configuration = z.infer<typeof configurationRecord>;
 export type ConfigurationRequest = z.infer<typeof captureConfiguration>;

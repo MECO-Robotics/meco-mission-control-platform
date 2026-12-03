@@ -2775,7 +2775,7 @@ export function getRobotConfigurations(subsystemId: string) {
         || (ref.kind === "part-definition" && ref.id === part.definitionId)
         || (ref.kind === "mechanism" && ref.id === part.mechanismId))).map(part => part.instanceId);
     const evidenceBasis = createHash("sha256").update(JSON.stringify([result, subsystemWide, instanceIds.sort()])).digest("hex");
-    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, instanceIds, subsystemWide }] : [];
+    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, targetRevisions: result.targetRevisions ?? {}, instanceIds, subsystemWide }] : [];
   });
   return { installed, basis, history, results, name: subsystem.name, projectId: project.id, seasonId: project.seasonId };
 }
@@ -2802,12 +2802,17 @@ export function saveRobotConfiguration(subsystemId: string, request: Configurati
     return conflict("Check each fitted component against the chosen source.");
   }
   const parts = [...base.values()].map(part => ({ ...part, ...changes.get(part.instanceId) }));
-  if (!parts.length) return conflict("There are no installed catalog components in this configuration.");
-  const fittedIds = new Set(parts.filter(part => part.installed).map(part => part.instanceId));
+  const fitted = parts.filter(part => part.installed);
+  if (!fitted.length) return conflict("A configuration needs at least one fitted component.");
   const selected = new Map(request.evidence.map(ref => [ref.id, ref.basis]));
-  const results = sheet.results.filter(result => result.basis === selected.get(result.id)
-    && (result.subsystemWide || result.instanceIds.some(id => fittedIds.has(id))));
-  if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers fitted hardware. Refresh and review the evidence.");
+  const results = sheet.results.filter(result => {
+    if (result.basis !== selected.get(result.id)) return false;
+    const targets = fitted.filter(part => result.instanceIds.includes(part.instanceId));
+    if (!result.subsystemWide && !targets.length) return false;
+    return targets.every(part => part.revision && result.targetRevisions[part.definitionId] === part.revision)
+      && fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision);
+  });
+  if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers these fitted revisions. Refresh and review the evidence.");
   const row: Configuration = { id: request.operationId, request, parts, results, subsystemId, projectId: sheet.projectId, subsystemName: sheet.name,
     actorId: actor.id, actorName: actor.name, capturedAt: new Date().toISOString() };
   replaceCurrentSnapshot({ ...currentSnapshot, robotConfigurations: [...all, row] });

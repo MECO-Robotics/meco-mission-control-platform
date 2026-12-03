@@ -57,15 +57,16 @@ test("default development platform stores acknowledge only durable commits and s
         const part = sheet.installed[0];
         const result = store.createTestResult({ projectId: sheet.projectId, targetRefs: [{ kind: "part-instance", id: part.instanceId }], title: "Encoder bench", status: "pass" });
         const evidence = store.getRobotConfigurations("climber").results.find(test => test.id === result.id);
-        const request = { operationId:"practice-configuration", robot:"practice", label:"Practice B", sourceId:null, basis:sheet.basis,
-          additions:[], changes:[{ instanceId:part.instanceId, installed:true, revision:"B" }], evidence:[{id:evidence.id, basis:evidence.basis}] };
+        const request = { operationId:"practice-configuration", robot:"practice", label:"Practice baseline", sourceId:null, basis:sheet.basis,
+          additions:[], changes:[], evidence:[{id:evidence.id, basis:evidence.basis}] };
         const practice = store.saveRobotConfiguration("climber", request, student);
         store.saveRobotConfiguration("climber", request, student);
         const { throws: rejectsCapture } = await import("node:assert/strict");
         rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"stale-test", evidence:[{id:evidence.id,basis:"old"}] }, student), /selected test changed/);
-        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"absent-test", changes:[{instanceId:part.instanceId, installed:false, revision:"B"}] }, student), /no longer covers/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"absent-test", changes:[{instanceId:part.instanceId, installed:false, revision:"B"}] }, student), /fitted component|no longer covers/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", {...request, operationId:"wrong-revision", changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}]},student), /no longer covers/);
         store.saveRobotConfiguration("climber", {...request, operationId:"competition-configuration", robot:"competition", label:"Competition A",
-          sourceId:practice.id, changes:[{instanceId:part.instanceId, installed:true, revision:"A"}], evidence:[] }, student);
+          sourceId:practice.id, changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}], evidence:[] }, student);
         const robot = db.projects.find(row => row.id === "project-robot-2026");
         const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
         store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
@@ -103,7 +104,7 @@ test("default development platform stores acknowledge only durable commits and s
         const {throws: assertThrows, equal} = await import("node:assert/strict");
         const fitted = store.getRobotConfigurations("climber").history;
         const { deepEqual } = await import("node:assert/strict");
-        deepEqual(fitted.map(row => [row.request.robot, row.parts[0].revision, row.results[0]?.title ?? null]), [["practice","B","Encoder bench"],["competition","A",null]]);
+        deepEqual(fitted.map(row => [row.request.robot, row.parts[0].revision, row.results[0]?.title ?? null]), [["practice",store.getRobotConfigurations("climber").installed[0].revision,"Encoder bench"],["competition","changed-revision",null]]);
         const pack = store.getSnapshot().batteryPacks[0];
         equal(pack.history.length, 6);
         assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
