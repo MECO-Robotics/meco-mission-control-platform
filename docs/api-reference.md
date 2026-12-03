@@ -199,6 +199,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
 
+### Robot fault investigations
+
+Read or append cases under `/api/robot-faults/:subsystemId`. An active robot-season roster member signs each entry. An observed symptom records the match or bench session, source reference and time or offset. A component selection retains its label at the time of observation. Interventions record work performed. Follow-up observations distinguish recurrence, failure to reproduce and inconclusive evidence. Closing a case requires a check that did not reproduce the symptom. A subsequent recurrence reopens the same case. A stable operation ID and the previous entry ID protect against duplicate or stale sign-offs.
+
 ## Media Uploads
 
 - `POST /api/media/presign-upload`: accepts `{ projectId, fileName, contentType, sizeBytes }` and returns an exact-length presigned image PUT in the project's team bucket.
