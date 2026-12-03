@@ -807,6 +807,7 @@ export interface PlatformSnapshot {
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  studentHandoffs?: import("./studentSuccession").Succession[];
   fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
   shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];

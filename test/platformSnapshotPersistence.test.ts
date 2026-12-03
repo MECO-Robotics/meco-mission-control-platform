@@ -457,6 +457,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
         await (release.default ?? release).verifyFabricationHandoff(first, second, headers);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
         await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
+        const succession = await import("./test/helpers/studentSuccessionHandoff.ts");
+        await (succession.default ?? succession).verifyStudentSuccession(first,mentor,student,headers,{authorization:"Bearer "+studentSession.token});
         const fs = await import("node:fs");
         fs.writeFileSync(${JSON.stringify(join(directory, "result.json"))}, JSON.stringify([a.id,b.id]));
       } finally { await first.close(); await second.close(); }
@@ -465,6 +467,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
     runProductionStoreScript(path, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const owner = store.createPlatformStore();
+      const duty = owner.run(() => store.getSnapshot().studentHandoffs?.find(row => row.id === "season-inventory"));
+      if (!duty || duty.history.at(-1).command.kind !== "resolve" || !duty.history.at(-3).proofLabel.includes("counted")) throw new Error("Lost signed demonstration, transfer or exception closure after restart.");
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
       const changes = owner.run(() => store.revisionSheet("pd-swerve-encoder-bracket").changes);

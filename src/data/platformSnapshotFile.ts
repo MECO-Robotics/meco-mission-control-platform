@@ -1,3 +1,4 @@
+import { successionRecord } from "../domain/studentSuccession";
 import { sponsorRecord } from "../domain/sponsorAgreement";
 import { revisionRecord } from "../domain/revisionDisposition";
 import { grantRecord } from "../domain/grantApplications";
@@ -53,6 +54,7 @@ const snapshotCollectionKeys = [
   "grantApplications",
   "outreachEvidence", "awardPackets",
   "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "studentHandoffs",
   "robotFaults",
   "pitInterviews",
   "allianceSelections",
@@ -74,6 +76,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "allianceSelections",
   "robotFaults",
   "stockCuts",
+  "studentHandoffs",
   "pitAssistance",
   "pitInterviews",
 ]);
@@ -82,6 +85,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
   sponsorAgreements: sponsorRecord,
   awardPackets: packetRow,
+  studentHandoffs: successionRecord,
   batteryPacks: packRecord,
   revisionChanges: revisionRecord,
   fabricationReleases: releaseEntry,
