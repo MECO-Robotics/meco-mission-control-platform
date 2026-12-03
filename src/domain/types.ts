@@ -795,6 +795,7 @@ export interface PlatformSnapshot {
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */
