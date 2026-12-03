@@ -59,7 +59,7 @@ export const retrospectiveCommand = z.discriminatedUnion("kind", [
 ]);
 export type RetroCommand = z.infer<typeof retrospectiveCommand>;
 const eventRef = z
-  .object({ id, title: z.string(), date: z.iso.date() })
+  .object({ id, title: z.string(), date: z.iso.date(), startAt: z.iso.datetime({offset:true}).nullable().optional() })
   .strict();
 const manifestLine = z
   .object({
@@ -217,11 +217,17 @@ export function applyRetrospective(
     id: event.id,
     title: event.title,
     date: event.date,
+    startAt: event.startAt,
   });
-  function plan(ownerId: string, nextEventId: string, after: string) {
+  function later(next: z.infer<typeof eventRef>, after: z.infer<typeof eventRef>) {
+    return next.id !== after.id && (next.startAt && after.startAt
+      ? Date.parse(next.startAt)>Date.parse(after.startAt)
+      : next.date>after.date);
+  }
+  function plan(ownerId: string, nextEventId: string, after: z.infer<typeof eventRef>) {
     const next = sheet.events.find((row) => row.id === nextEventId),
       owner = sheet.crew.find((row) => row.id === ownerId);
-    if (!next || next.date <= after || !owner)
+    if (!next || !later(next,after) || !owner)
       return fail("Choose a later project event and an active season owner.");
     signed.ownerName = owner.name;
     signed.target = reference(next);
@@ -240,7 +246,7 @@ export function applyRetrospective(
       return fail(
         "Explain how this background work log relates to the event observation.",
       );
-    plan(cmd.ownerId, cmd.nextEventId, event.date);
+    plan(cmd.ownerId, cmd.nextEventId, event);
     return {
       id: cmd.operationId,
       projectId,
@@ -273,7 +279,7 @@ export function applyRetrospective(
   const target = sheet.events.find((row) => row.id === owner.nextEventId);
   const earliest =
     [...prior.history].reverse().find((row) => row.command.kind === "verify")
-      ?.target?.date ?? prior.source.date;
+      ?.target ?? prior.source;
   if (cmd.kind === "reschedule") {
     if (last.command.kind === "verify")
       return fail(
@@ -303,9 +309,9 @@ export function applyRetrospective(
     plan(
       cmd.ownerId,
       cmd.nextEventId,
-      last.target?.date ?? currentPlan.target!.date,
+      last.target ?? currentPlan.target!,
     );
-  } else if (!target || target.date <= earliest)
+  } else if (!target || !later(target,earliest))
     return fail(
       "The verification event changed. Assign a new verification plan before signing.",
     );

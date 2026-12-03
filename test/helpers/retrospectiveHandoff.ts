@@ -12,6 +12,13 @@ export function exerciseRetrospectiveHandoff() {
   const opening: RetroCommand = { kind: "open", operationId: "retro-opening", eventId: source.id,
     nextEventId:firstTarget.id, workLogId:context.workLogs[0].id, logContext:"Shop log records the replacement sensor.",
     ownerId:owner.id, issue:"A spare sensor was omitted", change:"Revise cart check",check:"Inspect the actual spare at load-in" };
+  const state=getSnapshot();
+  const day="2025-10-10";
+  function onSameDay(time:string) {
+    return {...state,milestones:state.milestones.map(e=>e.id===source.id?{...e,startAt:day+"T09:00:00Z",endAt:null}:e.id===firstTarget.id?{...e,startAt:day+"T"+time+"Z",endAt:null}:e)};
+  }
+  assert.equal(applyRetrospective(onSameDay("18:00:00"),projectId,opening,owner,false).history[0].target?.startAt,day+"T18:00:00Z");
+  assert.throws(()=>applyRetrospective(onSameDay("08:00:00"),projectId,opening,owner,false),/later project event/);
   sign(opening); sign(opening);
   const link = { actionId:opening.operationId,previousId:opening.operationId };
   const implementation: RetroCommand = { kind:"implement",operationId:"retro-change",...link,evidence:"Cart list revised",lineId:null,manifestRevision:null };
