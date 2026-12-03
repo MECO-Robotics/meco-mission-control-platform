@@ -790,8 +790,11 @@ export interface SlackHomeResponse {
 export interface PlatformSnapshot {
   robotConfigurations?: import("./robotConfiguration").Configuration[];
   batteryPacks?: import("./batteryFleet").Pack[];
+  scoutCoverage?: import("./scoutCoverage").Coverage[];
+  scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
+  eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
