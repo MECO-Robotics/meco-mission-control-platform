@@ -1,3 +1,4 @@
+import { revisionRecord } from "../domain/revisionDisposition";
 import { grantRecord } from "../domain/grantApplications";
 import { releaseEntry } from "../domain/fabricationRelease";
 import { evidenceRow, packetRow } from "../domain/outreachEvidence";
@@ -35,7 +36,7 @@ export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 
 const snapshotCollectionKeys = [
   "observationReviews",
-  "fabricationReleases", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
   "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
   "stockCuts",
@@ -58,7 +59,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "driveEvidenceReviews",
   "grantApplications",
   "outreachEvidence", "awardPackets",
-  "fabricationReleases", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
   "robotConfigurations",
   "observationReviews",
   "allianceSelections",
@@ -72,6 +73,7 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   outreachEvidence: evidenceRow,
   awardPackets: packetRow,
   batteryPacks: packRecord,
+  revisionChanges: revisionRecord,
   fabricationReleases: releaseEntry,
   shopAppointments: appointmentRecord,
   robotFaults: faultRecord,

@@ -11,6 +11,7 @@ import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
 import { packingUpdate } from "../domain/packingManifest";
+import { registerDispositionRoutes } from "./revisionDispositionRoutes";
 import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
@@ -432,6 +433,7 @@ export async function registerRoutes(
     return true;
   };
 
+  registerDispositionRoutes(app, requireApiSessionIfEnabled);
   registerFabricationReleaseRoutes(app, requireApiSessionIfEnabled);
   registerShopAppointmentRoutes(app, requireApiSessionIfEnabled);
   registerEventSpareRoutes(app, requireApiSessionIfEnabled);

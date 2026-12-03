@@ -415,6 +415,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const revision = await import("./test/helpers/revisionDispositionHandoff.ts");
+        await (revision.default ?? revision).verifyRevisionHandoff(first, second, headers, mobileSessionStore);
         const release = await import("./test/helpers/fabricationHandoff.ts");
         await (release.default ?? release).verifyFabricationHandoff(first, second, headers);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
@@ -429,6 +431,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const changes = owner.run(() => store.revisionSheet("pd-swerve-encoder-bracket").changes);
+      if (changes.at(-1)?.history.length !== 4 || changes.at(-1)?.toRevision !== "C-review") throw new Error("Lost revision disposition after restart.");
       const driveRun = owner.run(() => store.getSnapshot().driveEvidenceReviews?.find(review => review.id === "sync")?.history.at(-1)?.trial);
       if (driveRun?.value !== 2.7 || driveRun?.unit !== "s" || driveRun.setup !== "Lift") throw new Error("Lost signed drive follow-up across restart.");
       const released = owner.run(() => store.fabricationSheet("manufacture-tablet-bracket-cut"));
