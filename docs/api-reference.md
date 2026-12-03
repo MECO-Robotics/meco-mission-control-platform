@@ -2,6 +2,10 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Competition alliance selection
+
+`GET /api/milestones/:eventId/scouting/selection` returns the competition's role-based rankings, invitation history and current target role. The corresponding POST requires a signed-in active lead, mentor or administrator. Ranking, removing, changing roles, recording an invitation and correcting an invitation share a board revision. A correction references the current invitation for that team and requires a reason.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.
@@ -336,6 +340,10 @@ GET or POST `/api/tasks/:taskId/shop-appointments` to review the signed pairing'
 
 GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
 
+## Grant applications
+
+Active project-season roster members can read and append signed grant records with `GET` and `POST /api/grants/:projectId` for a non-robot project. Mutations carry a grant ID, expected entry count, operation ID and one command (`open`, `screen`, `submit`, `decision` or `report`). Applicants attach a frozen outreach snapshot from the same team and season. Application and report leads or mentors sign submissions. Mentors or admins record funder decisions.
+
 ## Scout station coverage
 
 GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualification station slots, attributed reports and handoff history. Leads, mentors and administrators may POST a station, inclusive match range, outgoing and incoming scout IDs, previous revision and operation ID. A null incoming scout leaves a gap. Completed reports keep their original observer. Preparing an offline sheet includes current assignments. Later handoffs apply to outstanding matches only.
@@ -343,6 +351,10 @@ GET `/api/milestones/:eventId/scouting/coverage` lists active event crew, qualif
 ## Video re-scout review
 
 GET `/api/milestones/:eventId/scouting/reviews` groups original observations by competition, canonical match label and team. POST to the same route to assign a reviewer, submit a video URL and time offset, or sign the decision. Each action checks the latest entry and original-report fingerprint. The event scouting register includes accepted findings separately from the immutable observations and flags previous decisions that need further review.
+
+### Pit interviews
+
+Event scouting exposes `GET` and `POST /api/milestones/:eventId/scouting/pit-visits`. A lead schedules team interviews and evidence-based follow-ups. The assigned event scout records the team's answer or an unsuccessful visit. Follow-up comparisons retain the selected event observation, scout, and reason. Closing records a signed disposition. Each change includes an operation ID, and updates require the previous visit entry.
 
 ## External fabrication drawing releases
 
