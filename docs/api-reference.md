@@ -79,6 +79,10 @@ Retention policy:
   `seasonId`, `projectId`, `entityType`, `from`, and `to` query filters. Date filters use ISO
   datetimes and are inclusive.
 
+### Event pit assistance
+
+GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in a robot competition. Active season crew can record a need or offer on behalf of a team. The requester or an event lead selects an offer, explicitly replaces a prior selection, confirms fulfillment or cancels. The offer recorder or lead may withdraw it. Withdrawal of the accepted offer reopens the request and preserves other offers. Every change includes its operation ID and previous signed entry. The ledger records coordination and handoff separately from physical inventory transactions.
+
 ## Tutorial Session
 
 - `POST /api/tutorial/session/start`: starts an interactive tutorial session from the baseline state.

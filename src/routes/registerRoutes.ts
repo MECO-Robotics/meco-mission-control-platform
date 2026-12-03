@@ -1,3 +1,4 @@
+import { registerPitAssistanceRoutes } from "./pitAssistanceRoutes";
 import { registerMaterialCountRoutes } from "./materialCountRoutes";
 import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
@@ -1644,6 +1645,7 @@ export async function registerRoutes(
     });
 
   registerBatteryRoutes(app, requireApiSessionIfEnabled);
+  registerPitAssistanceRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
   registerMaterialCountRoutes(app, requireApiSessionIfEnabled);

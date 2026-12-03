@@ -1,3 +1,4 @@
+import { applyAssistance, type AssistanceCommand } from "../domain/pitAssistance";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -4225,9 +4226,9 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
+  if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
+    throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
   }
   if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
@@ -4384,7 +4385,19 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
   return saved;
 }
 
+export function recordPitAssistance(eventId: string, command: AssistanceCommand, actor: { id: string; name: string }, coordinator: boolean) {
+  const records = currentSnapshot.pitAssistance ?? [];
+  const updated = applyAssistance(records, eventId, command, actor, coordinator);
+  const previous = records.find(row => row.id === updated.id);
+  if (previous !== updated) replaceCurrentSnapshot({ ...currentSnapshot, pitAssistance: previous
+    ? records.map(row => row.id === updated.id ? updated : row) : [...records, updated] });
+  return updated;
+}
+
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId)) {
+    throw Object.assign(new Error("This event has signed pit assistance records."), { statusCode: 409 });
+  }
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }
