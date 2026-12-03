@@ -5666,22 +5666,11 @@ export function removePurchaseItem(
 }
 
 export function createMember(input: MemberInput) {
-  const memberIds = new Set(currentSnapshot.members.map((member) => member.id));
-  for (const record of currentSnapshot.machineQualifications ?? []) {
-    memberIds.add(record.memberId);
-    memberIds.add(record.actorId);
-  }
-  for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
-  for (const slot of currentSnapshot.shopAppointments ?? []) {
-    memberIds.add(slot.actorId);
-    if (slot.withdrawal) memberIds.add(slot.withdrawal.actorId);
-  }
-  for (const hold of currentSnapshot.eventSpares ?? []) for (const entry of hold.history) memberIds.add(entry.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
   const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
   const member: Member = {
-    id: uniqueId(toSlug(input.name) || "member", memberIds),
+    id: randomUUID(),
     name: input.name,
     email: (input.email ?? "").trim(),
     photoUrl: (input.photoUrl ?? "").trim(),

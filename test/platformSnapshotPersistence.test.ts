@@ -49,7 +49,9 @@ test("default development platform stores acknowledge only durable commits and s
         const tx = await store.acquireSnapshotMutation(); tx.enter();
         const retro = await import("./test/helpers/retrospectiveHandoff.ts"); (retro.default ?? retro).exerciseRetrospectiveHandoff();
         const pitEvent = "week-zero-may-09";
-        const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
+        const runnerProfile = { name: "Pit runner", email: "first-runner@example.test", role: "student" };
+        const pitActor = store.createMember(runnerProfile);
+        const otherRunner = { id: "crew-helper", name: "Helper" };
         const pitRequest = "pit-help-req";
         const sign = (cmd, actor=pitActor) => store.recordPitAssistance(pitEvent, cmd, actor, false);
         sign({ kind:"request",operationId:pitRequest, team:1100, need:"One belt",meetingPoint:"Pit 1100",neededBy:"Q15" });
@@ -65,6 +67,12 @@ test("default development platform stores acknowledge only durable commits and s
         sign({kind:"withdraw",operationId:"pit-withdrawn-one",requestId:pitRequest,previousId:"pit-accept-one",offerId:"pit-offer-one",note:"Volunteer unavailable"},otherRunner);
         sign({...accept,operationId:"pit-accept-two",previousId:"pit-withdrawn-one",offerId:"pit-offer-two"});
         sign({kind:"fulfill",operationId:"pit-handed-off",requestId:pitRequest,previousId:"pit-accept-two",note:"Received at cart 971"});
+        store.removeMember(pitActor.id);
+        const successor = store.createMember({ ...runnerProfile, email: "next-runner@example.test" });
+        const { equal, notEqual } = await import("node:assert/strict");
+        const signed = store.getSnapshot().pitAssistance.find(row => row.id === pitRequest).history[0];
+        equal(signed.actorId, pitActor.id);
+        notEqual(successor.id, signed.actorId);
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
