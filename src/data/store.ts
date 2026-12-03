@@ -1,3 +1,4 @@
+import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
 import { isDeepStrictEqual } from "node:util";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
@@ -2681,6 +2682,70 @@ export function updateSubsystem(subsystemId: string, input: Partial<SubsystemInp
   return updatedSubsystem;
 }
 
+export function getRobotConfigurations(subsystemId: string) {
+  const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
+  const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
+  if (!subsystem || !project) throw Object.assign(new Error("Robot subsystem not found."), { statusCode: 404 });
+  const installed: FittedPart[] = [];
+  const definitions = new Map(currentSnapshot.partDefinitions.map(part => [part.id, part]));
+  for (const part of currentSnapshot.partInstances) {
+    if (part.location.kind !== "installed" || part.location.subsystemId !== subsystemId) continue;
+    const definition = definitions.get(part.partDefinitionId);
+    if (definition) installed.push({ instanceId: part.id, definitionId: definition.id, mechanismId: part.location.mechanismId, name: definition.name, revision: definition.revision, installed: true });
+  }
+  installed.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  const basis = createHash("sha256").update(JSON.stringify(installed)).digest("hex");
+  const history = (currentSnapshot.robotConfigurations ?? []).filter(config => config.subsystemId === subsystemId && config.projectId === project.id);
+  const slots = new Map<string, FittedPart>();
+  for (const record of history) for (const part of record.parts) slots.set(part.instanceId, part);
+  for (const part of installed) slots.set(part.instanceId, part);
+  const results = currentSnapshot.testResults.filter(result => result.projectId === project.id).flatMap(result => {
+    const subsystemWide = result.targetRefs.some(ref => ref.kind === "subsystem" && ref.id === subsystemId);
+    const instanceIds = [...slots.values()].filter(part => result.inspectedPartInstanceIds
+      ? result.inspectedPartInstanceIds.includes(part.instanceId)
+      : result.targetRefs.some(ref => (ref.kind === "part-instance" && ref.id === part.instanceId)
+        || (ref.kind === "part-definition" && ref.id === part.definitionId)
+        || (ref.kind === "mechanism" && ref.id === part.mechanismId))).map(part => part.instanceId);
+    const evidenceBasis = createHash("sha256").update(JSON.stringify([result, subsystemWide, instanceIds.sort()])).digest("hex");
+    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, instanceIds, subsystemWide }] : [];
+  });
+  return { installed, basis, history, results, name: subsystem.name, projectId: project.id, seasonId: project.seasonId };
+}
+
+export function saveRobotConfiguration(subsystemId: string, request: ConfigurationRequest, actor: { id: string; name: string }) {
+  const sheet = getRobotConfigurations(subsystemId);
+  const all = currentSnapshot.robotConfigurations ?? [];
+  const previous = all.find(row => row.id === request.operationId);
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (previous) {
+    if (previous.subsystemId === subsystemId && previous.actorId === actor.id && isDeepStrictEqual(previous.request, request)) return previous;
+    return conflict("This capture ID already identifies another configuration.");
+  }
+  const source = request.sourceId ? sheet.history.find(row => row.id === request.sourceId) : null;
+  if ((request.sourceId && !source) || request.basis !== sheet.basis) return conflict("The source configuration changed. Refresh and check the fitted hardware.");
+  const base = new Map((source?.parts ?? sheet.installed).map(part => [part.instanceId, part]));
+  for (const id of request.additions) {
+    const part = sheet.installed.find(candidate => candidate.instanceId === id);
+    if (!source || base.has(id) || !part) return conflict("Choose an additional component installed on this subsystem.");
+    base.set(id, part);
+  }
+  const changes = new Map(request.changes.map(row => [row.instanceId, row]));
+  if (changes.size !== request.changes.length || request.changes.some(row => !base.has(row.instanceId))) {
+    return conflict("Check each fitted component against the chosen source.");
+  }
+  const parts = [...base.values()].map(part => ({ ...part, ...changes.get(part.instanceId) }));
+  if (!parts.length) return conflict("There are no installed catalog components in this configuration.");
+  const fittedIds = new Set(parts.filter(part => part.installed).map(part => part.instanceId));
+  const selected = new Map(request.evidence.map(ref => [ref.id, ref.basis]));
+  const results = sheet.results.filter(result => result.basis === selected.get(result.id)
+    && (result.subsystemWide || result.instanceIds.some(id => fittedIds.has(id))));
+  if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers fitted hardware. Refresh and review the evidence.");
+  const row: Configuration = { id: request.operationId, request, parts, results, subsystemId, projectId: sheet.projectId, subsystemName: sheet.name,
+    actorId: actor.id, actorName: actor.name, capturedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, robotConfigurations: [...all, row] });
+  return row;
+}
+
 export function removeSubsystem(subsystemId: string) {
   const subsystem = currentSnapshot.subsystems.find(
     (candidate) => candidate.id === subsystemId,
@@ -2705,6 +2770,9 @@ export function removeSubsystem(subsystemId: string) {
     }
   }
 
+  if (currentSnapshot.robotConfigurations?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
+    throw Object.assign(new Error("Archive subsystems with recorded configurations to preserve their test evidence."), { statusCode: 409 });
+  }
   const mechanismIdsToRemove = new Set(
     currentSnapshot.mechanisms
       .filter((mechanism) => subsystemIdsToRemove.has(mechanism.subsystemId))

@@ -199,6 +199,10 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 - `PATCH /api/part-instances/:partInstanceId`: update a part instance.
 - `DELETE /api/part-instances/:partInstanceId`: delete a part instance.
 
+### Fitted hardware captures
+
+GET `/api/robot-configurations/:subsystemId` returns current installed components, eligible test evidence and signed historical captures. A season roster member can POST a capture for the practice or competition robot using the displayed catalog digest and selected test digests. Copying a capture preserves its fitted references and allows explicitly adding newly installed components. The server rejects stale evidence and identifies retries by actor, operation ID and command contents.
+
 ## Media Uploads
 
 - `POST /api/media/presign-upload`: accepts `{ projectId, fileName, contentType, sizeBytes }` and returns an exact-length presigned image PUT in the project's team bucket.

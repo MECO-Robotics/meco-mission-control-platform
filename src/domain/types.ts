@@ -788,6 +788,7 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  robotConfigurations?: import("./robotConfiguration").Configuration[];
   batteryPacks?: import("./batteryFleet").Pack[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
