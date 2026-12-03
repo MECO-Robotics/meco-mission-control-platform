@@ -1,4 +1,5 @@
 import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
+import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -2819,6 +2820,51 @@ export function saveRobotConfiguration(subsystemId: string, request: Configurati
   return row;
 }
 
+export function robotFaultSheet(subsystemId: string) {
+  const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
+  const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
+  if (!subsystem || !project) throw Object.assign(new Error("Robot subsystem not found."), { statusCode: 404 });
+  const components = currentSnapshot.partInstances.filter(row => partInstanceSubsystemId(row) === subsystemId).map(row => {
+    const part = currentSnapshot.partDefinitions.find(def => def.id === row.partDefinitionId);
+    return { id: row.id, label: (part ? part.name + " " + part.revision + " · " : "") + row.id };
+  });
+  const cases = (currentSnapshot.robotFaults ?? []).filter(row => row.subsystemId === subsystemId && row.projectId === project.id);
+  return { cases: cases.map(row => ({ ...row, state: faultState(row) })), components, seasonId: project.seasonId, projectId: project.id };
+}
+
+export function recordRobotFault(subsystemId: string, command: FaultCommand, actor: { id: string; name: string }) {
+  const sheet = robotFaultSheet(subsystemId);
+  const cases = currentSnapshot.robotFaults ?? [];
+  const id = command.kind === "observe" ? command.operationId : command.caseId;
+  const existing = cases.find(row => row.id === id);
+  const fail = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (existing && (existing.subsystemId !== subsystemId || existing.projectId !== sheet.projectId)) return fail("Investigation belongs to a different robot subsystem.");
+  const prior = existing?.entries.find(row => row.command.operationId === command.operationId);
+  if (existing && prior) {
+    if (prior.actorId === actor.id && isDeepStrictEqual(command, prior.command)) return existing;
+    return fail("A different entry already used this operation ID.");
+  }
+  let componentLabel: string | null = null;
+  if (command.kind === "observe") {
+    if (existing) return fail("An investigation already uses this ID.");
+    if (command.componentId) {
+      const part = sheet.components.find(row => row.id === command.componentId);
+      if (!part) return fail("The selected component is no longer associated with this subsystem.");
+      componentLabel = part.label;
+    }
+  } else {
+    if (!existing) throw Object.assign(new Error("Investigation not found."), { statusCode: 404 });
+    if (existing.entries.at(-1)?.command.operationId !== command.previousEntryId) return fail("The investigation changed. Refresh its history before signing.");
+    const state = faultState(existing);
+    if (state === "closed" && !(command.kind === "check" && command.outcome === "symptom-returned")) return fail("Record a recurrence to reopen a closed investigation.");
+    if (command.kind === "close" && state !== "monitoring") return fail("Record a check in which the symptom was not reproduced before closing.");
+  }
+  const entry = { at: new Date().toISOString(), actorId: actor.id, actorName: actor.name, command, componentLabel };
+  const saved: RobotFault = { id, projectId: sheet.projectId, subsystemId, entries: [...(existing?.entries ?? []), entry] };
+  replaceCurrentSnapshot({ ...currentSnapshot, robotFaults: existing ? cases.map(row => row.id === id ? saved : row) : [...cases, saved] });
+  return saved;
+}
+
 export function removeSubsystem(subsystemId: string) {
   const subsystem = currentSnapshot.subsystems.find(
     (candidate) => candidate.id === subsystemId,
@@ -2845,6 +2891,9 @@ export function removeSubsystem(subsystemId: string) {
 
   if (currentSnapshot.robotConfigurations?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
     throw Object.assign(new Error("Archive subsystems with recorded configurations to preserve their test evidence."), { statusCode: 409 });
+  }
+  if (currentSnapshot.robotFaults?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
+    throw Object.assign(new Error("Archive subsystems with recorded fault investigations to retain the case history."), { statusCode: 409 });
   }
   const mechanismIdsToRemove = new Set(
     currentSnapshot.mechanisms

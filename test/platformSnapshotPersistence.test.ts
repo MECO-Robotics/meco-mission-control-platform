@@ -51,18 +51,23 @@ test("default development platform stores acknowledge only durable commits and s
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
+        const evidence = { session: "Qualification 3", reference: "Driver Station 14h05 log", timeReference: "00:16.3" };
+        store.recordRobotFault("drive", {kind:"observe", operationId:"observed-fault", symptom:"Drive output dropped", componentId:null, evidence}, student);
+        store.recordRobotFault("drive", {kind:"intervene", operationId:"replaced-lead", caseId:"observed-fault", previousEntryId:"observed-fault", work:"Replaced connector", changedComponent:"Spare lead C"}, repairer);
+        store.recordRobotFault("drive", {kind:"check", operationId:"followup-test", caseId:"observed-fault", previousEntryId:"replaced-lead", outcome:"not-reproduced", observation:"Normal response under load", evidence:{...evidence,session:"Bench", reference:"Test video",timeReference:"00:12"}}, student);
+        store.recordRobotFault("drive", {kind:"close", operationId:"case-closure", caseId:"observed-fault", previousEntryId:"followup-test", decision:"Resume field trials"}, repairer);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
         const sheet = store.getRobotConfigurations("climber");
         const part = sheet.installed[0];
         const result = store.createTestResult({ projectId: sheet.projectId, targetRefs: [{ kind: "part-instance", id: part.instanceId }], title: "Encoder bench", status: "pass" });
-        const evidence = store.getRobotConfigurations("climber").results.find(test => test.id === result.id);
+        const benchEvidence = store.getRobotConfigurations("climber").results.find(test => test.id === result.id);
         const request = { operationId:"practice-configuration", robot:"practice", label:"Practice baseline", sourceId:null, basis:sheet.basis,
-          additions:[], changes:[], evidence:[{id:evidence.id, basis:evidence.basis}] };
+          additions:[], changes:[], evidence:[{id:benchEvidence.id, basis:benchEvidence.basis}] };
         const practice = store.saveRobotConfiguration("climber", request, student);
         store.saveRobotConfiguration("climber", request, student);
         const { throws: rejectsCapture } = await import("node:assert/strict");
-        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"stale-test", evidence:[{id:evidence.id,basis:"old"}] }, student), /selected test changed/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"stale-test", evidence:[{id:benchEvidence.id,basis:"old"}] }, student), /selected test changed/);
         rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"absent-test", changes:[{instanceId:part.instanceId, installed:false, revision:"B"}] }, student), /fitted component|no longer covers/);
         rejectsCapture(() => store.saveRobotConfiguration("climber", {...request, operationId:"wrong-revision", changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}]},student), /no longer covers/);
         store.saveRobotConfiguration("climber", {...request, operationId:"competition-configuration", robot:"competition", label:"Competition A",
@@ -105,6 +110,14 @@ test("default development platform stores acknowledge only durable commits and s
         const fitted = store.getRobotConfigurations("climber").history;
         const { deepEqual } = await import("node:assert/strict");
         deepEqual(fitted.map(row => [row.request.robot, row.parts[0].revision, row.results[0]?.title ?? null]), [["practice",store.getRobotConfigurations("climber").installed[0].revision,"Encoder bench"],["competition","changed-revision",null]]);
+        const record = store.robotFaultSheet("drive").cases[0];
+        equal(record.state, "closed");
+        const recurrence = {kind:"check", operationId:"next-recurrence", caseId:record.id, previousEntryId:"case-closure", outcome:"symptom-returned", observation:"Output dropped again", evidence:{session:"Qualification 7",reference:"DS log 17h21",timeReference:"00:49"}};
+        assertThrows(() => store.recordRobotFault("drive", {...recurrence,previousEntryId:"followup-test"}, student), /changed/);
+        store.recordRobotFault("drive", recurrence, student);
+        store.recordRobotFault("drive", recurrence, student);
+        equal(store.robotFaultSheet("drive").cases[0].state,"recurred");
+        equal(store.robotFaultSheet("drive").cases[0].entries.length,5);
         const pack = store.getSnapshot().batteryPacks[0];
         equal(pack.history.length, 6);
         assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
