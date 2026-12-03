@@ -47,6 +47,23 @@ test("default development platform stores acknowledge only durable commits and s
       process.env.NODE_ENV = "test";
       await owner.run(async () => {
         const tx = await store.acquireSnapshotMutation(); tx.enter();
+        const pitEvent = "week-zero-may-09";
+        const pitActor = { id:"crew-pit",name:"Pit runner" }, otherRunner = { id:"crew-helper", name:"Helper" };
+        const pitRequest = "pit-help-req";
+        const sign = (cmd, actor=pitActor) => store.recordPitAssistance(pitEvent, cmd, actor, false);
+        sign({ kind:"request",operationId:pitRequest, team:1100, need:"One belt",meetingPoint:"Pit 1100",neededBy:"Q15" });
+        const offer = (id, previousId, team) => ({kind:"offer",operationId:id,requestId:pitRequest,previousId,team,supply:"A belt",pickup:"At the cart"});
+        sign(offer("pit-offer-one",pitRequest,179),otherRunner);
+        sign(offer("pit-offer-two","pit-offer-one",971),otherRunner);
+        const accept = {kind:"accept",operationId:"pit-accept-one",requestId:pitRequest,previousId:"pit-offer-two",replacesOfferId:null,offerId:"pit-offer-one",note:"Confirmed"};
+        const { throws: rejectPit } = await import("node:assert/strict");
+        rejectPit(() => sign(accept,otherRunner),/request owner/);
+        sign(accept); sign(accept);
+        rejectPit(() => sign({...accept,operationId:"pit-stale-two",offerId:"pit-offer-two"}),/changed/);
+        rejectPit(() => store.updateMilestone(pitEvent,{type:"practice"}),/robot competition/);
+        sign({kind:"withdraw",operationId:"pit-withdrawn-one",requestId:pitRequest,previousId:"pit-accept-one",offerId:"pit-offer-one",note:"Volunteer unavailable"},otherRunner);
+        sign({...accept,operationId:"pit-accept-two",previousId:"pit-withdrawn-one",offerId:"pit-offer-two"});
+        sign({kind:"fulfill",operationId:"pit-handed-off",requestId:pitRequest,previousId:"pit-accept-two",note:"Received at cart 971"});
         const task = store.getSnapshot().tasks[0];
         store.updateTask(task.id, { title: "Development durable command" });
         const db = store.getSnapshot();
@@ -70,6 +87,20 @@ test("default development platform stores acknowledge only durable commits and s
         store.recordRobotFault("drive", {kind:"close", operationId:"case-closure", caseId:"observed-fault", previousEntryId:"followup-test", decision:"Resume field trials"}, repairer);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const sheet = store.getRobotConfigurations("climber");
+        const part = sheet.installed[0];
+        const result = store.createTestResult({ projectId: sheet.projectId, targetRefs: [{ kind: "part-instance", id: part.instanceId }], title: "Encoder bench", status: "pass" });
+        const benchEvidence = store.getRobotConfigurations("climber").results.find(test => test.id === result.id);
+        const request = { operationId:"practice-configuration", robot:"practice", label:"Practice baseline", sourceId:null, basis:sheet.basis,
+          additions:[], changes:[], evidence:[{id:benchEvidence.id, basis:benchEvidence.basis}] };
+        const practice = store.saveRobotConfiguration("climber", request, student);
+        store.saveRobotConfiguration("climber", request, student);
+        const { throws: rejectsCapture } = await import("node:assert/strict");
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"stale-test", evidence:[{id:benchEvidence.id,basis:"old"}] }, student), /selected test changed/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", { ...request, operationId:"absent-test", changes:[{instanceId:part.instanceId, installed:false, revision:"B"}] }, student), /fitted component|no longer covers/);
+        rejectsCapture(() => store.saveRobotConfiguration("climber", {...request, operationId:"wrong-revision", changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}]},student), /no longer covers/);
+        store.saveRobotConfiguration("climber", {...request, operationId:"competition-configuration", robot:"competition", label:"Competition A",
+          sourceId:practice.id, changes:[{instanceId:part.instanceId, installed:true, revision:"changed-revision"}], evidence:[] }, student);
         const robot = db.projects.find(row => row.id === "project-robot-2026");
         const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
         store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
@@ -96,6 +127,8 @@ test("default development platform stores acknowledge only durable commits and s
       });
     `, "development");
     assert.equal(JSON.parse(readFileSync(snapshotPath, "utf8")).tasks[0].title, "Development durable command");
+    const handoff = JSON.parse(readFileSync(snapshotPath, "utf8")).pitAssistance[0];
+    assert.deepEqual(handoff.history.map((row: { command: { kind: string } }) => row.command.kind), ["request","offer","offer","accept","withdraw","accept","fulfill"]);
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const outreach = store.readOutreachRegister("project-outreach-2026");
@@ -109,6 +142,9 @@ test("default development platform stores acknowledge only durable commits and s
       try {
         const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
         const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const fitted = store.getRobotConfigurations("climber").history;
+        const { deepEqual } = await import("node:assert/strict");
+        deepEqual(fitted.map(row => [row.request.robot, row.parts[0].revision, row.results[0]?.title ?? null]), [["practice",store.getRobotConfigurations("climber").installed[0].revision,"Encoder bench"],["competition","changed-revision",null]]);
         const record = store.robotFaultSheet("drive").cases[0];
         equal(record.state, "closed");
         const recurrence = {kind:"check", operationId:"next-recurrence", caseId:record.id, previousEntryId:"case-closure", outcome:"symptom-returned", observation:"Output dropped again", evidence:{session:"Qualification 7",reference:"DS log 17h21",timeReference:"00:49"}};
@@ -128,6 +164,26 @@ test("default development platform stores acknowledge only durable commits and s
         const scoutSheet = store.getSnapshot().scoutingSheets[0];
         assertEqual(scoutSheet.scoutId, student.id);
         assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
+        const pit = (command, actor = repairer, manager = true) => store.recordPitInterview(event.id, command, actor, manager);
+        const visit = {kind:"schedule", team:42, assigneeId:student.id, meetup:"Pit entrance after Q1", question:"What cycle rate can you maintain?", operationId:"visit-42"};
+        pit(visit);
+        const report = {kind:"report", visitId:"visit-42", previousId:"visit-42", operationId:"answer-1", claim:"Three cycles"};
+        assertScoutThrows(() => pit(report), /assigned scout/);
+        pit(report, student, false);
+        pit(report, student, false);
+        const {interviewSources} = (await import("./src/domain/pitInterview.ts")).default;
+        const source = interviewSources([scoutSheet], event.id)[0];
+        const followup = {kind:"followup", visitId:"visit-42", previousId:"answer-1", operationId:"compare-1", assigneeId:repairer.id, meetup:"After Q2", question:"Did defense change your plan?", sourceId:source.id, comparison:"conflicts", rationale:"No cycles observed in Q1"};
+        assertScoutThrows(() => pit({...followup, sourceId:"another-source"}), /this team/);
+        pit(followup);
+        pit({...report, previousId:"compare-1", operationId:"answer-2", claim:"We played defense for our partner"}, repairer, false);
+        const close = {kind:"finish", visitId:"visit-42", previousId:"answer-2", operationId:"close-visit", reason:"Defense assignment explains the Q1 difference"};
+        assertScoutThrows(() => pit(close, student, false), /lead/);
+        pit(close);
+        const journal = store.getSnapshot().pitInterviews[0].history;
+        assertEqual(journal.length, 5);
+        assertEqual(journal[2].source.cycles, 0);
+        assertEqual(journal[1].actorId, student.id);
         const rotate = {operationId:"cover-relief", previousId:"coverage-red1", first:1, last:3, station:"Red 1", fromScout:student.id, toScout:repairer.id};
         store.saveScoutCoverage(event.id, rotate, repairer);
         store.saveScoutCoverage(event.id, rotate, repairer);
@@ -164,6 +220,13 @@ test("default development platform stores acknowledge only durable commits and s
         assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
         assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
         assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
+        pit({...visit, operationId:"visit-42-again"});
+        pit({...report, visitId:"visit-42-again", previousId:"visit-42-again", operationId:"answer-3"}, student, false);
+        const missed = interviewSources(store.getSnapshot().scoutingSheets, event.id).find(row => row.status === "missed");
+        const resolve = {kind:"resolve", visitId:"visit-42-again", previousId:"answer-3", operationId:"resolve-42", comparison:"supports", sourceId:source.id, rationale:"Defense validated the robot's reported role"};
+        assertScoutThrows(() => pit({...resolve, sourceId:missed.id}), /inconclusive/);
+        pit(resolve);
+        assertEqual(store.getSnapshot().pitInterviews.at(-1).history.at(-1).source.match, "Q1");
         const reliefAfterMiss = {...rotate, previousId:"cover-relief", operationId:"cover-backup", first:2, last:2, fromScout:repairer.id, toScout:student.id};
         store.saveScoutCoverage(event.id, reliefAfterMiss, repairer);
         assertEqual(store.getSnapshot().scoutCoverage.at(-1).matches.join(","), "2");
@@ -317,6 +380,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
           const tasks = response.json().tasks;
           if (tasks.find(task => task.id === a.id)?.title !== "Sequential first app" || tasks.find(task => task.id === b.id)?.title !== "Sequential second app") throw new Error("An app lost a committed write");
         }
+        const release = await import("./test/helpers/fabricationHandoff.ts");
+        await (release.default ?? release).verifyFabricationHandoff(first, second, headers);
         const pairing = await import("./test/helpers/machinePairingHandoff.ts");
         await (pairing.default ?? pairing).verifyMachinePairing(first, second, headers, mentor.id, mobileSessionStore);
         const fs = await import("node:fs");
@@ -329,6 +394,8 @@ test("development apps sharing a durable snapshot coordinate sequential and conc
       const owner = store.createPlatformStore();
       const spares = owner.run(() => store.eventSpareSheet("mat-m3-hardware"));
       if (spares.onHand !== 1 || spares.available !== 0 || spares.records[0]?.history.length !== 4) throw new Error("Lost event spare handoff.");
+      const released = owner.run(() => store.fabricationSheet("manufacture-tablet-bracket-cut"));
+      if (released.history.length !== 6 || released.lots[0]?.accepted !== 2 || released.lots[1]?.allocated !== 5 || released.lots[1]?.rejected !== 1 || released.receipts[0]?.available !== 0) throw new Error("Lost external drawing packet or inspection history.");
       const shopBookings = owner.run(() => store.getSnapshot().shopAppointments);
       if (shopBookings?.length !== 4 || !shopBookings.some(row => row.withdrawal?.reason === "Pit repair has priority")) throw new Error("Shop appointment or withdrawal missing after restart.");
       const pairing = owner.run(() => store.getSnapshot().machinePairings?.find(row => row.taskId === "manufacture-guard-cnc"));

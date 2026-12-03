@@ -1,9 +1,10 @@
 import { reviewCommand, reviewGroups } from "../domain/observationReview";
+import { interviewCommand, interviewSources, interviewState } from "../domain/pitInterview";
 import { coverageChange, coverageView } from "../domain/scoutCoverage";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getSessionFromRequest } from "../auth/authService";
-import { getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
+import { recordPitInterview, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
 import { turnaroundCrew } from "../domain/matchTurnaround";
 import { sheetImport, sheetKey } from "../domain/scoutingSheet";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -54,6 +55,24 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
     if (!input) return reply;
     recordObservationReview(req.params.eventId, input.data, actor, canManage);
     return reviews(req);
+  });
+  function interviews(req: Request) {
+    const state = getSnapshot(), eventId = req.params.eventId;
+    const { actor, canManage, crew } = context(req);
+    const visits = (state.pitInterviews ?? []).filter(row => row.eventId === eventId).map(row => ({ ...row, ...interviewState(row) }));
+    return { actor, canManage, crew, visits, sources: interviewSources(state.scoutingSheets ?? [], eventId) };
+  }
+  app.get<{ Params: { eventId: string } }>(path + "/pit-visits", async (req, reply) => {
+    if (authorize(req, reply)) return interviews(req);
+  });
+  app.post<{ Params: { eventId: string }; Body: unknown }>(path + "/pit-visits", { config: { snapshotMutation: true } }, async (req, reply) => {
+    if (!authorize(req, reply)) return;
+    const { actor, canManage } = context(req);
+    if (!actor) return reply.code(403).send({ message: "Sign in as an active competition crew member." });
+    const input = parseRouteInput(interviewCommand, req.body, reply, "Invalid pit visit.");
+    if (!input) return reply;
+    recordPitInterview(req.params.eventId, input.data, actor, canManage);
+    return interviews(req);
   });
   app.get<{ Params: { eventId: string } }>(path, async (req, reply) => {
     if (!authorize(req, reply)) return;
