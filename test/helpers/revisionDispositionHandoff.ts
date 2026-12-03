@@ -16,9 +16,16 @@ export async function verifyRevisionHandoff(first: FastifyInstance, second: Fast
     const reopen = await first.inject({ method: "PATCH", url: "/api/tasks/" + row.id, headers, payload: {status:"in-progress"} });
     assert.equal(reopen.statusCode, 200, reopen.body);
   }
-  const taskEdit = await first.inject({ method: "PATCH", url: "/api/tasks/" + taskId, headers, payload: { status: "in-progress",
-    manufacturingDetails: { ...task.manufacturingDetails!, part: {kind: "part-definition", partDefinitionId: partId} } } });
+  const drawing = await first.inject({method:"POST",url:"/api/artifacts",headers,payload:{projectId:task.projectId,title:"Revision impact shop drawing",kind:"document",status:"published",uri:"https://example.org/fixture",targetRefs:[{kind:"task",id:taskId}]}});
+  assert.equal(drawing.statusCode,201,drawing.body);
+  const fileId = drawing.json().item.id;
+  const taskEdit = await first.inject({ method: "PATCH", url: "/api/tasks/" + taskId, headers, payload: { status: "not-started",
+    manufacturingDetails: { ...task.manufacturingDetails!, fulfillmentSource:"outsourced",fileArtifactIds:[fileId],part: {kind: "part-definition", partDefinitionId: partId} } } });
   assert.equal(taskEdit.statusCode, 200, taskEdit.body);
+  const releaseUrl = "/api/tasks/" + taskId + "/fabrication-releases";
+  const releaseSheet = await first.inject({url:releaseUrl,headers});
+  const issued = await first.inject({method:"POST",url:releaseUrl,headers,payload:{kind:"issue",operationId:"disposition-release",previousId:null,basis:releaseSheet.json().basis,recipient:"Fixture sponsor",instructions:"Release frame job",keepUnderPriorRevision:0,fileHashes:{[fileId]:"a".repeat(64)}}});
+  assert.equal(issued.statusCode,200,issued.body);
   const tested = await first.inject({method: "POST", url: "/api/test-results", headers, payload: {projectId: task.projectId,
     targetRefs: [{kind:"task",id:taskId}], title:"Bench fit before change", status:"pass"}});
   assert.equal(tested.statusCode, 201, tested.body);
@@ -30,6 +37,7 @@ export async function verifyRevisionHandoff(first: FastifyInstance, second: Fast
   const url = "/api/revision-dispositions/" + partId;
   const sheet = (await first.inject({url,headers})).json();
   const change = sheet.changes.at(-1);
+  assert.match(change.targets.find((row: {id:string})=>row.id==="job:"+taskId).context,/outstanding on released drawing/);
   const fitted = "instance:pi-swerve-encoder-bracket-front-left";
   assert.ok(change.targets.some((row: {id: string}) => row.id === fitted));
   assert.ok(change.targets.find((row: {id: string}) => row.id === "job:" + taskId).priorEvidence.some((row: {id: string}) => row.id === tested.json().item.id));

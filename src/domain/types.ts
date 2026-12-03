@@ -791,15 +791,18 @@ export interface PlatformSnapshot {
   revisionChanges?: import("./revisionDisposition").RevisionChange[];
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
+  robotConfigurations?: import("./robotConfiguration").Configuration[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
+  pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
   shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;

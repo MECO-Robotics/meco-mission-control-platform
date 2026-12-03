@@ -1,3 +1,4 @@
+import { fabricationLots } from "./fabricationRelease";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PartDefinition, SnapshotView } from "./types";
@@ -37,14 +38,20 @@ export function captureRevision(snapshot: SnapshotView, part: PartDefinition, ne
   }
   for (const task of snapshot.tasks) {
     const details = task.manufacturingDetails;
-    if (task.status === "complete" || details?.part.kind !== "part-definition" || details.part.partDefinitionId !== part.id) continue;
-    if (!task.batchTraveler && task.status !== "in-progress" && task.status !== "waiting-for-qa" &&
-      !snapshot.purchaseItems.some(order => order.taskId === task.id && ["ordered", "shipped", "delivered"].includes(order.orderStatus))) continue;
+    if (details?.part.kind !== "part-definition" || details.part.partDefinitionId !== part.id) continue;
+    const releases = (snapshot.fabricationReleases ?? []).filter(row => row.taskId === task.id);
+    const outstanding = fabricationLots(releases).flatMap(lot => {
+      const count = lot.allocated - lot.accepted - lot.rejected;
+      const release = releases.find(entry => entry.id === lot.id);
+      return count > 0 && release?.packet ? [count + " outstanding on released drawing " + release.packet.revision] : [];
+    });
+    if (!outstanding.length && (task.status === "complete" || !task.batchTraveler && task.status !== "in-progress" && task.status !== "waiting-for-qa" &&
+      !snapshot.purchaseItems.some(order => order.taskId === task.id && ["ordered", "shipped", "delivered"].includes(order.orderStatus)))) continue;
     const inScope = (row: { targetRevisions?: Readonly<Record<string, string>>; targetRefs: readonly {kind: string; id: string}[] }) =>
       row.targetRevisions?.[part.id] === part.revision && row.targetRefs.some(ref => ref.kind === "task" && ref.id === task.id);
     const reports = snapshot.qaReports.filter(inScope);
     const tests = snapshot.testResults.filter(inScope);
-    targets.push({ id: "job:" + task.id, kind: "job", label: task.title, context: details.quantity + " pieces · " + task.status,
+    targets.push({ id: "job:" + task.id, kind: "job", label: task.title, context: [details.quantity + " pieces", task.status, ...outstanding].join(" · "),
       priorEvidence: [...reports.map(row => ({ id: row.id, kind: "QA" as const, title: row.summary || row.id, result: row.result })), ...tests.map(row => ({ id: row.id, kind: "Test" as const, title: row.title, result: row.status }))] });
   }
   return targets.length ? { id: randomUUID(), partId: part.id, partNumber: part.partNumber, fromRevision: part.revision, toRevision: nextRevision, at: new Date().toISOString(), targets, history: [] } : null;
