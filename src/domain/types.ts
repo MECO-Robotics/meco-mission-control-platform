@@ -794,6 +794,7 @@ export interface PlatformSnapshot {
   batteryPacks?: import("./batteryFleet").Pack[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
   observationReviews?: import("./observationReview").Review[];
+  scoutingForms?: import("./scoutingForm").ScoutingForm[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
   matchTurnarounds?: import("./matchTurnaround").Turnaround[];
   packingManifests?: import("./packingManifest").PackingManifest[];

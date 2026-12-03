@@ -1,3 +1,5 @@
+import { matchKey } from "./scoutingMatch";
+import { frozenForm, metricId, validateMetricValues } from "./scoutingForm";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -9,22 +11,21 @@ export const scoutObservation = z.object({
   id: key, match: z.string().trim().min(1).max(50), team: z.number().int().min(1).max(99999),
   station: scoutStation.optional(), status: z.enum(["observed", "missed", "no-show"]), cycles: z.number().int().min(0).max(999).nullable(),
   note: z.string().trim().max(500),
-}).strict().refine(row => row.status === "observed" ? row.cycles !== null || Boolean(row.note) : row.cycles === null,
+  metrics: z.record(metricId,z.number().finite().min(-1e9).max(1e9)).optional(),
+}).strict().refine(row => row.status === "observed" ? row.cycles !== null || Boolean(row.note) || Object.keys(row.metrics ?? {}).length > 0 : row.cycles === null,
   "Record cycles or notes for observed teams. Missed observations and no-shows have no cycle count.");
 export const sheetImport = z.object({
   version: z.literal(1), eventId: key, token: sheetKey, observations: z.array(scoutObservation).min(1).max(200),
 }).strict();
 const stored = z.object({ data: scoutObservation, receivedAt: z.iso.datetime(), uploaderId: key, uploaderName: z.string() }).strict();
 export const scoutingSheetRecord = z.object({
-  id: key, eventId: key, scoutId: key, scoutName: z.string(), openedAt: z.iso.datetime(), entries: z.array(stored),
+  id: key, eventId: key, scoutId: key, scoutName: z.string(), openedAt: z.iso.datetime(), form:frozenForm.optional(), entries: z.array(stored),
 }).strict();
 export type ScoutingSheet = z.infer<typeof scoutingSheetRecord>;
 export type ScoutImport = z.infer<typeof sheetImport>;
 export const sheetId = (token: string) => createHash("sha256").update(token).digest("hex");
 
-export function matchKey(label: string) {
-  return label.toLowerCase().trim().replace(/\s+/g, " ").replace(/^(?:qualification|qual|qm|q)\s*0*(\d+)(?=$|[^a-z0-9])/, "q$1");
-}
+
 
 export function importScoutEntries(sheets: ScoutingSheet[], eventId: string, input: ScoutImport, uploader: { id: string; name: string }) {
   const sheet = sheets.find(row => row.id === sheetId(input.token) && row.eventId === eventId);
@@ -40,6 +41,7 @@ export function importScoutEntries(sheets: ScoutingSheet[], eventId: string, inp
     }
   }
   for (const data of input.observations) {
+    validateMetricValues(sheet.form,data.status,data.metrics);
     const prior = byId.get(data.id);
     if (prior && isDeepStrictEqual(prior, data)) continue;
     const key = identity(data);

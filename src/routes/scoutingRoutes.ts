@@ -1,9 +1,10 @@
+import { formDesk, formScope, formPublication } from "../domain/scoutingForm";
 import { reviewCommand, reviewGroups } from "../domain/observationReview";
 import { coverageChange, coverageView } from "../domain/scoutCoverage";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getSessionFromRequest } from "../auth/authService";
-import { getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
+import { publishScoutForm, getSnapshot, prepareScoutingSheet, uploadScoutEntries, recordObservationReview, saveScoutCoverage } from "../data/store";
 import { turnaroundCrew } from "../domain/matchTurnaround";
 import { sheetImport, sheetKey } from "../domain/scoutingSheet";
 import { parseRouteInput } from "./helpers/parseRouteInput";
@@ -15,6 +16,7 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
   function context(req: Request) {
     const state = getSnapshot();
     const crew = turnaroundCrew(state, req.params.eventId);
+    if (state.scoutingForms?.some(f=>f.eventId===req.params.eventId)) formScope(state,req.params.eventId);
     const session = getSessionFromRequest(req);
     const linked = session && ["mentor", "admin", "student", "lead"].includes(session.role) ? getTaskActionMember(req) : null;
     const actor = crew.find(row => row.id === linked?.id);
@@ -26,6 +28,18 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
     const state = getSnapshot();
     return { ...context(req), ...coverageView(state.scoutCoverage ?? [], state.scoutingSheets ?? [], req.params.eventId) };
   }
+  app.get<{ Params: { eventId: string } }>(path + "/forms", async (req,reply)=>{
+    if(!authorize(req,reply))return;
+    const {canManage}=context(req);return {...formDesk(getSnapshot(),req.params.eventId),canManage};
+  });
+  app.post<{ Params: { eventId: string };Body:unknown }>(path + "/forms",{config:{snapshotMutation:true}},async(req,reply)=>{
+    if(!authorize(req,reply))return;
+    const {actor,canManage}=context(req);
+    if(!actor || !canManage)return reply.code(403).send({message:"An active strategy lead, mentor or administrator must publish scouting forms."});
+    const parsed=parseRouteInput(formPublication,req.body,reply,"Invalid scouting form publication.");
+    if(!parsed)return reply;
+    publishScoutForm(req.params.eventId,parsed.data,actor);return {item:true};
+  });
   app.get<{ Params: { eventId: string } }>(path + "/coverage", async (req, reply) => {
     if (authorize(req, reply)) return shift(req);
   });
@@ -78,9 +92,9 @@ export function registerScoutingRoutes(app: FastifyInstance, authorize: (request
     if (!actor) return reply.code(403).send({ message: "Sign in as an active event scout." });
     const body = parseRouteInput(z.object({ token: sheetKey }).strict(), req.body, reply, "Invalid worksheet key.");
     if (!body) return reply;
-    prepareScoutingSheet(req.params.eventId, body.data.token, actor);
+    const form=prepareScoutingSheet(req.params.eventId, body.data.token, actor);
     const coverage = shift(req);
-    return { scoutName: actor.name, assignments: coverage.slots.filter(slot => slot.scoutId === actor.id && !slot.complete).map(({ match, station }) => ({ match, station })) };
+    return { form, scoutName: actor.name, assignments: coverage.slots.filter(slot => slot.scoutId === actor.id && !slot.complete).map(({ match, station }) => ({ match, station })) };
   });
   app.post<{ Params: { eventId: string }; Body: unknown }>(path + "/import", { config: { snapshotMutation: true } }, async (req, reply) => {
     if (!authorize(req, reply)) return;

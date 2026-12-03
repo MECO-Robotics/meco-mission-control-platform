@@ -1,7 +1,8 @@
+import { matchKey } from "./scoutingMatch";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { matchKey, type ScoutingSheet } from "./scoutingSheet";
+import { type ScoutingSheet } from "./scoutingSheet";
 import type { ReadonlyData } from "./types";
 
 const id = z.string().trim().min(1).max(150);

@@ -2,6 +2,10 @@
 
 This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
 
+## Season scouting forms
+
+The competition scouting forms endpoint accepts signed publications from an active lead. Each issued worksheet binds its event and scout to an immutable metric definition. Imports enforce the bound definition, and reissuing the same worksheet key always returns its original form. Compatible metrics share an immutable identity, definition, type and unit across revisions.
+
 ## Conventions
 
 - Collection responses usually use `{ items, pagination? }`.
