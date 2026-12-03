@@ -314,3 +314,5 @@ GET `/api/battery-fleet/:projectId` reads the team’s packs. POST to the same p
 ## Event scouting imports
 
 GET `/api/milestones/:eventId/scouting` returns an eligible robot competition's received observations, original scouts and uploading crew members. POST to `/prepare` with a new 32-byte random hexadecimal token prepares a sheet for the signed-in, roster-linked scout. The store retains the token digest. POST to `/import` with the downloaded worksheet’s version 1 submission file to record observations. Any active event crew member may deliver the file. Conflicting observations reject the entire import. Identical retries acknowledge the previously recorded entries.
+
+Active project-season roster members can read and append signed grant records with `GET` and `POST /api/grants/:projectId` for a non-robot project. Mutations carry a grant ID, expected entry count, operation ID and one command (`open`, `screen`, `submit`, `decision` or `report`). Applicants attach a frozen outreach snapshot from the same team and season. Application and report leads or mentors sign submissions. Mentors or admins record funder decisions.

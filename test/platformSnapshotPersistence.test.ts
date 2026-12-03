@@ -58,6 +58,8 @@ test("default development platform stores acknowledge only durable commits and s
         if (store.createMilestone(eventDraft).id === deletedId) throw new Error("A recreated event reused its deleted evidence identity");
         store.saveOutreachEvidence("project-outreach-2026", activity, { revision: 0, date: "2026-11-30", sourceId: outreach.sources[0].id, visits: 40, volunteers: 6 });
         store.saveAwardPacket("project-outreach-2026", { id: "local-" + "3".repeat(32), title: "Fall report", from: "2026-11-01", through: "2026-11-30", revisions: { [activity]: 1 } });
+        const grantChecks = (await import("./test/helpers/grantApplications.ts")).default;
+        grantChecks.exerciseGrantApplications("local-" + "3".repeat(32));
         const event = db.milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
         const dom = (await import("./src/domain/matchTurnaround.ts")).default;
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
@@ -90,6 +92,8 @@ test("default development platform stores acknowledge only durable commits and s
     runProductionStoreScript(snapshotPath, `
       const imported = await import("./src/data/store.ts"); const store = imported.default ?? imported;
       const outreach = store.readOutreachRegister("project-outreach-2026");
+      const grantDesk = store.readGrantDesk("project-outreach-2026");
+      if (grantDesk.grants.length !== 2 || !grantDesk.grants.some(g => g.entries.at(-1).command.kind === "report" && g.entries.at(-1).actorName)) throw new Error("Grant decisions, report or signer was lost after restart");
       if (outreach.packets[0]?.evidence[0]?.visits !== 40 || outreach.evidence[0]?.volunteers !== 6) throw new Error("Award packet or live count was lost at restart");
       const event = store.getSnapshot().milestones.find(row => row.type === "competition" && row.projectIds.includes("project-robot-2026"));
       const dom = (await import("./src/domain/matchTurnaround.ts")).default;
