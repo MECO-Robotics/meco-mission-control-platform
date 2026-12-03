@@ -833,6 +833,7 @@ export interface PlatformSnapshot {
   milestoneRequirements?: MilestoneRequirement[];
   taskDependencies: TaskDependency[];
   qaReports: QaReport[];
+  driveEvidenceReviews?: import("./driveEvidence").DriveReview[];
   teamReports: TeamReport[];
   qaRequests?: QaRequest[];
   testResults: TestResult[];
