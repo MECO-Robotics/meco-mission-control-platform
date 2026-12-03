@@ -37,6 +37,8 @@ const INTEGRATION_ENV_MODULES = [
   "../../src/routes/emailAuthSchemas",
   "../../src/routes/mobileAuthRoutes",
   "../../src/routes/mobileAuthSchemas",
+  "../../src/routes/purchaseRoutes",
+  "../../src/routes/workflowActors",
   "../../src/routes/registerRoutes",
   "../../src/routes/routeSchemas",
   "../../src/routes/webAuthRoutes",
