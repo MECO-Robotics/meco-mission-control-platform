@@ -279,7 +279,7 @@ export interface Material {
   photoUrl?: string;
 }
 
-export type MaterialMovementType = "opening-balance" | "receipt" | "consumption" | "adjustment";
+export type MaterialMovementType = "physical-count" | "opening-balance" | "receipt" | "consumption" | "adjustment";
 
 export interface MaterialTransaction {
   id: string;
@@ -287,6 +287,7 @@ export interface MaterialTransaction {
   materialId: string;
   movementType: MaterialMovementType;
   quantityDelta: number | null;
+  countedQuantity?: number;
   reason: string;
   recordedAt: string;
   actorMemberId: string | null;
@@ -806,6 +807,7 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  physicalCounts?: import("./physicalCount").PhysicalCount[];
   pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
   partDefinitions: PartDefinition[];
