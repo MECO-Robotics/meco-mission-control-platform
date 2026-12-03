@@ -228,11 +228,17 @@ jobs:
             }
 
             const repoPath = `/repos/${owner}/${repo}`;
-            const query = new URLSearchParams({ head_sha: sha, branch: promotionSourceRef, event: 'push', per_page: '100' });
-            const { workflow_runs } = await gh(`${repoPath}/actions/workflows/ci.yml/runs?${query}`);
-            const run = workflow_runs
+            const runsPath = `${repoPath}/actions/workflows/ci.yml/runs`;
+            const latestPush = runs => runs
               .filter(run => run.head_sha === sha && run.head_branch === promotionSourceRef && run.event === 'push')
               .sort((a, b) => b.run_number - a.run_number)[0];
+            // Filtered Actions searches can lag behind the workflow's own run history.
+            const recent = await gh(`${runsPath}?per_page=100`);
+            let run = latestPush(recent.workflow_runs);
+            if (!run) {
+              const query = new URLSearchParams({ head_sha: sha, branch: promotionSourceRef, event: 'push', per_page: '100' });
+              run = latestPush((await gh(`${runsPath}?${query}`)).workflow_runs);
+            }
             if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
               throw new Error(`Latest branch CI is missing, pending or unsuccessful for ${repo}@${sha}`);
             }
