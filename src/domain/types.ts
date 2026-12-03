@@ -790,9 +790,11 @@ export interface SlackHomeResponse {
 export interface PlatformSnapshot {
   outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
   awardPackets?: import("./outreachEvidence").AwardPacket[];
+  robotConfigurations?: import("./robotConfiguration").Configuration[];
   robotFaults?: import("./robotFault").RobotFault[];
   batteryPacks?: import("./batteryFleet").Pack[];
   scoutCoverage?: import("./scoutCoverage").Coverage[];
+  pitAssistance?: import("./pitAssistance").Assistance[];
   observationReviews?: import("./observationReview").Review[];
   pitInterviews?: import("./pitInterview").Interview[];
   scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
@@ -800,6 +802,7 @@ export interface PlatformSnapshot {
   packingManifests?: import("./packingManifest").PackingManifest[];
   eventSpares?: import("./eventSpares").SpareRecord[];
   machineQualifications?: import("./machineQualification").Qualification[];
+  fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
   shopAppointments?: import("./shopAppointment").Appointment[];
   machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
