@@ -2254,6 +2254,10 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     return null;
   }
 
+  if (input.unit && input.unit !== previousMaterial.unit && currentSnapshot.physicalCounts?.some(row => row.materialId === materialId && row.approval)) {
+    throw Object.assign(new Error("This material has reconciled stock in its recorded unit."), { statusCode: 409 });
+  }
+
   const updatedMaterial: Material = {
     ...previousMaterial,
     name: input.name ?? previousMaterial.name,

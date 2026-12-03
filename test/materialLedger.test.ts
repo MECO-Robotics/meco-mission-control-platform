@@ -111,6 +111,8 @@ test("material inventory rejects direct edits and reconciles signed counts again
     const reconciled = await read();
     assert.equal(reconciled.material.onHandQuantity, 2);
     assert.equal(reconciled.history.length, 2);
+    const changedUnit = await app.inject({ method: "PATCH", url: "/api/materials/" + material.id, headers: mentor, payload: { unit: "bundle" } });
+    assert.equal(changedUnit.statusCode, 409);
     const movements = (await app.inject({ method: "GET", url: "/api/materials/" + material.id + "/transactions", headers: student })).json().items as MaterialTransaction[];
     const absolute = movements.filter(row => row.movementType === "physical-count");
     assert.equal(absolute.length, 1);
