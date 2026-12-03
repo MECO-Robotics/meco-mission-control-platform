@@ -1,3 +1,4 @@
+import { applySelection, type SelectionCommand } from "../domain/allianceSelection";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
@@ -4274,7 +4275,7 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if ((currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
+  if ((currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
     throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
   }
@@ -4377,6 +4378,12 @@ export function saveScoutCoverage(eventId: string, command: CoverageChange, acto
   if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
 }
 
+export function recordAllianceSelection(eventId: string, command: SelectionCommand, actor: { id: string; name: string }) {
+  const entries = currentSnapshot.allianceSelections ?? [];
+  const next = applySelection(entries, eventId, command, actor);
+  if (next !== entries) replaceCurrentSnapshot({ ...currentSnapshot, allianceSelections: next });
+}
+
 export function prepareScoutingSheet(eventId: string, token: string, actor: { id: string; name: string }) {
   const sheets = currentSnapshot.scoutingSheets ?? [];
   const id = sheetId(token);
@@ -4434,6 +4441,7 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
 }
 
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has alliance selection decisions."), { statusCode: 409 });
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
   }
