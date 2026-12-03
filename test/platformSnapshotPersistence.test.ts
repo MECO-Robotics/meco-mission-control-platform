@@ -53,6 +53,18 @@ test("default development platform stores acknowledge only durable commits and s
         const [student, repairer] = dom.turnaroundCrew(db, event.id);
         for (const match of ["Q1", "Q2"]) store.recordTurnaround(event.id, {kind:"start", operationId:match, match, checks:["Battery retention"]}, student.id);
         store.recordTurnaround(event.id, {kind:"fail", operationId:"fail", matchId:"Q1", check:0, previousId:null, assigneeId:repairer.id, note:"Strap loose"}, student.id);
+        const robot = db.projects.find(row => row.id === "project-robot-2026");
+        const charge = {kind:"charged", packId:"pack-A", previousId:"pack-A", operationId:"charge-A"};
+        store.recordBattery(robot, {kind:"register", label:"A-12", operationId:"pack-A"}, student, false);
+        store.recordBattery(robot, charge, student, false);
+        const use = {kind:"checkout", packId:"pack-A", previousId:"charge-A", operationId:"use-A", robot:"Competition"};
+        store.recordBattery(robot, use, student, false);
+        store.recordBattery(robot, use, student, false);
+        const {throws} = await import("node:assert/strict");
+        throws(() => store.recordBattery(robot, {...use, robot:"Practice", operationId:"race"}, repairer, false), /changed/);
+        store.recordBattery(robot, {kind:"return", packId:"pack-A", previousId:"use-A", operationId:"return-A"}, student, false);
+        store.recordBattery(robot, {kind:"hold", packId:"pack-A", previousId:"return-A", operationId:"hold-A", note:"Case damage reported"}, student, false);
+        store.recordBattery(robot, {...charge, previousId:"hold-A", operationId:"recharge-A"}, student, false);
         const token = "3".repeat(64);
         store.prepareScoutingSheet(event.id, token, student);
         const scouting = {version:1, eventId:event.id, token, observations:[
@@ -72,7 +84,16 @@ test("default development platform stores acknowledge only durable commits and s
       const [student, repairer] = dom.turnaroundCrew(store.getSnapshot(), event.id);
       const tx = await store.acquireSnapshotMutation(); tx.enter();
       try {
-        const {equal: assertEqual, throws: assertThrows} = await import("node:assert/strict");
+        const robot = store.getSnapshot().projects.find(row => row.id === "project-robot-2026");
+        const {throws: assertThrows, equal} = await import("node:assert/strict");
+        const pack = store.getSnapshot().batteryPacks[0];
+        equal(pack.history.length, 6);
+        assertThrows(() => store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"recharge-A", operationId:"held-use", robot:"Practice"}, repairer, false), /available/);
+        const clearance = {kind:"clear", packId:pack.id, previousId:"recharge-A", operationId:"clear-A", note:"Mentor reviewed reported damage"};
+        assertThrows(() => store.recordBattery(robot, clearance, student, false), /mentor/);
+        store.recordBattery(robot, clearance, repairer, true);
+        store.recordBattery(robot, {kind:"checkout", packId:pack.id, previousId:"clear-A", operationId:"practice-use", robot:"Practice"}, student, false);
+        const {equal: assertEqual, throws: assertScoutThrows} = await import("node:assert/strict");
         const scoutSheet = store.getSnapshot().scoutingSheets[0];
         assertEqual(scoutSheet.scoutId, student.id);
         assertEqual(scoutSheet.entries[0].uploaderId, repairer.id);
@@ -80,10 +101,10 @@ test("default development platform stores acknowledge only durable commits and s
         const file = {version:1, eventId:event.id, token:"3".repeat(64), observations:[first]};
         assertEqual(store.uploadScoutEntries(event.id, file, student), 0);
         const next = {...first, id:"scout-next", match:"Q2", status:"missed", cycles:null};
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[next, {...first, cycles:3}]}, repairer), /different entry/);
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[{...first, id:"another-id", match:"Qualification 01"}]}, repairer), /team 42/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[next, {...first, cycles:3}]}, repairer), /different entry/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, observations:[{...first, id:"another-id", match:"Qualification 01"}]}, repairer), /team 42/);
         assertEqual(store.getSnapshot().scoutingSheets[0].entries.length, 1);
-        assertThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
+        assertScoutThrows(() => store.uploadScoutEntries(event.id, {...file, eventId:"wrong-event"}, repairer), /another event/);
         assertEqual(store.uploadScoutEntries(event.id, {...file, observations:[next]}, repairer), 1);
         const pass = {kind:"pass", operationId:"q2-pass", matchId:"Q2", check:0, previousId:null};
         const {throws} = await import("node:assert/strict");

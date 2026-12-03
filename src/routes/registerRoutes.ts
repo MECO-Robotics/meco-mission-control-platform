@@ -1,3 +1,4 @@
+import { registerBatteryRoutes } from "./batteryFleetRoutes";
 import { registerScoutingRoutes } from "./scoutingRoutes";
 import { issueEquipment, receiveEquipment } from "../domain/pitLoans";
 import { registerTurnaroundRoutes } from "./matchTurnaroundRoutes";
@@ -1639,6 +1640,7 @@ export async function registerRoutes(
       return { item: savePackingManifest(request.params.milestoneId, parsed.data) };
     });
 
+  registerBatteryRoutes(app, requireApiSessionIfEnabled);
   registerScoutingRoutes(app, requireApiSessionIfEnabled);
   registerTurnaroundRoutes(app, requireApiSessionIfEnabled);
 
