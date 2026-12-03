@@ -1,7 +1,8 @@
+import { purchaseItemRecordSchema, purchaseReceiptRecordSchema, purchaseItemSchema } from "../routes/purchaseSchemas";
 import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
 import { hexColorSchema, responsibleGroupIconSchema, responsibleGroupSchema as responsibleGroupCommandSchema, responsibleGroupPatchSchema } from "../routes/routeSchemas";
-import { subsystemLayoutSchema, taskDependencySchema, taskSchema, taskPatchSchema, subsystemSchema, subsystemPatchSchema, reportSchema, qaReportSchema, qaSubmitSchema, riskSchema, purchaseItemRecordSchema, purchaseReceiptRecordSchema, purchaseItemSchema, artifactSchema, qaRequestSchema, testResultSchema, domainReferenceSchema, manufacturingProcessCreateSchema, manufacturingProcessArchiveSchema } from "../routes/routeSchemas";
+import { subsystemLayoutSchema, taskDependencySchema, taskSchema, taskPatchSchema, subsystemSchema, subsystemPatchSchema, reportSchema, qaReportSchema, qaSubmitSchema, riskSchema, artifactSchema, qaRequestSchema, testResultSchema, domainReferenceSchema, manufacturingProcessCreateSchema, manufacturingProcessArchiveSchema } from "../routes/routeSchemas";
 
 export const BOOTSTRAP_CONTRACT_NAME = "meco-mission-control-platform-bootstrap";
 export const BOOTSTRAP_CONTRACT_VERSION = 4;

@@ -2,11 +2,12 @@ import { existsSync, linkSync, readFileSync, unlinkSync } from "node:fs";
 import { mkdir, rename as renameAsync, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { purchaseItemRecordSchema, purchaseReceiptRecordSchema } from "../routes/purchaseSchemas";
 import { hexColorSchema, responsibleGroupIconSchema } from "../routes/routeSchemas";
 
 import { taskRecordTargetsSchema } from "../domain/taskTargets";
 import type { PlatformSnapshot } from "../domain/types";
-import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchema, purchaseItemRecordSchema, purchaseReceiptRecordSchema, reportSchema, riskSchema, taskSchema, testResultSchema, subsystemSchema, milestoneSchema, meetingSchema } from "../routes/routeSchemas";
+import { artifactSchema, materialSchema, partDefinitionSchema, partInstanceSchema, reportSchema, riskSchema, taskSchema, testResultSchema, subsystemSchema, milestoneSchema, meetingSchema } from "../routes/routeSchemas";
 
 export const PLATFORM_SNAPSHOT_SCHEMA_VERSION = 3 as const;
 

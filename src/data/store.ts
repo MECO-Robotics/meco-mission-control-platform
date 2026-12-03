@@ -1,3 +1,4 @@
+import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
 import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
@@ -4669,7 +4670,8 @@ export function createPurchaseItem(
   input: PurchaseItemInput,
   auditContext: AuditMutationContext = {},
 ) {
-  assertValidDiscretePurchaseQuantity(input);
+  const quantityError = validateDiscretePurchaseQuantity(input);
+  if (quantityError) throw Object.assign(new Error(quantityError), { statusCode: 400 });
   const itemIds = new Set(currentSnapshot.purchaseItems.map((item) => item.id));
   const task = currentSnapshot.tasks.find((candidate) => candidate.id === input.taskId);
   const item: PurchaseItem = {
@@ -4709,11 +4711,8 @@ export function updatePurchaseItem(
   if (receiptValidationError) {
     throw Object.assign(new Error(receiptValidationError), { statusCode: 409 });
   }
-  if ((input.quantity !== undefined && input.quantity !== previousItem.quantity) ||
-      (input.kind !== undefined && input.kind !== previousItem.kind) ||
-      (input.partDefinitionId !== undefined && input.partDefinitionId !== previousItem.partDefinitionId)) {
-    assertValidDiscretePurchaseQuantity(updatedItem);
-  }
+  const quantityError = validateDiscretePurchaseQuantity(updatedItem, previousItem);
+  if (quantityError) throw Object.assign(new Error(quantityError), { statusCode: 400 });
 
   replaceCurrentSnapshot({
     ...currentSnapshot,
@@ -4733,36 +4732,6 @@ export function updatePurchaseItem(
   return updatedItem;
 }
 
-type PurchaseReceiptInvariantState = Pick<PurchaseItem, "taskId" | "kind" | "partDefinitionId" | "materialId" | "quantity"> & {
-  receipts?: readonly Pick<PurchaseReceipt, "quantity">[];
-};
-
-export function validateReceivedPurchaseItemUpdate(previousItem: PurchaseReceiptInvariantState, updatedItem: PurchaseReceiptInvariantState) {
-  const receipts = previousItem.receipts ?? [];
-  if (receipts.length === 0) return null;
-
-  const receivedQuantity = Number(receipts.reduce((total, receipt) => total + receipt.quantity, 0).toFixed(12));
-  const floatingPointTolerance = typeof updatedItem.quantity === "number" && Number.isFinite(updatedItem.quantity)
-    ? Number.EPSILON * Math.max(1, Math.abs(updatedItem.quantity), Math.abs(receivedQuantity)) * 8
-    : 0;
-  if (typeof updatedItem.quantity !== "number" || !Number.isFinite(updatedItem.quantity) ||
-      receivedQuantity - updatedItem.quantity > floatingPointTolerance) {
-    return "Purchase quantity cannot be lower than the quantity already received.";
-  }
-  if (updatedItem.taskId !== previousItem.taskId || updatedItem.kind !== previousItem.kind ||
-      updatedItem.partDefinitionId !== previousItem.partDefinitionId || updatedItem.materialId !== previousItem.materialId) {
-    return "Purchase identity cannot change after receipts have been recorded.";
-  }
-  return null;
-}
-
-function assertValidDiscretePurchaseQuantity(item: Pick<PurchaseItem, "kind" | "partDefinitionId" | "quantity">) {
-  if (item.kind !== "manufacturing-service" && item.partDefinitionId !== null &&
-      (item.quantity === null || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
-    throw Object.assign(new Error("Discrete part purchase quantity must be a positive whole number."), { statusCode: 400 });
-  }
-}
-
 export function receivePurchaseItem(
   itemId: string,
   input: { operationId: string; quantity: number; location: string },
@@ -4771,7 +4740,7 @@ export function receivePurchaseItem(
   const item = currentSnapshot.purchaseItems.find((candidate) => candidate.id === itemId);
   if (!item) return { error: "not-found" as const };
   const receipts = item.receipts ?? [];
-  const validInputQuantity = Number.isFinite(input.quantity) && input.quantity > 0 && input.quantity <= 1000;
+  const validInputQuantity = Number.isFinite(input.quantity) && input.quantity > 0 && input.quantity <= MAX_RECEIPT_QUANTITY;
   const quantity = validInputQuantity ? Number(input.quantity.toFixed(12)) : Number.NaN;
   const normalizedQuantityIsValid = validInputQuantity && quantity > 0;
   const location = input.location.trim();
