@@ -296,3 +296,7 @@ also name the expected previous signature. The assigned crew member records the
 repair, then a different signed-in crew member verifies it or returns it for
 more work. A fresh match starts with unsigned checks. All prior match history
 remains available until its milestone is deleted.
+
+### Linear stock cutting
+
+A material inventoried by length has a cut rack at `/api/materials/:materialId/cutting`. GET returns marked pieces, movement and rack anchors, and job history. A roster-linked shop member posts a measured mark, removes a mark with a reason, or records cuts and measured remainders. Registering or untracking a mark does not change the stock ledger. The `/layout` subroute accepts the rack anchor, job, part dimensions and kerf. Lengths are expressed in the material unit. A measured return longer than predicted requires an explanation and cannot exceed source length minus finished parts. Recording a job checks the anchors again and atomically debits just the consumed stock.

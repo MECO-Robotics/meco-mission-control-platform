@@ -805,6 +805,7 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  stockCuts?: import("./linearStock").CutRecord[];
   pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
   partDefinitions: PartDefinition[];

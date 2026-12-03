@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
 import type { PitLoan, IssueEquipment, ReceiveEquipment } from "../domain/pitLoans";
 import { applyTurnaround, isRobotCompetition, turnaroundCrew, type Turnaround } from "../domain/matchTurnaround";
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
@@ -2251,6 +2253,11 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     return null;
   }
 
+  if ((input.unit && input.unit !== previousMaterial.unit) || (input.category === "tool" && previousMaterial.category !== "tool")) {
+    const pieces = availablePieces((currentSnapshot.stockCuts ?? []).filter(row => row.materialId === materialId));
+    if (pieces.length) cutConflict("Remove the existing piece marks before changing the catalog unit or converting stock to a tool.");
+  }
+
   const updatedMaterial: Material = {
     ...previousMaterial,
     name: input.name ?? previousMaterial.name,
@@ -2311,6 +2318,78 @@ export function createMaterialTransaction(
   return { material: findMaterial(materialId), transaction, replayed: false as const };
 }
 
+export function getLinearStock(materialId: string) {
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
+  if (!supportsLinearStock(material.unit) || material.category === "tool") throw Object.assign(new Error("Choose material inventoried by length."), { statusCode: 400 });
+  const history = (currentSnapshot.stockCuts ?? []).filter(row => row.materialId === materialId);
+  const movement = currentSnapshot.materialTransactions.filter(entry => entry.materialId === materialId).at(-1);
+  return { material, pieces: availablePieces(history), history, anchor: {
+    unit: material.unit, location: material.location, movementId: movement?.id ?? null, lastOperationId: history.at(-1)?.id ?? null,
+  } };
+}
+
+function cutConflict(message: string): never {
+  throw Object.assign(new Error(message), { statusCode: 409 });
+}
+
+export function layoutLinearStock(materialId: string, anchor: CutCommand["anchor"], list: CutList) {
+  const sheet = getLinearStock(materialId);
+  if (!isDeepStrictEqual(anchor, sheet.anchor)) cutConflict("Stock changed. Refresh the measured pieces and plan again.");
+  const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
+  if (sheet.material.onHandQuantity === null || tracked > sheet.material.onHandQuantity) cutConflict("Reconcile the marked pieces with the physical shelf balance before cutting.");
+  return planCuts(sheet.pieces, list);
+}
+
+export function recordLinearStock(materialId: string, command: CutCommand, actorId: string) {
+  const sheet = getLinearStock(materialId);
+  const history = currentSnapshot.stockCuts ?? [];
+  const replay = history.find(row => row.id === command.operationId);
+  if (replay) {
+    if (replay.materialId === materialId && replay.actorId === actorId && isDeepStrictEqual(replay.command, command)) return replay;
+    cutConflict("This operation ID is already in use.");
+  }
+  if (!isDeepStrictEqual(command.anchor, sheet.anchor)) cutConflict("Stock changed. Refresh and check the marked lengths before recording.");
+  const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
+  const balance = sheet.material.onHandQuantity;
+  const at = new Date().toISOString();
+  const row: CutRecord = { id: command.operationId, command, materialId, actorId, at, allocation: [] };
+  if (command.type === "untrack") {
+    if (!sheet.pieces.some(piece => piece.id === command.pieceId)) cutConflict("The marked piece is unavailable.");
+  } else {
+    if (balance === null || tracked > balance) cutConflict("Reconcile the shelf balance or remove missing piece marks first.");
+    if (command.type === "measure") {
+      if (Number((tracked + command.length).toFixed(6)) > balance) cutConflict("Measured pieces exceed the shelf balance.");
+      if (sheet.pieces.some(piece => piece.mark.toLowerCase() === command.mark.toLowerCase())) cutConflict("This mark already identifies a piece on the shelf.");
+    } else {
+      const { allocation, unplaced } = planCuts(sheet.pieces, command.list);
+      if (unplaced.length) cutConflict("Some parts do not fit the available individual lengths.");
+      const measured = new Map(command.offcuts.map(piece => [piece.pieceId, piece.length]));
+      if (measured.size !== allocation.length || measured.size !== command.offcuts.length) cutConflict("Enter one measured remainder per source piece.");
+      let consumed = 0;
+      for (const cut of allocation) {
+        const actual = measured.get(cut.piece.id);
+        const afterParts = Number((cut.piece.length - cut.parts.reduce((sum, part) => sum + part.length, 0)).toFixed(6));
+        if (actual === undefined || actual > afterParts) cutConflict("The returned length plus finished parts cannot exceed the source length.");
+        if (actual > cut.predicted && !command.measurementNote) cutConflict("Explain the measured return above the planned remainder.");
+        consumed += cut.piece.length - actual;
+      }
+      row.allocation = allocation;
+      const move = planManualMovement(sheet.material, currentSnapshot.materialTransactions, {
+        movementType: "consumption", operationId: command.operationId, quantity: Number(consumed.toFixed(6)), reason: "Cut list: " + command.list.job,
+      }, { referencesExist: true, actorMemberId: actorId, recordedAt: at });
+      if ("error" in move || move.replayed) cutConflict(move.error ?? "This movement ID already exists.");
+      publishAuditedSnapshot({ ...currentSnapshot, stockCuts: [...history, row],
+        materialTransactions: [...currentSnapshot.materialTransactions, move.transaction],
+        materials: currentSnapshot.materials.map(item => item.id === materialId ? move.material : item),
+      }, { operation: "create", entityType: "material-transaction", entityId: move.transaction.id, entityLabel: sheet.material.name, actorMemberId: actorId });
+      return row;
+    }
+  }
+  replaceCurrentSnapshot({ ...currentSnapshot, stockCuts: [...history, row] });
+  return row;
+}
+
 export function getPitLoans() {
   return currentSnapshot.pitLoans ?? [];
 }
@@ -2362,6 +2441,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.stockCuts?.some(row => row.materialId === materialId) ||
     currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
     currentSnapshot.purchaseItems.some((item) => item.materialId === materialId) ||
     currentSnapshot.partDefinitions.some((part) => part.materialId === materialId) ||
@@ -5099,7 +5179,7 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
-  if (currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
+  if (currentSnapshot.stockCuts?.some(row => row.actorId === memberId) || currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
     throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
   }
   const cancelledQaTaskIds = new Set(getQaRequests()

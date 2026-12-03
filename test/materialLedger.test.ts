@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { planCuts } from "../src/domain/linearStock";
 import { withIntegrationApp } from "./helpers/appIntegrationHarness";
 
 test("material routes record idempotent stock movements and reject direct balance edits", async () => {
+  // Tightest-fit alone strands the final two-unit piece in this job.
+  const bars = ["left", "right"].map(id => ({ id, mark: id, length: 10 }));
+  const smallJob = [6, 5, 3, 2, 2, 2].map((length, index) => ({ label: String(index), length, quantity: 1 }));
+  const cut = planCuts(bars, { job: "Chassis spacers", kerf: 0, parts: smallJob });
+  assert.equal(cut.unplaced.length, 0);
+  assert.deepEqual(cut.allocation.map(row => row.predicted), [0, 0]);
+  assert.equal(planCuts(bars, { job: "Crossrail", kerf: 0.1, parts: [{ label: "rail", length: 12, quantity: 1 }] }).unplaced.length, 1);
+
   await withIntegrationApp(async ({ app, resetLimits }) => {
     const bootstrap = await app.inject({ method: "GET", url: "/api/bootstrap" });
     assert.equal(bootstrap.statusCode, 200, bootstrap.body);
