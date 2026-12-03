@@ -461,6 +461,7 @@ export interface QaReport extends ReportBase {
 }
 
 export interface TeamReport extends ReportBase {
+  practiceComparison?: import("./practiceComparison").PracticeComparison;
   reportType: "practice" | "competition" | "review";
   result: string | null;
 }
