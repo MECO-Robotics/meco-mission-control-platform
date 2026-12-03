@@ -2777,7 +2777,7 @@ export function getRobotConfigurations(subsystemId: string) {
         || (ref.kind === "part-definition" && ref.id === part.definitionId)
         || (ref.kind === "mechanism" && ref.id === part.mechanismId))).map(part => part.instanceId);
     const evidenceBasis = createHash("sha256").update(JSON.stringify([result, subsystemWide, instanceIds.sort()])).digest("hex");
-    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, targetRevisions: result.targetRevisions ?? {}, instanceIds, subsystemWide }] : [];
+    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, targetRevisions: result.targetRevisions ?? {}, instanceIds: result.inspectedPartInstanceIds?.length ? [...result.inspectedPartInstanceIds] : instanceIds, subsystemWide }] : [];
   });
   return { installed, basis, history, results, name: subsystem.name, projectId: project.id, seasonId: project.seasonId };
 }
@@ -2810,7 +2810,7 @@ export function saveRobotConfiguration(subsystemId: string, request: Configurati
   const results = sheet.results.filter(result => {
     if (result.basis !== selected.get(result.id)) return false;
     const targets = fitted.filter(part => result.instanceIds.includes(part.instanceId));
-    if (!result.subsystemWide && !targets.length) return false;
+    if ((!result.subsystemWide || result.instanceIds.length > 0) && !targets.length) return false;
     return targets.every(part => part.revision && result.targetRevisions[part.definitionId] === part.revision)
       && fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision);
   });
