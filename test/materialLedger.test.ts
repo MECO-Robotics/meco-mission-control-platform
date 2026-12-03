@@ -90,8 +90,8 @@ test("material inventory rejects direct edits and reconciles signed counts again
     assert.equal(initial.canCount, true);
     assert.equal(initial.canApprove, false);
     const first = { previousCountId: initial.previousCountId, previousMovementId: initial.previousMovementId, operationId: "count-bin-a",
-      unit: material.unit, location: material.location, countedQuantity: 0, note: "Bin emptied during build" };
-    const submit = (body: typeof first) => app.inject({ method: "POST", url, headers: student, payload: body });
+      unit: material.unit, location: material.location, countedQuantity: 0 };
+    const submit = (body: typeof first & { note?: string }) => app.inject({ method: "POST", url, headers: student, payload: body });
     assert.equal((await submit(first)).json().item.counterId, "ava");
     assert.equal((await submit(first)).json().item.id, first.operationId);
     const receive = await app.inject({ method: "POST", url: "/api/materials/" + material.id + "/transactions", headers: student,
