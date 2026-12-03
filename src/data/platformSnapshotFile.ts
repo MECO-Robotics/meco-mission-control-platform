@@ -1,4 +1,5 @@
 import { reviewRecord } from "../domain/observationReview";
+import { faultRecord } from "../domain/robotFault";
 import { physicalCountRecord } from "../domain/physicalCount";
 import { packRecord } from "../domain/batteryFleet";
 import { coverageRecord } from "../domain/scoutCoverage";
@@ -28,6 +29,7 @@ const snapshotCollectionKeys = [
   "milestoneRequirements", "taskDependencies", "qaReports", "qaRequests",
   "testResults", "qaFindings", "testFindings", "teamReports", "designIterations", "risks", "workLogs", "workLogSubmissions", "meetings",
   "observationReviews", "scoutCoverage", "scoutingSheets", "batteryPacks", "matchTurnarounds", "packingManifests", "attendanceRecords", "events", "manufacturingProcesses", "purchaseItems", "escalations", "actions",
+  "robotFaults",
 ] as const satisfies readonly (keyof PlatformSnapshot)[];
 type UnvalidatedSnapshotKeys = Exclude<keyof PlatformSnapshot, (typeof snapshotCollectionKeys)[number] | "snapshotSchemaVersion" | "qaReviewSequence">;
 type AssertNever<T extends never> = T;
@@ -35,9 +37,11 @@ type _AssertAllSnapshotCollectionsAreListed = AssertNever<UnvalidatedSnapshotKey
 
 const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "observationReviews", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "robotFaults",
 ]);
 const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   batteryPacks: packRecord,
+  robotFaults: faultRecord,
   eventSpares: spareRecord,
   scoutCoverage: coverageRecord,
   observationReviews: reviewRecord,
