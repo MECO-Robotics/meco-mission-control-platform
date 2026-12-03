@@ -263,3 +263,14 @@ successful write immediately returns its accepted revision. Packed items retain
 their identities until the crew explicitly corrects their counts to zero.
 Deleting the milestone deletes its manifest. Existing snapshots acquire this
 optional collection on the first write.
+
+### Match turnaround
+
+Robot competition milestones expose `GET /api/milestones/:milestoneId/turnaround`
+for inspection history, the current member and eligible season crew. POST to the
+same path to start a match checklist, sign a check, hand off a defect, record
+a repair or verify it. Every action carries a client operation ID. Check actions
+also name the expected previous signature. The assigned crew member records the
+repair, then a different signed-in crew member verifies it or returns it for
+more work. A fresh match starts with unsigned checks. All prior match history
+remains available until its milestone is deleted.
