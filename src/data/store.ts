@@ -1,5 +1,13 @@
+import { drawingBasis, fabricationLots, releaseEntry, type FabricationCommand, type ReleaseEntry } from "../domain/fabricationRelease";
+import { outreachRegister, revisedEvidence, freezePacket } from "../domain/outreachEvidence";
+import { appointmentPairing, sharesShopResource, type Appointment, type ShopCommand } from "../domain/shopAppointment";
+import type { Configuration, ConfigurationRequest, FittedPart } from "../domain/robotConfiguration";
+import { applyReview, type ReviewCommand } from "../domain/observationReview";
 import { applySelection, type SelectionCommand } from "../domain/allianceSelection";
 import { faultState, type RobotFault, type FaultCommand } from "../domain/robotFault";
+import { availablePieces, planCuts, supportsLinearStock, type CutCommand, type CutList, type CutRecord } from "../domain/linearStock";
+import { applyAssistance, type AssistanceCommand } from "../domain/pitAssistance";
+import { applyInterview, type InterviewCommand } from "../domain/pitInterview";
 import type { CountObservation, PhysicalCount } from "../domain/physicalCount";
 import { recordPackCommand, type BatteryCommand } from "../domain/batteryFleet";
 import { changeCoverage, type CoverageChange } from "../domain/scoutCoverage";
@@ -11,7 +19,7 @@ import { heldSpares, remainingSpare, type SpareCommand } from "../domain/eventSp
 import { isPackingMilestone, preservesPackedItems, type PackingManifest } from "../domain/packingManifest";
 import { assessPairing, qualificationFor, type Qualification, type Pairing } from "../domain/machineQualification";
 import { applyTravelerCommand, travelerBalances } from "../domain/batchTraveler";
-import { planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
+import { MAX_MANUAL_MOVEMENT_QUANTITY, planManualMovement, planPurchasedStock, restoreMaterialBalances, type ManualMaterialMovement } from "../domain/materialLedger";
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
@@ -2260,6 +2268,10 @@ export function updateMaterial(materialId: string, input: Partial<MaterialInput>
     return null;
   }
 
+  if ((input.unit && input.unit !== previousMaterial.unit) || (input.category === "tool" && previousMaterial.category !== "tool")) {
+    const pieces = availablePieces((currentSnapshot.stockCuts ?? []).filter(row => row.materialId === materialId));
+    if (pieces.length) cutConflict("Remove the existing piece marks before changing the catalog unit or converting stock to a tool.");
+  }
   if ((input.category === "tool" || (input.unit !== undefined && input.unit !== previousMaterial.unit)) &&
       heldSpares(currentSnapshot.eventSpares ?? [], materialId, new Date().toISOString().slice(0, 10)) > 0) {
     throw Object.assign(new Error("Release active event reservations before changing this material’s unit or converting it to a tool."), { statusCode: 409 });
@@ -2385,6 +2397,85 @@ export function createMaterialTransaction(
   return { material: findMaterial(materialId), transaction, replayed: false as const };
 }
 
+export function getLinearStock(materialId: string) {
+  const material = findMaterial(materialId);
+  if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
+  if (!supportsLinearStock(material.unit) || material.category === "tool") throw Object.assign(new Error("Choose material inventoried by length."), { statusCode: 400 });
+  const history = (currentSnapshot.stockCuts ?? []).filter(row => row.materialId === materialId);
+  const movement = currentSnapshot.materialTransactions.filter(entry => entry.materialId === materialId).at(-1);
+  const available = eventSpareSheet(materialId).available;
+  return { material, available, pieces: availablePieces(history), history, anchor: {
+    available, unit: material.unit, location: material.location, movementId: movement?.id ?? null, lastOperationId: history.at(-1)?.id ?? null,
+  } };
+}
+
+function cutConflict(message: string): never {
+  throw Object.assign(new Error(message), { statusCode: 409 });
+}
+
+export function layoutLinearStock(materialId: string, anchor: CutCommand["anchor"], list: CutList) {
+  const sheet = getLinearStock(materialId);
+  if (!isDeepStrictEqual(anchor, sheet.anchor)) cutConflict("Stock changed. Refresh the measured pieces and plan again.");
+  const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
+  if (sheet.material.onHandQuantity === null || tracked > sheet.material.onHandQuantity) cutConflict("Reconcile the marked pieces with the physical shelf balance before cutting.");
+  const layout = planCuts(sheet.pieces, list, Math.min(sheet.available ?? 0, MAX_MANUAL_MOVEMENT_QUANTITY));
+  const plannedUse = Number(layout.allocation.reduce((sum, cut) => sum + cut.piece.length - cut.predicted, 0).toFixed(6));
+  if (!layout.unplaced.length && plannedUse > MAX_MANUAL_MOVEMENT_QUANTITY) cutConflict("Split the job into smaller cut lists so each withdrawal fits the inventory ledger limit.");
+  if (!layout.unplaced.length && (sheet.available === null || plannedUse > sheet.available)) cutConflict("The cut list would use stock reserved for an event. Reduce the list or release the hold before cutting.");
+  return layout;
+}
+
+export function recordLinearStock(materialId: string, command: CutCommand, actorId: string) {
+  const sheet = getLinearStock(materialId);
+  const history = currentSnapshot.stockCuts ?? [];
+  const replay = history.find(row => row.id === command.operationId);
+  if (replay) {
+    if (replay.materialId === materialId && replay.actorId === actorId && isDeepStrictEqual(replay.command, command)) return replay;
+    cutConflict("This operation ID is already in use.");
+  }
+  if (!isDeepStrictEqual(command.anchor, sheet.anchor)) cutConflict("Stock changed. Refresh and check the marked lengths before recording.");
+  const tracked = Number(sheet.pieces.reduce((sum, piece) => sum + piece.length, 0).toFixed(6));
+  const balance = sheet.material.onHandQuantity;
+  const at = new Date().toISOString();
+  const row: CutRecord = { id: command.operationId, command, materialId, actorId, at, allocation: [] };
+  if (command.type === "untrack") {
+    if (!sheet.pieces.some(piece => piece.id === command.pieceId)) cutConflict("The marked piece is unavailable.");
+  } else {
+    if (balance === null || tracked > balance) cutConflict("Reconcile the shelf balance or remove missing piece marks first.");
+    if (command.type === "measure") {
+      if (Number((tracked + command.length).toFixed(6)) > balance) cutConflict("Measured pieces exceed the shelf balance.");
+      if (sheet.pieces.some(piece => piece.mark.toLowerCase() === command.mark.toLowerCase())) cutConflict("This mark already identifies a piece on the shelf.");
+    } else {
+      const { allocation, unplaced } = layoutLinearStock(materialId, command.anchor, command.list);
+      if (unplaced.length) cutConflict("Some parts do not fit the available individual lengths.");
+      const measured = new Map(command.offcuts.map(piece => [piece.pieceId, piece.length]));
+      if (measured.size !== allocation.length || measured.size !== command.offcuts.length) cutConflict("Enter one measured remainder per source piece.");
+      let consumed = 0;
+      for (const cut of allocation) {
+        const actual = measured.get(cut.piece.id);
+        const afterParts = Number((cut.piece.length - cut.parts.reduce((sum, part) => sum + part.length, 0)).toFixed(6));
+        if (actual === undefined || actual > afterParts) cutConflict("The returned length plus finished parts cannot exceed the source length.");
+        if (actual > cut.predicted && !command.measurementNote) cutConflict("Explain the measured return above the planned remainder.");
+        consumed += cut.piece.length - actual;
+      }
+      if (Number(consumed.toFixed(6)) > MAX_MANUAL_MOVEMENT_QUANTITY) cutConflict("Measured consumption exceeds the inventory ledger limit. Split the cut list before recording.");
+      if (sheet.available === null || Number(consumed.toFixed(6)) > sheet.available) cutConflict("Measured consumption exceeds free stock. Review event holds before recording.");
+      row.allocation = allocation;
+      const move = planManualMovement(sheet.material, currentSnapshot.materialTransactions, {
+        movementType: "consumption", operationId: command.operationId, quantity: Number(consumed.toFixed(6)), reason: "Cut list: " + command.list.job,
+      }, { referencesExist: true, actorMemberId: actorId, recordedAt: at });
+      if ("error" in move || move.replayed) cutConflict(move.error ?? "This movement ID already exists.");
+      publishAuditedSnapshot({ ...currentSnapshot, stockCuts: [...history, row],
+        materialTransactions: [...currentSnapshot.materialTransactions, move.transaction],
+        materials: currentSnapshot.materials.map(item => item.id === materialId ? move.material : item),
+      }, { operation: "create", entityType: "material-transaction", entityId: move.transaction.id, entityLabel: sheet.material.name, actorMemberId: actorId });
+      return row;
+    }
+  }
+  replaceCurrentSnapshot({ ...currentSnapshot, stockCuts: [...history, row] });
+  return row;
+}
+
 export function materialCountSheet(materialId: string) {
   const material = findMaterial(materialId);
   if (!material) throw Object.assign(new Error("Material not found."), { statusCode: 404 });
@@ -2491,6 +2582,7 @@ export function removeMaterial(materialId: string) {
   }
 
   if (
+    currentSnapshot.stockCuts?.some(row => row.materialId === materialId) ||
     currentSnapshot.eventSpares?.some(row => row.materialId === materialId) ||
     currentSnapshot.physicalCounts?.some(count => count.materialId === materialId) ||
     currentSnapshot.materialTransactions.some((transaction) => transaction.materialId === materialId) ||
@@ -2751,6 +2843,75 @@ export function updateSubsystem(subsystemId: string, input: Partial<SubsystemInp
   return updatedSubsystem;
 }
 
+export function getRobotConfigurations(subsystemId: string) {
+  const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
+  const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
+  if (!subsystem || !project) throw Object.assign(new Error("Robot subsystem not found."), { statusCode: 404 });
+  const installed: FittedPart[] = [];
+  const definitions = new Map(currentSnapshot.partDefinitions.map(part => [part.id, part]));
+  for (const part of currentSnapshot.partInstances) {
+    if (part.location.kind !== "installed" || part.location.subsystemId !== subsystemId) continue;
+    const definition = definitions.get(part.partDefinitionId);
+    if (definition) installed.push({ instanceId: part.id, definitionId: definition.id, mechanismId: part.location.mechanismId, name: definition.name, revision: definition.revision, installed: true });
+  }
+  installed.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  const basis = createHash("sha256").update(JSON.stringify(installed)).digest("hex");
+  const history = (currentSnapshot.robotConfigurations ?? []).filter(config => config.subsystemId === subsystemId && config.projectId === project.id);
+  const slots = new Map<string, FittedPart>();
+  for (const record of history) for (const part of record.parts) slots.set(part.instanceId, part);
+  for (const part of installed) slots.set(part.instanceId, part);
+  const results = currentSnapshot.testResults.filter(result => result.projectId === project.id).flatMap(result => {
+    const subsystemWide = result.targetRefs.some(ref => ref.kind === "subsystem" && ref.id === subsystemId);
+    const instanceIds = [...slots.values()].filter(part => result.inspectedPartInstanceIds
+      ? result.inspectedPartInstanceIds.includes(part.instanceId)
+      : result.targetRefs.some(ref => (ref.kind === "part-instance" && ref.id === part.instanceId)
+        || (ref.kind === "part-definition" && ref.id === part.definitionId)
+        || (ref.kind === "mechanism" && ref.id === part.mechanismId))).map(part => part.instanceId);
+    const evidenceBasis = createHash("sha256").update(JSON.stringify([result, subsystemWide, instanceIds.sort()])).digest("hex");
+    return subsystemWide || instanceIds.length ? [{ id: result.id, title: result.title, status: result.status, basis: evidenceBasis, targetRevisions: result.targetRevisions ?? {}, instanceIds: result.inspectedPartInstanceIds?.length ? [...result.inspectedPartInstanceIds] : instanceIds, subsystemWide }] : [];
+  });
+  return { installed, basis, history, results, name: subsystem.name, projectId: project.id, seasonId: project.seasonId };
+}
+
+export function saveRobotConfiguration(subsystemId: string, request: ConfigurationRequest, actor: { id: string; name: string }) {
+  const sheet = getRobotConfigurations(subsystemId);
+  const all = currentSnapshot.robotConfigurations ?? [];
+  const previous = all.find(row => row.id === request.operationId);
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (previous) {
+    if (previous.subsystemId === subsystemId && previous.actorId === actor.id && isDeepStrictEqual(previous.request, request)) return previous;
+    return conflict("This capture ID already identifies another configuration.");
+  }
+  const source = request.sourceId ? sheet.history.find(row => row.id === request.sourceId) : null;
+  if ((request.sourceId && !source) || request.basis !== sheet.basis) return conflict("The source configuration changed. Refresh and check the fitted hardware.");
+  const base = new Map((source?.parts ?? sheet.installed).map(part => [part.instanceId, part]));
+  for (const id of request.additions) {
+    const part = sheet.installed.find(candidate => candidate.instanceId === id);
+    if (!source || base.has(id) || !part) return conflict("Choose an additional component installed on this subsystem.");
+    base.set(id, part);
+  }
+  const changes = new Map(request.changes.map(row => [row.instanceId, row]));
+  if (changes.size !== request.changes.length || request.changes.some(row => !base.has(row.instanceId))) {
+    return conflict("Check each fitted component against the chosen source.");
+  }
+  const parts = [...base.values()].map(part => ({ ...part, ...changes.get(part.instanceId) }));
+  const fitted = parts.filter(part => part.installed);
+  if (!fitted.length) return conflict("A configuration needs at least one fitted component.");
+  const selected = new Map(request.evidence.map(ref => [ref.id, ref.basis]));
+  const results = sheet.results.filter(result => {
+    if (result.basis !== selected.get(result.id)) return false;
+    const targets = fitted.filter(part => result.instanceIds.includes(part.instanceId));
+    if ((!result.subsystemWide || result.instanceIds.length > 0) && !targets.length) return false;
+    return targets.every(part => part.revision && result.targetRevisions[part.definitionId] === part.revision)
+      && (result.instanceIds.length > 0 || fitted.every(part => !(part.definitionId in result.targetRevisions) || result.targetRevisions[part.definitionId] === part.revision));
+  });
+  if (results.length !== request.evidence.length) return conflict("A selected test changed or no longer covers these fitted revisions. Refresh and review the evidence.");
+  const row: Configuration = { id: request.operationId, request, parts, results, subsystemId, projectId: sheet.projectId, subsystemName: sheet.name,
+    actorId: actor.id, actorName: actor.name, capturedAt: new Date().toISOString() };
+  replaceCurrentSnapshot({ ...currentSnapshot, robotConfigurations: [...all, row] });
+  return row;
+}
+
 export function robotFaultSheet(subsystemId: string) {
   const subsystem = currentSnapshot.subsystems.find(row => row.id === subsystemId);
   const project = currentSnapshot.projects.find(row => row.id === subsystem?.projectId && row.projectType === "robot");
@@ -2820,6 +2981,9 @@ export function removeSubsystem(subsystemId: string) {
     }
   }
 
+  if (currentSnapshot.robotConfigurations?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
+    throw Object.assign(new Error("Archive subsystems with recorded configurations to preserve their test evidence."), { statusCode: 409 });
+  }
   if (currentSnapshot.robotFaults?.some(row => subsystemIdsToRemove.has(row.subsystemId))) {
     throw Object.assign(new Error("Archive subsystems with recorded fault investigations to retain the case history."), { statusCode: 409 });
   }
@@ -2848,7 +3012,7 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
-  assertTasksHaveNoInventoryReferences(taskIdsToRemove);
+  assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
   const risksToRemove = currentSnapshot.risks.filter((risk) =>
     ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
@@ -2898,7 +3062,12 @@ export function removeSubsystem(subsystemId: string) {
   return subsystem;
 }
 
-function assertTasksHaveNoInventoryReferences(taskIds: ReadonlySet<string>) {
+function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
+  assertNoActiveShopAppointments(taskIds);
+
+  if (currentSnapshot.fabricationReleases?.some(entry => taskIds.has(entry.taskId))) {
+    throw Object.assign(new Error("Tasks with signed external fabrication releases retain their drawing and inspection history."), { statusCode: 409 });
+  }
   if (currentSnapshot.materialTransactions.some((entry) => entry.taskId && taskIds.has(entry.taskId))) {
     throw Object.assign(new Error("Tasks referenced by material history cannot be deleted."), { statusCode: 409 });
   }
@@ -3600,8 +3769,6 @@ function buildScopeRequirementsForMilestone(input: {
 
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
-  const milestoneIds = new Set(currentSnapshot.milestones.map((milestone) => milestone.id));
-  for (const hold of currentSnapshot.eventSpares ?? []) milestoneIds.add(hold.eventId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId =
     input.projectIds
@@ -3609,7 +3776,7 @@ export function createMilestone(input: MilestoneInput) {
       .find((candidate): candidate is string => Boolean(candidate)) ??
     fallbackSeasonId;
   const milestone: Milestone = {
-    id: uniqueId(toSlug(`${input.title} ${input.date ?? input.startAt?.slice(0, 10) ?? "undated"}`) || "milestone", milestoneIds),
+    id: randomUUID(),
     seasonId,
     title: input.title,
     type: input.type,
@@ -4275,9 +4442,15 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
     return null;
   }
 
-  if ((currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
+  if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
+    throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
+  }
+  if (currentSnapshot.pitInterviews?.some(visit => visit.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
+    throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
+  }
+  if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
     !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("A milestone with recorded match checks or scouting observations must remain a robot competition."), { statusCode: 409 });
+    throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
   }
   if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
@@ -4360,6 +4533,26 @@ export function updateMilestone(milestoneId: string, input: Partial<MilestoneInp
   return updatedMilestone;
 }
 
+export function readOutreachRegister(projectId: string) {
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveOutreachEvidence(projectId: string, id: string, input: Parameters<typeof revisedEvidence>[3]) {
+  const row = revisedEvidence(currentSnapshot, projectId, id, input);
+  if (!currentSnapshot.outreachEvidence?.includes(row)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, outreachEvidence: [...(currentSnapshot.outreachEvidence ?? []).filter(item => item.id !== id), row] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
+export function saveAwardPacket(projectId: string, input: Parameters<typeof freezePacket>[2]) {
+  const packet = freezePacket(currentSnapshot, projectId, input);
+  if (!currentSnapshot.awardPackets?.includes(packet)) {
+    replaceCurrentSnapshot({ ...currentSnapshot, awardPackets: [...(currentSnapshot.awardPackets ?? []), packet] });
+  }
+  return outreachRegister(currentSnapshot, projectId);
+}
+
 export function batteryEvents(project: { id: string; seasonId: string }) {
   return currentSnapshot.milestones.filter(event => ["competition", "practice", "demo"].includes(event.type) &&
     (event.projectIds.length ? event.projectIds.includes(project.id) : event.seasonId === project.seasonId))
@@ -4376,6 +4569,18 @@ export function saveScoutCoverage(eventId: string, command: CoverageChange, acto
   const history = currentSnapshot.scoutCoverage ?? [];
   const next = changeCoverage(history, currentSnapshot.scoutingSheets ?? [], eventId, command, turnaroundCrew(getSnapshot(), eventId), actor, new Date().toISOString());
   if (next !== history) replaceCurrentSnapshot({ ...currentSnapshot, scoutCoverage: next });
+}
+
+export function recordObservationReview(eventId: string, command: ReviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const current = currentSnapshot.observationReviews ?? [];
+  const next = applyReview(currentSnapshot.scoutingSheets ?? [], current, eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== current) replaceCurrentSnapshot({ ...currentSnapshot, observationReviews: next });
+}
+
+export function recordPitInterview(eventId: string, command: InterviewCommand, actor: { id: string; name: string }, canManage: boolean) {
+  const visits = currentSnapshot.pitInterviews ?? [];
+  const next = applyInterview(visits, currentSnapshot.scoutingSheets ?? [], eventId, command, actor, turnaroundCrew(getSnapshot(), eventId), canManage);
+  if (next !== visits) replaceCurrentSnapshot({ ...currentSnapshot, pitInterviews: next });
 }
 
 export function recordAllianceSelection(eventId: string, command: SelectionCommand, actor: { id: string; name: string }) {
@@ -4440,7 +4645,20 @@ export function savePackingManifest(id: string, input: Omit<PackingManifest, "id
   return saved;
 }
 
+export function recordPitAssistance(eventId: string, command: AssistanceCommand, actor: { id: string; name: string }, coordinator: boolean) {
+  const records = currentSnapshot.pitAssistance ?? [];
+  const updated = applyAssistance(records, eventId, command, actor, coordinator);
+  const previous = records.find(row => row.id === updated.id);
+  if (previous !== updated) replaceCurrentSnapshot({ ...currentSnapshot, pitAssistance: previous
+    ? records.map(row => row.id === updated.id ? updated : row) : [...records, updated] });
+  return updated;
+}
+
 export function removeMilestone(milestoneId: string) {
+  if (currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId)) {
+    throw Object.assign(new Error("This event has signed pit assistance records."), { statusCode: 409 });
+  }
+  if (currentSnapshot.pitInterviews?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has recorded pit visits."), { statusCode: 409 });
   if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId)) throw Object.assign(new Error("This competition has alliance selection decisions."), { statusCode: 409 });
   if (currentSnapshot.scoutingSheets?.some(sheet => sheet.eventId === milestoneId && sheet.entries.length > 0)) {
     throw Object.assign(new Error("This event has received scouting observations."), { statusCode: 409 });
@@ -4456,6 +4674,7 @@ export function removeMilestone(milestoneId: string) {
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
+    outreachEvidence: currentSnapshot.outreachEvidence?.filter(row => row.id !== milestoneId),
     scoutCoverage: currentSnapshot.scoutCoverage?.filter(change => change.eventId !== milestoneId),
     scoutingSheets: currentSnapshot.scoutingSheets?.filter(sheet => sheet.eventId !== milestoneId),
     matchTurnarounds: currentSnapshot.matchTurnarounds?.filter(row => row.id !== milestoneId),
@@ -4827,6 +5046,112 @@ function assertCompletedTaskRetainsWorkLog(taskId: string, workLogs: readonly Wo
   }
 }
 
+export function fabricationSheet(taskId: string) {
+  const history = (currentSnapshot.fabricationReleases ?? []).filter(row => row.taskId === taskId);
+  const orders = currentSnapshot.purchaseItems.filter(item => item.taskId === taskId && item.kind === "manufacturing-service");
+  const receipts = orders.flatMap(order => (order.receipts ?? []).map(receipt => {
+    const inspected = history.reduce((n, entry) => {
+      const cmd = entry.command;
+      return cmd.kind === "inspect" && cmd.receipt?.purchaseId === order.id && cmd.receipt.receiptId === receipt.id ? n + cmd.accepted + cmd.rejected : n;
+    }, 0);
+    return { purchaseId: order.id, receiptId: receipt.id, label: order.title, receivedAt: receipt.receivedAt, available: receipt.quantity - inspected };
+  }));
+  const drawing = drawingBasis(currentSnapshot, taskId);
+  const lots = fabricationLots(history);
+  const priorOutstanding = lots.slice(0, -1).reduce((sum, lot) => sum + lot.allocated - lot.accepted - lot.rejected, 0);
+  const accepted = lots.reduce((sum, lot) => sum + lot.accepted, 0);
+  const maximumNew = (drawing.packet?.quantity ?? 0) - accepted - priorOutstanding;
+  return { ...drawing, history, lots, maximumNew,
+    needsReceipt: orders.some(item => item.orderStatus !== "cancelled" || item.receipts?.length), receipts };
+
+}
+
+export function recordFabricationRelease(taskId: string, command: FabricationCommand, actor: { id: string; name: string }) {
+  const records = currentSnapshot.fabricationReleases ?? [];
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  const replay = records.find(row => row.id === command.operationId);
+  if (replay) {
+    if (replay.taskId === taskId && replay.actorId === actor.id && isDeepStrictEqual(replay.command, command)) return replay;
+    return conflict("This operation ID was used for a different fabrication change.");
+  }
+  const { history, lots, issue, basis, packet, needsReceipt, receipts, maximumNew } = fabricationSheet(taskId);
+  if ((history.at(-1)?.id ?? null) !== command.previousId) return conflict("The release history changed. Refresh before signing.");
+  const row: ReleaseEntry = { id: command.operationId, taskId, command, actorId: actor.id, actorName: actor.name, at: new Date().toISOString(), packet: null, allocated: null };
+  const remaining = (lot: (typeof lots)[number]) => lot.allocated - lot.accepted - lot.rejected;
+  if (command.kind === "issue") {
+    if (!packet || issue || command.basis !== basis) return conflict(issue ?? "The part, drawing or requested quantity changed. Refresh before release.");
+    if (Object.keys(command.fileHashes).length !== packet.files.length || packet.files.some(file => !command.fileHashes[file.id])) return conflict("Provide the SHA-256 of every drawing in this packet.");
+    const prior = lots.at(-1);
+    if (command.keepUnderPriorRevision > (prior ? remaining(prior) : 0)) return conflict("The quantity retained under the prior revision exceeds its uninspected balance.");
+    if (command.keepUnderPriorRevision && !prior?.acknowledged) return conflict("Record the fabricator’s acknowledgement before retaining work under the prior drawing.");
+    const allocate = maximumNew - command.keepUnderPriorRevision;
+    if (allocate <= 0) return conflict("The accepted and retained pieces already cover the requested quantity.");
+    row.allocated = allocate; row.packet = packet;
+  } else {
+    const lot = lots.find(item => item.id === command.releaseId);
+    if (!lot || remaining(lot) <= 0) return conflict("No outstanding pieces remain on this release.");
+    if (command.kind === "acknowledge" && lot.acknowledged) return conflict("The fabricator’s acknowledgement was already recorded.");
+    if (command.kind === "inspect" && (needsReceipt || command.receipt)) {
+      const receipt = receipts.find(item => item.receiptId === command.receipt?.receiptId && item.purchaseId === command.receipt.purchaseId);
+      if (!receipt || command.accepted + command.rejected > receipt.available) return conflict("Choose a receipt for this manufacturing service with enough uninspected pieces.");
+    }
+    if (command.kind === "inspect" && (!lot.acknowledged || command.accepted + command.rejected > remaining(lot))) return conflict("Inspect only acknowledged, outstanding pieces from this revision.");
+  }
+  if (!releaseEntry.safeParse(row).success) return conflict("The job or drawing fields cannot be stored in a signed packet. Check the job and its linked files.");
+  replaceCurrentSnapshot({ ...currentSnapshot, fabricationReleases: [...records, row] });
+  return row;
+}
+
+function assertNoActiveShopAppointments(taskIds: ReadonlySet<string>) {
+  if (currentSnapshot.shopAppointments?.some(slot => taskIds.has(slot.taskId) && !slot.withdrawal && Date.parse(slot.booked.end) > Date.now())) {
+    throw Object.assign(new Error("Withdraw the task’s active shop appointments first."), { statusCode: 409 });
+  }
+}
+
+export function shopAppointmentSheet(taskId: string) {
+  const task = currentSnapshot.tasks.find(item => item.id === taskId);
+  if (!task) throw Object.assign(new Error("Task not found."), { statusCode: 404 });
+  const { pairing, issue } = appointmentPairing(currentSnapshot, taskId);
+  const now = Date.now();
+  const rows = currentSnapshot.shopAppointments ?? [];
+  const appointments = rows.filter(slot => slot.taskId === taskId || (!slot.withdrawal && Date.parse(slot.booked.end) > now &&
+    pairing && sharesShopResource(slot, pairing.machineId, [pairing.operatorId, pairing.supervisorId ?? ""])));
+  return { task, pairing, issue, appointments };
+}
+
+export function changeShopAppointment(taskId: string, command: ShopCommand, actor: { id: string; name: string; role: string }, elevated: boolean) {
+  const { task, pairing, issue, appointments } = shopAppointmentSheet(taskId);
+  const records = currentSnapshot.shopAppointments ?? [];
+  const prior = records.find(row => row.id === command.operationId || row.withdrawal?.operationId === command.operationId);
+  const conflict = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+  if (prior) {
+    if (command.kind === "book" && prior.taskId === taskId && prior.actorId === actor.id && isDeepStrictEqual(prior.booked, command)) return;
+    if (command.kind === "withdraw" && prior.taskId === taskId && prior.withdrawal?.actorId === actor.id && prior.withdrawal.appointmentId === command.appointmentId && prior.withdrawal.reason === command.reason) return;
+    return conflict("This operation already belongs to another shop appointment change.");
+  }
+  const at = new Date().toISOString();
+  const signature = { actorId: actor.id, actorName: actor.name, at };
+  if (command.kind === "withdraw") {
+    const row = records.find(slot => slot.taskId === taskId && slot.id === command.appointmentId);
+    if (!row) throw Object.assign(new Error("Appointment not found."), { statusCode: 404 });
+    if (!elevated && ![row.actorId, row.mentorId, row.operatorId].includes(actor.id)) throw Object.assign(new Error("Only an appointment participant or mentor can withdraw it."), { statusCode: 403 });
+    if (row.withdrawal || Date.parse(row.booked.end) <= Date.now()) return conflict("This appointment has ended or was withdrawn.");
+    replaceCurrentSnapshot({ ...currentSnapshot, shopAppointments: records.map(slot => slot === row ? { ...row, withdrawal: { ...command, ...signature } } : slot) });
+    return;
+  }
+  if (issue || !pairing?.supervisorId || !pairing.supervisorName || pairing.id !== command.pairingId) return conflict(issue ?? "The signed pairing changed. Refresh before booking.");
+  if (!elevated && ![pairing.operatorId, pairing.supervisorId].includes(actor.id)) throw Object.assign(new Error("Only a paired participant or mentor can book this task."), { statusCode: 403 });
+  const start = Date.parse(command.start);
+  const end = Date.parse(command.end);
+  if (start <= Date.now() || end <= start) return conflict("Choose a future start and an end after the start.");
+  const occupied = appointments.find(slot => !slot.withdrawal && Date.parse(slot.booked.start) < end && start < Date.parse(slot.booked.end) &&
+    sharesShopResource(slot, pairing.machineId, [pairing.operatorId, pairing.supervisorId!]));
+  if (occupied) return conflict("The machine, operator or mentor overlaps " + occupied.taskTitle + ". Choose another interval.");
+  const booked: Appointment = { id: command.operationId, taskId, taskTitle: task.title, machineId: pairing.machineId, machineName: pairing.machineName,
+    operatorId: pairing.operatorId, operatorName: pairing.operatorName, mentorId: pairing.supervisorId, mentorName: pairing.supervisorName, booked: command, withdrawal: null, ...signature };
+  replaceCurrentSnapshot({ ...currentSnapshot, shopAppointments: [...records, booked] });
+}
+
 export function recordMachineQualification(memberId: string, input: Pick<Qualification, "operationId" | "previousId" | "machineId" | "level" | "evidence">, actor: { id: string; name: string }) {
   const snapshot = getSnapshot();
   const history = currentSnapshot.machineQualifications ?? [];
@@ -4908,6 +5233,16 @@ export function updateTask(
 
   assertTaskLinks(updatedTask, input.responsibleGroupId === undefined && currentTask.responsibleGroupId !== null);
 
+  if (currentSnapshot.fabricationReleases?.some(entry => entry.taskId === taskId) &&
+      (updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== "outsourced" ||
+       JSON.stringify(updatedTask.manufacturingDetails.part) !== JSON.stringify(currentTask.manufacturingDetails?.part) &&
+         (updatedTask.manufacturingDetails.part.kind !== "provisional" || currentTask.manufacturingDetails?.part.kind !== "provisional" ||
+          updatedTask.manufacturingDetails.part.partNumber !== currentTask.manufacturingDetails.part.partNumber))) {
+    throw Object.assign(new Error("Start a new outsourced task for a different released part or project."), { statusCode: 409 });
+  }
+  if (updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== currentTask.manufacturingDetails?.fulfillmentSource) {
+    assertNoActiveShopAppointments(new Set([taskId]));
+  }
   if (currentTask.batchTraveler && (
     updatedTask.projectId !== currentTask.projectId || updatedTask.manufacturingDetails?.fulfillmentSource !== "in-house" ||
     updatedTask.manufacturingDetails.quantity !== currentTask.batchTraveler.quantity ||
@@ -4958,7 +5293,7 @@ export function removeTask(taskId: string, auditContext: AuditMutationContext = 
   if (!task) {
     return null;
   }
-  assertTasksHaveNoInventoryReferences(new Set([taskId]));
+  assertTasksHaveNoRetainedReferences(new Set([taskId]));
   assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
   const riskIdsToRemove = new Set(currentSnapshot.risks
     .filter((risk) => risk.mitigationTaskId === taskId || (
@@ -5208,6 +5543,10 @@ export function createMember(input: MemberInput) {
     memberIds.add(record.actorId);
   }
   for (const pairing of currentSnapshot.machinePairings ?? []) memberIds.add(pairing.actorId);
+  for (const slot of currentSnapshot.shopAppointments ?? []) {
+    memberIds.add(slot.actorId);
+    if (slot.withdrawal) memberIds.add(slot.withdrawal.actorId);
+  }
   for (const hold of currentSnapshot.eventSpares ?? []) for (const entry of hold.history) memberIds.add(entry.actorId);
   const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
   const seasonId = input.seasonId ?? fallbackSeasonId;
@@ -5332,7 +5671,8 @@ export function removeMember(memberId: string, auditContext: AuditMutationContex
     return null;
   }
 
-  if (currentSnapshot.physicalCounts?.some(row => row.counterId === memberId || row.approval?.reviewerId === memberId) ||
+  if (currentSnapshot.stockCuts?.some(row => row.actorId === memberId) ||
+      currentSnapshot.physicalCounts?.some(row => row.counterId === memberId || row.approval?.reviewerId === memberId) ||
       currentSnapshot.materialTransactions.some((entry) => entry.actorMemberId === memberId)) {
     throw Object.assign(new Error("Members referenced by material history cannot be deleted."), { statusCode: 409 });
   }
