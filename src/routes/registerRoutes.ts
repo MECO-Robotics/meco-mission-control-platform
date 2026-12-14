@@ -180,7 +180,8 @@ import {
 } from "../contracts/bootstrap";
 import { buildRosterInsights } from "./helpers/rosterInsights";
 import { parseDateValue } from "./helpers/rosterInsightsMemberMetrics";
-import { filterAuditActions, formatAuditActionsCsv } from "./helpers/auditExport";
+import { filterAuditActions } from "./helpers/auditExport";
+import { formatAuditActionsCsv } from "./helpers/auditExportCsv";
 import {
   auditExportQuerySchema,
   artifactPatchSchema,
