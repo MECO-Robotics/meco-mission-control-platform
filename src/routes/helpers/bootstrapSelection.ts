@@ -250,6 +250,8 @@ export function buildBootstrapResponse(
     ? snapshot.members.filter((member) => isActiveInSeason(member, selectedSeasonId))
     : snapshot.members;
   const scopedMemberIds = new Set(scopedMembers.map((member) => member.id));
+  const seasonStart = parseDateMs(selectedSeason?.startDate ?? null);
+  const seasonEnd = parseDateMs(selectedSeason?.endDate ?? null);
   const scopedAttendanceRecords = snapshot.attendanceRecords.filter((record) => {
     if (selection.personId !== null && record.memberId !== selection.personId) {
       return false;
@@ -261,8 +263,6 @@ export function buildBootstrapResponse(
 
     if (selectedSeason) {
       const attendanceDate = parseDateMs(record.date);
-      const seasonStart = parseDateMs(selectedSeason.startDate);
-      const seasonEnd = parseDateMs(selectedSeason.endDate);
       if (attendanceDate === null || seasonStart === null || seasonEnd === null) {
         return false;
       }

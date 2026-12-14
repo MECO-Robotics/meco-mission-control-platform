@@ -179,7 +179,6 @@ import {
   bootstrapPayloadSchema,
 } from "../contracts/bootstrap";
 import { buildRosterInsights } from "./helpers/rosterInsights";
-import { parseDateValue } from "./helpers/rosterInsightsMemberMetrics";
 import { filterAuditActions } from "./helpers/auditExport";
 import { formatAuditActionsCsv } from "./helpers/auditExportCsv";
 import {
@@ -3294,38 +3293,7 @@ export async function registerRoutes(
 
     const selection = readBootstrapSelection(request.query);
     const snapshot = buildBootstrapResponse(getSnapshot(), selection);
-    const scopedMemberIds = new Set(snapshot.members.map((member) => member.id));
-    const season = selection.seasonId
-      ? snapshot.seasons.find((candidate) => candidate.id === selection.seasonId) ?? null
-      : null;
-    const seasonStart = season ? parseDateValue(season.startDate) : null;
-    const seasonEnd = season ? parseDateValue(season.endDate) : null;
-    const scopedAttendance = snapshot.attendanceRecords.filter((record) => {
-      if (!scopedMemberIds.has(record.memberId)) {
-        return false;
-      }
-
-      if (!seasonStart || !seasonEnd) {
-        return true;
-      }
-
-      const attendanceDate = parseDateValue(record.date);
-      if (!attendanceDate) {
-        return false;
-      }
-
-      return (
-        attendanceDate.getTime() >= seasonStart.getTime() &&
-        attendanceDate.getTime() <= seasonEnd.getTime()
-      );
-    });
-
-    return buildRosterInsights({
-      attendanceRecords: scopedAttendance,
-      members: snapshot.members,
-      projects: snapshot.projects,
-            tasks: snapshot.tasks,
-    });
+    return buildRosterInsights(snapshot);
   });
 
   app.get("/api/manufacturing/processes", async (request, reply) => {

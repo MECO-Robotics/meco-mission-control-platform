@@ -1,4 +1,5 @@
-﻿import type {
+import type {
+  RosterAttendanceTotals,
   RosterAvailabilityStatus,
   RosterInsightsMember,
   RosterInsightsSource,
@@ -77,18 +78,13 @@ function sortTaskPreviews(left: RosterInsightsTaskPreview, right: RosterInsights
 }
 
 export function buildMemberInsights(args: {
-  source: RosterInsightsSource;
+  members: RosterInsightsSource["members"];
+  attendance: ReadonlyMap<string, RosterAttendanceTotals>;
   openTasks: RosterInsightsSource["tasks"];
   projectsById: Map<string, { id: string; name: string }>;
-  day7Start: Date;
-  day14Start: Date;
-  day30Start: Date;
   today: Date;
-  attendanceUpperBound: Date;
   dueSoonEnd: Date;
 }) {
-  const attendanceRecords = args.source.attendanceRecords ?? [];
-
   const tasksByMember = new Map<string, Array<typeof args.openTasks[number]>>();
   for (const task of args.openTasks) {
     for (const memberId of new Set([task.ownerId, ...task.assigneeIds])) {
@@ -98,13 +94,7 @@ export function buildMemberInsights(args: {
       tasksByMember.set(memberId, bucket);
     }
   }
-  const attendanceByMember = new Map<string, Array<typeof attendanceRecords[number]>>();
-  for (const record of attendanceRecords) {
-    const bucket = attendanceByMember.get(record.memberId) ?? [];
-    bucket.push(record);
-    attendanceByMember.set(record.memberId, bucket);
-  }
-  return args.source.members.map<RosterInsightsMember>((member) => {
+  return args.members.map<RosterInsightsMember>((member) => {
     const assignedTasks = tasksByMember.get(member.id) ?? [];
     const topTasks = assignedTasks
       .map<RosterInsightsTaskPreview>((task) => ({
@@ -146,43 +136,10 @@ export function buildMemberInsights(args: {
       0,
     );
 
-    const memberAttendanceRecords = attendanceByMember.get(member.id) ?? [];
+    const attendance = args.attendance.get(member.id)!;
     const plannedWeeklyAttendanceHours = Number(
       Math.max(0, member.plannedWeeklyAttendanceHours ?? 0).toFixed(1),
     );
-    const attendanceHoursLast7Days = memberAttendanceRecords.reduce((sum, record) => {
-      const attendanceDate = parseDateValue(record.date);
-      return !attendanceDate ||
-        attendanceDate < args.day7Start ||
-        attendanceDate >= args.attendanceUpperBound
-        ? sum
-        : sum + record.totalHours;
-    }, 0);
-    const attendanceHoursLast14Days = memberAttendanceRecords.reduce((sum, record) => {
-      const attendanceDate = parseDateValue(record.date);
-      return !attendanceDate ||
-        attendanceDate < args.day14Start ||
-        attendanceDate >= args.attendanceUpperBound
-        ? sum
-        : sum + record.totalHours;
-    }, 0);
-    const attendanceHoursLast30Days = memberAttendanceRecords.reduce((sum, record) => {
-      const attendanceDate = parseDateValue(record.date);
-      return !attendanceDate ||
-        attendanceDate < args.day30Start ||
-        attendanceDate >= args.attendanceUpperBound
-        ? sum
-        : sum + record.totalHours;
-    }, 0);
-    const attendanceSessionsLast30Days = memberAttendanceRecords.filter((record) => {
-      const attendanceDate = parseDateValue(record.date);
-      return Boolean(
-        attendanceDate &&
-          attendanceDate >= args.day30Start &&
-          attendanceDate < args.attendanceUpperBound,
-      );
-    }).length;
-
     return {
       memberId: member.id,
       memberName: member.name,
@@ -194,10 +151,10 @@ export function buildMemberInsights(args: {
       dueSoonTaskCount,
       estimatedOpenHours: Number(estimatedOpenHours.toFixed(1)),
       remainingOpenHours: Number(remainingOpenHours.toFixed(1)),
-      attendanceHoursLast7Days: Number(attendanceHoursLast7Days.toFixed(1)),
-      attendanceHoursLast14Days: Number(attendanceHoursLast14Days.toFixed(1)),
-      attendanceHoursLast30Days: Number(attendanceHoursLast30Days.toFixed(1)),
-      attendanceSessionsLast30Days,
+      attendanceHoursLast7Days: Number(attendance.attendanceHoursLast7Days.toFixed(1)),
+      attendanceHoursLast14Days: Number(attendance.attendanceHoursLast14Days.toFixed(1)),
+      attendanceHoursLast30Days: Number(attendance.attendanceHoursLast30Days.toFixed(1)),
+      attendanceSessionsLast30Days: attendance.attendanceSessionsLast30Days,
       plannedWeeklyAttendanceHours,
       plannedAttendanceDays: member.plannedAttendanceDays ?? [],
       plannedAttendanceNotes: member.plannedAttendanceNotes ?? "",
