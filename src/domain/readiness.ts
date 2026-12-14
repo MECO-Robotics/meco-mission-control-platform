@@ -5,12 +5,16 @@ import type {
   ReadinessStatus,
   SnapshotView,
   ReadonlyData,
+  DomainReference,
   QaFinding,
+  QaResult,
+  QaRetest,
+  TestResultStatus,
   TestFinding,
 } from "./types";
 
-function hasTarget(targets: readonly { kind: string; id: string }[], kind: string, id: string) {
-  return targets.some((target) => target.kind === kind && target.id === id);
+function hasOpenRisk(risks: SnapshotView["risks"], matches: (ref: ReadonlyData<DomainReference>) => boolean) {
+  return risks.some(risk => risk.status !== "resolved" && risk.relatedTargets.some(matches));
 }
 
 export function derivePartInstanceReadiness(
@@ -19,80 +23,77 @@ export function derivePartInstanceReadiness(
   relatedTasks: SnapshotView["tasks"] = snapshot.tasks.filter((task) => task.partInstanceIds.includes(part.id)),
 ): ReadinessStatus {
   const taskIds = new Set(relatedTasks.map((task) => task.id));
-  const matchesPartOrDefinition = (refs: readonly { kind: string; id: string }[]) =>
-    hasTarget(refs, "part-instance", part.id) || hasTarget(refs, "part-definition", part.partDefinitionId);
-  if (snapshot.risks.some((risk) => risk.status !== "resolved" && (
-    hasTarget(risk.relatedTargets, "part-instance", part.id) || [...taskIds].some((id) => hasTarget(risk.relatedTargets, "task", id))
-  ))) return "blocked";
+  const targetsInstanceOrTask = (ref: ReadonlyData<DomainReference>) =>
+    (ref.kind === "part-instance" && ref.id === part.id) ||
+    (ref.kind === "task" && taskIds.has(ref.id));
+  const targetsPart = (refs: readonly ReadonlyData<DomainReference>[]) =>
+    refs.some(ref => targetsInstanceOrTask(ref) ||
+      (ref.kind === "part-definition" && ref.id === part.partDefinitionId));
 
-  const findings = [...snapshot.qaFindings, ...snapshot.testFindings];
-  if (findings.some((finding) => finding.status !== "resolved" && (
-    matchesPartOrDefinition(finding.targetRefs) || [...taskIds].some((id) => hasTarget(finding.targetRefs, "task", id))
-  ))) return "blocked";
+  // Risks block specific instances and their tasks. Findings can also cover a definition.
+  if (hasOpenRisk(snapshot.risks, targetsInstanceOrTask)) return "blocked";
+  type Finding = ReadonlyData<QaFinding | TestFinding>;
+  const qaFindings = snapshot.qaFindings.filter(finding => targetsPart(finding.targetRefs));
+  const testFindings = snapshot.testFindings.filter(finding => targetsPart(finding.targetRefs));
+  const isOpen = (finding: Finding) => finding.status !== "resolved";
+  if (qaFindings.some(isOpen) || testFindings.some(isOpen)) return "blocked";
 
-  const currentRevision = snapshot.partDefinitions.find((definition) => definition.id === part.partDefinitionId)?.revision;
-  const hasCurrentPassingRetest = (finding: ReadonlyData<QaFinding> | ReadonlyData<TestFinding>, sourceId: string, sourceOrder: number | undefined) => {
-    return finding?.retests?.some((retest) => retest.result === "pass" && retest.supersedesId === sourceId &&
-      retest.verificationOrder !== undefined && (sourceOrder === undefined || retest.verificationOrder > sourceOrder) &&
-      retest.inspectedPartInstanceIds?.includes(part.id) === true && retest.targetRevisions?.[part.partDefinitionId] === currentRevision) === true;
-  };
-  const reportCoversPart = (report: (typeof snapshot.qaReports)[number]) =>
-    (matchesPartOrDefinition(report.targetRefs) || [...taskIds].some((id) => hasTarget(report.targetRefs, "task", id))) && report.inspectedPartInstanceIds?.includes(part.id) === true;
-  const qaTaskTargeted = (report: (typeof snapshot.qaReports)[number]) => [...taskIds].some((id) => hasTarget(report.targetRefs, "task", id)) || hasTarget(report.targetRefs, "part-definition", part.partDefinitionId);
-  const hasStaleOutcome = snapshot.qaReports.some((report) => report.status === "reviewed" &&
-    (reportCoversPart(report) || qaTaskTargeted(report) || matchesPartOrDefinition(report.targetRefs)) &&
-    (report.reviewOrder === undefined || (qaTaskTargeted(report) && report.inspectedPartInstanceIds === undefined) || ((matchesPartOrDefinition(report.targetRefs) || qaTaskTargeted(report)) && report.inspectedPartInstanceIds?.includes(part.id) !== true) || report.targetRevisions?.[part.partDefinitionId] !== currentRevision)) ||
-    snapshot.testResults.some((result) => (matchesPartOrDefinition(result.targetRefs) || [...taskIds].some((id) => hasTarget(result.targetRefs, "task", id))) &&
-      (result.verificationOrder === undefined || result.inspectedPartInstanceIds?.includes(part.id) !== true || result.targetRevisions?.[part.partDefinitionId] !== currentRevision));
-  const qa = snapshot.qaReports.filter((report) =>
-    report.status === "reviewed" &&
-    report.reviewOrder !== undefined &&
-    reportCoversPart(report) &&
-    currentRevision !== undefined && report.targetRevisions?.[part.partDefinitionId] === currentRevision,
-  );
-  const latestQa = qa.reduce<typeof qa[number] | undefined>((latest, report) =>
-    !latest || (report.reviewOrder ?? -1) > (latest.reviewOrder ?? -1) ? report : latest, undefined);
-  const latestQaFindings = latestQa
-    ? snapshot.qaFindings.filter((finding) => finding.reportId === latestQa.id &&
-      (matchesPartOrDefinition(finding.targetRefs) || [...taskIds].some((id) => hasTarget(finding.targetRefs, "task", id))))
-    : [];
-  const latestQaIsClearedNonpass = latestQa !== undefined && latestQa.result !== "pass" && latestQaFindings.length > 0 &&
-    latestQaFindings.every((finding) => finding.status === "resolved" && hasCurrentPassingRetest(finding, latestQa.id, latestQa.reviewOrder));
-  if (!latestQaIsClearedNonpass && latestQa?.result === "iteration-worthy") return "blocked";
-  if (!latestQaIsClearedNonpass && latestQa?.result === "minor-fix") return "qa";
+  const revision = snapshot.partDefinitions.find(definition => definition.id === part.partDefinitionId)?.revision;
+  const inspectedCurrentPart = (evidence: Pick<ReadonlyData<QaRetest>, "targetRevisions" | "inspectedPartInstanceIds">) =>
+    revision !== undefined && evidence.targetRevisions?.[part.partDefinitionId] === revision &&
+    evidence.inspectedPartInstanceIds?.includes(part.id) === true;
 
-  const tests = snapshot.testResults.filter((result) =>
-    (matchesPartOrDefinition(result.targetRefs) || [...taskIds].some((id) => hasTarget(result.targetRefs, "task", id))) &&
-    result.inspectedPartInstanceIds?.includes(part.id) === true &&
-    currentRevision !== undefined && result.targetRevisions?.[part.partDefinitionId] === currentRevision && result.createdAt && result.verificationOrder !== undefined,
-  );
-  const latestTestsByTitle = new Map<string, typeof tests[number]>();
-  for (const result of tests) {
-    const latest = latestTestsByTitle.get(result.title);
-    if (!latest || (result.verificationOrder ?? -1) > (latest.verificationOrder ?? -1)) latestTestsByTitle.set(result.title, result);
+  type Verification = { id: string; order: number };
+  function clearedByRetests(linked: readonly Finding[], source: Verification) {
+    return linked.length > 0 && linked.every(finding =>
+      finding.retests?.some(retest =>
+        retest.result === "pass" && retest.supersedesId === source.id &&
+        retest.verificationOrder !== undefined && retest.verificationOrder > source.order &&
+        inspectedCurrentPart(retest),
+      ),
+    );
   }
-  const latestTests = [...latestTestsByTitle.values()];
-  const isTestFailureCleared = (result: (typeof latestTests)[number]) => {
-    const linked = snapshot.testFindings.filter((finding) => finding.testResultId === result.id &&
-      (matchesPartOrDefinition(finding.targetRefs) || [...taskIds].some((id) => hasTarget(finding.targetRefs, "task", id))));
-    return linked.length > 0 && linked.every((finding) => finding.status === "resolved" && hasCurrentPassingRetest(finding, result.id, result.verificationOrder));
-  };
-  const activeTestFailures = [...latestTestsByTitle.values()].filter((result) => {
-    if (result.status !== "fail" && result.status !== "blocked") return false;
-    return !isTestFailureCleared(result);
-  });
-  if (activeTestFailures.length > 0) return "blocked";
-  const clearedTestFailures = latestTests.filter((result) => {
-    if (result.status !== "fail" && result.status !== "blocked") return false;
-    return isTestFailureCleared(result);
-  });
-  if (clearedTestFailures.length > 0) return "not-ready";
-  if (latestQaIsClearedNonpass) return "not-ready";
-  if (latestTests.some((result) => result.status === "pass" && result.inspectedPartInstanceIds !== undefined)) return "ready";
-  if (latestQa?.result === "pass") return "ready";
-  if (relatedTasks.some((task) => task.status === "waiting-for-qa")) return "qa";
-  if (hasStaleOutcome) return "not-ready";
-  return "not-ready";
+
+  let latestQa: (Verification & { result: QaResult }) | undefined;
+  for (const report of snapshot.qaReports) {
+    if (report.status !== "reviewed" || report.reviewOrder === undefined ||
+        !inspectedCurrentPart(report) || !targetsPart(report.targetRefs)) continue;
+    if (!latestQa || report.reviewOrder > latestQa.order) {
+      latestQa = { id: report.id, order: report.reviewOrder, result: report.result };
+    }
+  }
+
+  let hasClearedFailure = false;
+  if (latestQa?.result === "iteration-worthy" || latestQa?.result === "minor-fix") {
+    const linked = qaFindings.filter(finding => finding.reportId === latestQa.id);
+    if (!clearedByRetests(linked, latestQa)) {
+      return latestQa.result === "iteration-worthy" ? "blocked" : "qa";
+    }
+    hasClearedFailure = true;
+  }
+
+  const latestTests = new Map<string, Verification & { status: TestResultStatus }>();
+  for (const result of snapshot.testResults) {
+    if (!result.createdAt || result.verificationOrder === undefined ||
+        !inspectedCurrentPart(result) || !targetsPart(result.targetRefs)) continue;
+    const latest = latestTests.get(result.title);
+    if (!latest || result.verificationOrder > latest.order) {
+      latestTests.set(result.title, { id: result.id, order: result.verificationOrder, status: result.status });
+    }
+  }
+  let hasPass = latestQa?.result === "pass";
+  for (const result of latestTests.values()) {
+    if (result.status === "pass") hasPass = true;
+    if (result.status !== "fail" && result.status !== "blocked") continue;
+    const linked = testFindings.filter(finding => finding.testResultId === result.id);
+    if (!clearedByRetests(linked, result)) return "blocked";
+    hasClearedFailure = true;
+  }
+
+  // Clearing a finding removes the block but does not certify a fresh pass.
+  if (hasClearedFailure) return "not-ready";
+  if (hasPass) return "ready";
+  return relatedTasks.some(task => task.status === "waiting-for-qa") ? "qa" : "not-ready";
 }
 
 function requirementSatisfied(requirement: ReadonlyData<MilestoneRequirement>, snapshot: SnapshotView): boolean {
@@ -130,10 +131,10 @@ function requirementSatisfied(requirement: ReadonlyData<MilestoneRequirement>, s
 
 export function deriveMilestoneReadiness(milestone: ReadonlyData<Milestone>, snapshot: SnapshotView): ReadinessStatus {
   const projectIds = new Set(milestone.projectIds);
-  const hasOpenRisk = snapshot.risks.some((risk) => risk.status !== "resolved" && (
-    hasTarget(risk.relatedTargets, "milestone", milestone.id) || [...projectIds].some((id) => hasTarget(risk.relatedTargets, "project", id))
-  ));
-  if (hasOpenRisk) return "blocked";
+  if (hasOpenRisk(snapshot.risks, ref =>
+    (ref.kind === "milestone" && ref.id === milestone.id) ||
+    (ref.kind === "project" && projectIds.has(ref.id)),
+  )) return "blocked";
   const required = (snapshot.milestoneRequirements ?? []).filter((item) => item.milestoneId === milestone.id && item.required);
   const verificationCriteria = required.filter((item) =>
     !(item.conditionType === "custom" && item.conditionValue.trim().toLowerCase() === "in_scope"),
