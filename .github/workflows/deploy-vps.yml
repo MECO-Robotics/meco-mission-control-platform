@@ -162,8 +162,21 @@ jobs:
               test -s "$dump.partial"
               mv "$archive.partial" "$archive"
               mv "$dump.partial" "$dump"
-            else
+            elif "${compose[@]}" ps --services --status running app | grep -qx app &&
+                 "${compose[@]}" exec -T app test -s /app/data/workspace.sqlite.auth.sqlite; then
               bash deploy/workspace.sh backup "$backup_root/pm-server-workspace-${timestamp}.tgz"
+            else
+              # A failed first start can leave a workspace without an auth DB.
+              # Capture the stopped volume separately from restorable backups.
+              archive="$backup_root/pm-server-recovery-$timestamp.tgz"
+              "${compose[@]}" stop app
+              "${compose[@]}" run --rm --no-deps -T --entrypoint sh app -ec '
+                cd /app/data
+                test -s workspace.sqlite
+                tar -czf - .
+              ' > "$archive.partial"
+              tar -tzf "$archive.partial" >/dev/null
+              mv "$archive.partial" "$archive"
             fi
           else
             echo "No existing deployment to back up."
@@ -195,6 +208,7 @@ jobs:
         env:
           # Keep SMTP credentials in GitHub Secrets; inject provider-specific
           # values at deploy time so stale VPS env entries do not win.
+          WEB_ORIGINS: ${{ vars.VPS_WEB_ORIGINS || 'https://meco-pm.duckdns.org' }}
           PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           AUTH_EMAIL_SMTP_HOST: ${{ secrets.AUTH_EMAIL_SMTP_HOST }}
@@ -215,7 +229,8 @@ jobs:
           }
 
           {
-            printf '%s' "$PRODUCTION_ENV_FILE"
+            printf '%s\n' "$PRODUCTION_ENV_FILE" | sed -E '/^[[:space:]]*(export[[:space:]]+)?CORS_ORIGIN[[:space:]]*=/d'
+            printf 'CORS_ORIGIN=%s\n' "$WEB_ORIGINS"
             if [[ -n "${RESEND_API_KEY}" ]]; then
               printf '\nRESEND_API_KEY=%s' "$RESEND_API_KEY"
             fi
