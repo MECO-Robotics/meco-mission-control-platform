@@ -120,14 +120,14 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Tasks And Blockers
 
 - `GET /api/tasks`: list tasks, with filters and pagination handled by route helpers.
-- `POST /api/tasks` creates a task. Requires mentor, lead, or admin when auth is enabled. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH.
+- `POST /api/tasks` creates a task. Requires mentor, lead, or admin when auth is enabled. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH. Owners, assignees and mentors must be active in the project season. Roster changes that would invalidate assignments return `409` until you reassign those tasks.
 - `POST /api/tasks/:taskId/claim`: claim a task for the signed-in student or lead. Optional `{ "start": true }` starts eligible unblocked work. Returns `409 task_already_claimed` when another owner claimed first.
 - `POST /api/tasks/:taskId/release`: release a task. Students can release their own task; leads, mentors, and admins can release any task.
 - `POST /api/tasks/:taskId/reassign`: assign or unassign a task owner. Requires lead, mentor, or admin when auth is enabled.
 - `PATCH /api/tasks/:taskId`: update a task. Requires mentor, lead, or admin when auth is enabled. Setting status to `complete` returns `409` until required work-log, documentation and reviewed QA evidence exist, or while blocking risks or unfinished hard dependencies remain.
 - `DELETE /api/tasks/:taskId`: delete a task. Requires mentor, lead, or admin when auth is enabled.
 - `GET /api/task-targets`: list valid target entities for task linkage.
-- `GET /api/task-dependencies`: list dependencies.
+- `GET /api/task-dependencies` lists dependencies. Project and season filters hide satisfied prerequisites outside the selection while keeping unmet prerequisites visible. Use the unfiltered bootstrap for a complete dependency edit baseline.
 - Edit dependencies through `PATCH /api/tasks/:taskId` with `dependencyEdit: { before, after }`. Both arrays contain all dependencies for that task with `id` and `createdAt` omitted. Order is irrelevant. The server commits field and dependency edits together. An already applied edit succeeds on retry. Stale edits and removal of dependencies linked to risks or evidence return `409`. A condition change on the same target keeps its ID. Missing targets, self-dependencies and hard task cycles return `400`. Remove dependencies on a task, milestone or part instance before deleting its target.
 
 ## Work Logs And Meetings

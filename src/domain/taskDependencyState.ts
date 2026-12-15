@@ -48,7 +48,7 @@ function isPartInstanceDependencySatisfied(snapshot: SnapshotView, partInstanceI
   return targetOrder >= requiredOrder;
 }
 
-function isTaskDependencySatisfied(dependency: TaskDependency, snapshot: SnapshotView) {
+export function isTaskDependencySatisfied(dependency: TaskDependency, snapshot: SnapshotView) {
   if (dependency.dependencyType === "soft") {
     return true;
   }

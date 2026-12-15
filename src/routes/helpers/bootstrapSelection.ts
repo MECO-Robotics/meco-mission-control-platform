@@ -10,7 +10,7 @@ import type {
   Task,
 } from "../../domain/types";
 import { normalizePmCadProvenance } from "../../domain/pmCadProvenance";
-import { isTaskWaitingOnDependencies } from "../../domain/taskDependencyState";
+import { isTaskDependencySatisfied } from "../../domain/taskDependencyState";
 import { isActiveInSeason } from "../../domain/seasonMembership";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../../domain/partInstanceLocation";
 import { deriveMilestoneReadiness, derivePartInstanceReadiness } from "../../domain/readiness";
@@ -272,14 +272,15 @@ export function buildBootstrapResponse(
 
     return true;
   });
-  const scopedTaskDependencies = snapshot.taskDependencies.filter((dependency) =>
-    scopedTaskIds.has(dependency.taskId),
-  );
-  const scopedSnapshot = {
-    ...snapshot,
-    tasks: scopedTasks,
-    taskDependencies: scopedTaskDependencies,
-  } as SnapshotView;
+  const targets = { task: scopedTaskIds, milestone: scopedMilestoneIds, "part-instance": scopedPartInstanceIds };
+  const waitingTaskIds = new Set<string>();
+  const scopedTaskDependencies = snapshot.taskDependencies.filter(edge => {
+    if (!scopedTaskIds.has(edge.taskId)) return false;
+    // A prerequisite can be satisfied outside the selected project. Keep hidden blockers actionable.
+    const waiting = !isTaskDependencySatisfied(edge, snapshot);
+    if (waiting) waitingTaskIds.add(edge.taskId);
+    return (!selectedSeasonId && !selectedProjectIsValid) || waiting || targets[edge.kind].has(edge.refId);
+  });
   const scopedActions = (snapshot.actions ?? [])
     .filter((action) => {
       const actionProjectIds =
@@ -375,7 +376,7 @@ export function buildBootstrapResponse(
         requiresDocumentation: task.requiresDocumentation,
         manufacturingDetails: task.manufacturingDetails,
         isBlocked: task.isBlocked ?? false,
-        isWaitingOnDependency: isTaskWaitingOnDependencies(task, scopedSnapshot),
+        isWaitingOnDependency: task.status !== "complete" && waitingTaskIds.has(task.id),
       })),
     taskDependencies: scopedTaskDependencies,
     workLogs: scopedWorkLogs,

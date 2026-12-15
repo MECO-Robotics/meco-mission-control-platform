@@ -75,5 +75,26 @@ test("conditional task edits merge separate fields, replay once and reject confl
     assert.match(partDelete.json().message, /dependencies/);
     assert.equal((await patch({ dependencyEdit: { before: [part], after: [] } })).statusCode, 200);
     assert.ok(!getSnapshot().taskDependencies.some(edge => edge.taskId === task.id));
+
+    const snapshot = getSnapshot();
+    const hidden = snapshot.tasks.find(candidate => candidate.projectId !== task.projectId)!;
+    const hiddenEdge = { taskId: task.id, refId: hidden.id, kind: "task" as const, dependencyType: "hard" as const,
+      requiredState: "complete" as const, createdAt: "2026-12-14", id: "outside-project" };
+    const projectView = async () => {
+      const response = await app.inject({ method: "GET", url: `/api/bootstrap?projectId=${task.projectId}` });
+      assert.equal(response.statusCode, 200, response.body);
+      const { tasks, taskDependencies } = response.json();
+      assert.ok(!tasks.some((row: { id: string }) => row.id === hidden.id));
+      return {
+        waiting: tasks.find((row: { id: string }) => row.id === task.id).isWaitingOnDependency,
+        visible: taskDependencies.filter((edge: { taskId: string }) => edge.taskId === task.id).map((edge: { id: string }) => edge.id),
+      };
+    };
+    const tasks = snapshot.tasks.map(row => row.id === hidden.id ? { ...row, status: "complete" as const } : row);
+    resetStore({ ...snapshot, tasks, taskDependencies: [hiddenEdge] });
+    assert.deepEqual(await projectView(), { waiting: false, visible: [] });
+    const unmet = { ...hiddenEdge, id: "unmet", requiredState: "in-progress" as const };
+    resetStore({ ...snapshot, tasks, taskDependencies: [hiddenEdge, unmet] });
+    assert.deepEqual(await projectView(), { waiting: true, visible: ["unmet"] });
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });
