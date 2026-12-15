@@ -43,8 +43,8 @@ assignees: []
 - [ ] Reproduced locally or in the named environment.
 - [ ] Verified expected backend route/schema behavior.
 - [ ] Ran relevant command(s):
-  - `npm run typecheck:test` (`npm.cmd run typecheck:test` on Windows)
-  - `npm run test` (`npm.cmd run test` on Windows)
+  - `cargo fmt --manifest-path backend/Cargo.toml --check`
+  - `cargo test --locked --manifest-path backend/Cargo.toml`
   - Other:
 - [ ] Confirmed downstream client impact (`web`/`mobile`) or marked not applicable.
 

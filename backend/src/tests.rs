@@ -198,3 +198,337 @@ async fn sqlite_write_failure_does_not_publish_partial_state() {
     drop(api);
     assert_eq!(bootstrap(&open(&db)).await, original);
 }
+
+async fn request_json(api: &Router, method: &str, path: &str, token: &str, data: Value) -> Value {
+    let res = call(api, method, path, token, data).await;
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 2 * 1024 * 1024).await.unwrap();
+    assert!(
+        status.is_success(),
+        "{method} {path} {status} {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap()
+}
+#[tokio::test]
+async fn tutorial_sessions_and_public_demo_never_share_writes() {
+    let dir = tempdir().unwrap();
+    let api = open(&dir.path().join("tutorial.db"));
+    let public = "/api/bootstrap?seasonId=default-season";
+    let demo = request_json(&api, "GET", public, "", Value::Null).await;
+    assert!(
+        demo["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m.get("email").is_none())
+    );
+    assert!(demo["tasks"].as_array().unwrap().len() > 10);
+    let start = request_json(
+        &api,
+        "POST",
+        "/api/tutorial/session/start",
+        MENTOR,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(start["tutorial"]["missingProjectNames"], json!([]));
+    request_json(
+        &api,
+        "POST",
+        SEASONS,
+        MENTOR,
+        json!({"name":"Private tutorial"}),
+    )
+    .await;
+    assert_eq!(
+        request_json(&api, "GET", BOOT, MENTOR, Value::Null).await["seasons"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(bootstrap(&api).await["seasons"], json!([]));
+    assert_eq!(
+        request_json(&api, "GET", public, "", Value::Null).await,
+        demo
+    );
+    request_json(
+        &api,
+        "POST",
+        "/api/tutorial/session/reset",
+        MENTOR,
+        json!({"mode":"session"}),
+    )
+    .await;
+    assert_eq!(
+        request_json(&api, "GET", BOOT, MENTOR, Value::Null).await,
+        bootstrap(&api).await
+    );
+}
+#[tokio::test]
+async fn clean_workspace_supports_engineering_calendar_and_risks() {
+    let dir = tempdir().unwrap();
+    let api = open(&dir.path().join("planning.db"));
+    request_json(&api, "POST", SEASONS, MENTOR, json!({"name":"Winter"})).await;
+    let data = bootstrap(&api).await;
+    let robot = &data["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["projectType"] == "robot")
+        .unwrap()["id"];
+    let member = request_json(
+        &api,
+        "POST",
+        "/api/members",
+        MENTOR,
+        json!({"name":"Test Engineer","role":"student"}),
+    )
+    .await;
+    let sub=request_json(&api,"POST","/api/subsystems",MENTOR,json!({"projectId":robot,"name":"Intake","description":"Intake frame","responsibleEngineerId":member["item"]["id"]})).await;
+    request_json(
+        &api,
+        "POST",
+        "/api/mechanisms",
+        MENTOR,
+        json!({"subsystemId":sub["item"]["id"],"name":"Pivot","description":"Arm pivot"}),
+    )
+    .await;
+    let data = bootstrap(&api).await;
+    assert_eq!(data["tasks"][0]["title"], "Wire Pivot");
+    request_json(&api,"POST","/api/risks",MENTOR,json!({"projectId":robot,"title":"Motor","detail":"Supply issue","severity":"high","category":"supply","source":{"kind":"manual"},"relatedTargets":[{"kind":"project","id":robot}]})).await;
+    request_json(
+        &api,
+        "POST",
+        "/api/milestones",
+        MENTOR,
+        json!({"projectIds":[robot],"type":"demo","title":"Scrimmage","startAt":null,"endAt":null}),
+    )
+    .await;
+    request_json(
+        &api,
+        "POST",
+        "/api/meetings",
+        MENTOR,
+        json!({"title":"Practice","startAt":null}),
+    )
+    .await;
+    let data = bootstrap(&api).await;
+    assert_eq!(data["milestones"][0]["readinessStatus"], "blocked");
+    assert_eq!(
+        data["milestoneRequirements"][0]["targetRefs"][0]["id"],
+        *robot
+    );
+    assert!(data.get("taskOperations").is_none());
+}
+
+#[tokio::test]
+async fn bootstrap_contract_and_registered_methods() {
+    let dir = tempdir().unwrap();
+    let api = open(&dir.path().join("inventory.db"));
+    let mut missing = Vec::new();
+    for route in include_str!("../../contracts/platform/routes.txt").lines() {
+        let (method, template) = route.split_once(' ').unwrap();
+        let path = template
+            .split('/')
+            .map(|v| if v.starts_with(':') { "probe" } else { v })
+            .collect::<Vec<_>>()
+            .join("/");
+        let response = call(&api, "TRACE", &path, MENTOR, Value::Null).await;
+        let methods = response
+            .headers()
+            .get(header::ALLOW)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if !methods.split(',').any(|v| v.trim() == method) {
+            missing.push((route, response.status(), methods.to_owned()))
+        }
+    }
+    assert!(missing.is_empty(), "Missing methods {missing:?}");
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../contracts/platform/bootstrap/v1/contract.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&contract)
+        .unwrap();
+    let demo = request_json(
+        &api,
+        "GET",
+        "/api/bootstrap?seasonId=default-season",
+        "",
+        Value::Null,
+    )
+    .await;
+    assert!(validator.is_valid(&demo));
+    for schema in contract["x_commands"].as_object().unwrap().values() {
+        jsonschema::validator_for(schema).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn roster_authority_and_csv_export_are_checked_on_the_server() {
+    use crate::{auth::Identity, store::rows};
+    use axum::Extension;
+    let store = Arc::new(Store::tutorial().unwrap());
+    let user = |role: &str| Identity::test(role, Some("demo-member-5"));
+    let app = |role: &str| {
+        crate::tutorial::routes(
+            Router::new()
+                .merge(crate::planning::routes())
+                .merge(crate::insights::routes()),
+            store.clone(),
+        )
+        .layer(Extension(user(role)))
+    };
+    for role in ["external", "unknown"] {
+        assert_eq!(
+            call(&app(role), "GET", "/api/dashboard", "", Value::Null)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let audit = "/api/audit/export?format=csv&seasonId=default-season";
+    assert_eq!(
+        call(&app("mentor"), "GET", audit, "", Value::Null)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let path = "/api/members/demo-member-5";
+    assert_eq!(
+        call(&app("lead"), "PATCH", path, "", json!({"role":"admin"}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app("student"), "POST", "/api/mechanisms", "", json!({}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    store
+        .mutate(|d| {
+            let row = rows(d, "members")
+                .iter_mut()
+                .find(|m| m["id"] == "demo-member-5")
+                .unwrap();
+            row["role"] = json!("admin");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let api = app("admin");
+    assert_eq!(
+        call(&api, "DELETE", path, "", Value::Null).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&api, "PATCH", path, "", json!({"role":"mentor"}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    request_json(
+        &api,
+        "POST",
+        "/api/members",
+        "",
+        json!({"role":"student","name":"=Formula, Test"}),
+    )
+    .await;
+    let res = call(&api, "GET", audit, "", Value::Null).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+    let csv = std::str::from_utf8(&bytes).unwrap();
+    assert!(csv.contains("\"'=Formula, Test\""));
+    assert!(csv.contains("demo-member-5"));
+}
+#[tokio::test]
+async fn packing_checks_revisions_counts_and_retries() {
+    use crate::auth::Identity;
+    let api = crate::planning::routes()
+        .with_state(Arc::new(Store::tutorial().unwrap()))
+        .layer(axum::Extension(Identity::test(
+            "student",
+            Some("demo-member-1"),
+        )));
+    let path = "/api/milestones/drive-practice-apr-25/packing";
+    let mut body = json!({"revision":0,"lines":[{"id":"a","container":"Bin","item":"Cap","planned":3,"packed":2,"returned":1,"consumed":1}]});
+    for _ in 0..2 {
+        let v = request_json(&api, "PUT", path, "", body.clone()).await;
+        assert_eq!(v["item"]["revision"], 1)
+    }
+    body["lines"][0]["item"] = json!("New");
+    for rev in [0, 1] {
+        body["revision"] = json!(rev);
+        assert_eq!(
+            call(&api, "PUT", path, "", body.clone()).await.status(),
+            StatusCode::CONFLICT
+        )
+    }
+    body["lines"][0]["returned"] = json!(2);
+    assert_eq!(
+        call(&api, "PUT", path, "", body).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let v = request_json(&api, "GET", path, "", Value::Null).await;
+    assert_eq!(v["item"]["lines"][0]["item"], "Cap");
+}
+#[tokio::test]
+async fn shop_prevents_double_booking_and_rechecks_pairing_before_use() {
+    use crate::{auth::Identity, store::rows};
+    let store = Arc::new(Store::tutorial().unwrap());
+    let key = "manufacture-sensor-bracket";
+    store.mutate(|d|{
+ let t=rows(d,"tasks").iter_mut().find(|v|v["id"]==key).unwrap();
+ t["ownerId"]=json!("demo-member-1");
+ t["assigneeIds"]=json!(["demo-member-1"]);
+ t["mentorId"]=json!("demo-member-5");
+ t["manufacturingDetails"]["fulfillmentSource"]=json!("in-house");
+ let tool=&mut rows(d,"materials")[0];
+ tool["category"]=json!("tool");
+ let machine=tool["id"].clone();
+ for (id,member,level) in [("q1","demo-member-1","supervised"),("q2","demo-member-5","independent")]{
+ rows(d,"machineQualifications").push(json!({"id":id,"memberId":member,"machineId":machine,"level":level}));
+ }
+ rows(d,"machinePairings").push(json!({"id":"p","taskId":key,"machineId":machine,"operatorId":"demo-member-1","supervisorId":"demo-member-5","operatorSignoff":"q1","supervisorSignoff":"q2"}));
+ Ok(Value::Null)
+ }).unwrap();
+    let api = crate::planning::routes()
+        .with_state(store.clone())
+        .layer(axum::Extension(Identity::test(
+            "student",
+            Some("demo-member-1"),
+        )));
+    let path = &format!("/api/tasks/{key}/shop-appointments");
+    let mut body = json!({"kind":"book","pairingId":"p","operationId":"slot","start":"2099-09-11T08:00:00Z","end":"2099-09-11T09:00:00Z"});
+    for _ in 0..2 {
+        request_json(&api, "POST", path, "", body.clone()).await;
+    }
+    body["operationId"] = json!("duplicate");
+    assert_eq!(
+        call(&api, "POST", path, "", body).await.status(),
+        StatusCode::CONFLICT
+    );
+    store
+        .mutate(|d| {
+            rows(d, "machineQualifications")[0]["level"] = json!("revoked");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let sheet = request_json(&api, "GET", path, "", Value::Null).await;
+    assert_eq!(sheet["canBook"], false);
+    assert!(sheet["slots"][0]["issue"].is_string());
+    request_json(
+        &api,
+        "POST",
+        path,
+        "",
+        json!({"kind":"withdraw","operationId":"w","appointmentId":"slot","reason":"Recheck"}),
+    )
+    .await;
+}

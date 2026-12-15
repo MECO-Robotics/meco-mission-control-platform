@@ -32,8 +32,8 @@ if [[ "${EUID}" -ne 0 ]]; then
   ${SUDO} usermod -aG docker "$USER"
 fi
 
-${SUDO} mkdir -p /opt/pm-server
-${SUDO} chown -R "$USER:$USER" /opt/pm-server
+${SUDO} mkdir -p /opt/pm-server /opt/pm-backups/server
+${SUDO} chown -R "$USER:$USER" /opt/pm-server /opt/pm-backups/server
 
 echo "Docker installed. Log out and back in before running docker commands without sudo."
 

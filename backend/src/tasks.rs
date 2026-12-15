@@ -1,13 +1,31 @@
+pub(crate) use edit::insert as generated_task;
+pub(crate) use evidence::validate as validate_targets;
+mod api;
+mod dependencies;
+mod edit;
+mod evidence;
+mod findings;
+mod logs;
+mod qa;
+mod shared;
+mod traveler;
+use crate::{
+    auth::Identity,
+    store::{Store, rows},
+};
+pub use api::routes;
+use axum::Router;
+pub(crate) use dependencies::refresh_waiting;
+pub(crate) use shared::current_order;
+use shared::*;
+use std::sync::Arc;
+
 use crate::{
     ApiError, Page, Result,
     scope::Selection,
     store::{Collections, Workspace},
 };
 use serde_json::{Value, json};
-
-fn contains(ids: &Value, id: &Value) -> bool {
-    ids.as_array().is_some_and(|values| values.contains(id))
-}
 
 fn targets(record: &Value, task: &Value) -> bool {
     record["targetRefs"].as_array().is_some_and(|refs| {
@@ -176,3 +194,26 @@ mod tests {
         assert_eq!(stale["canFinalize"], false);
     }
 }
+
+pub(crate) fn create(d: &mut Collections, user: &Identity, mut body: Value) -> Result<Value> {
+    mentor(user)?;
+    trim_fields(&mut body);
+    crate::store::validate_command("task", &body)?;
+    let key = &body["operationId"];
+    if let Some(id) = replay(d, "task", &user.account_id, key, &body)? {
+        return Ok(item(
+            find(d, "tasks", &id)
+                .map_err(|_| Conflict("This operation's task was deleted."))?
+                .clone(),
+        ));
+    }
+    let task = edit::insert(d, user, body.clone())?;
+    receipt(d, "task", &user.account_id, key, &body, &task["id"]);
+    Ok(item(task))
+}
+pub(crate) fn satisfied(edge: &Value, d: &Collections) -> bool {
+    dependencies::satisfied(d, edge)
+}
+
+#[cfg(test)]
+mod workflow_tests;

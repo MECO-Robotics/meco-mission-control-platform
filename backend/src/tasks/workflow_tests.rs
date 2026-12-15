@@ -1,0 +1,258 @@
+use super::*;
+const TASK: &str = "swerve-sensor-bundle";
+const MENTOR: &str = "demo-member-5";
+const OWNER: &str = "demo-member-1";
+const PROJECT: &str = "project-robot-2026";
+fn mentor_account() -> Identity {
+    Identity::test("mentor", Some(MENTOR))
+}
+fn review() -> Value {
+    json!({"reportType":"qa","projectId":PROJECT,"targetRefs":[{"kind":"task","id":TASK}],"createdByMemberId":OWNER,"participantIds":[OWNER],"mentorId":null,"requestedById":null,"result":"pass","summary":"QA","notes":"Pass","evidenceNotes":"Evidence","createdAt":"2099-01-01T00:00:00.000Z","status":"reviewed","reviewedById":"spoofed","reviewedAt":"2099-01-01T00:00:00.000Z"})
+}
+fn log() -> Value {
+    json!({"taskId":TASK,"notes":"Checked assembly","participantIds":[OWNER],"date":"2026-10-15","hours":1,"submissionId":"log-id"})
+}
+fn pending() -> Store {
+    let s = Store::tutorial().unwrap();
+    s.mutate(|d|{
+ let mut task=find(d,"tasks",&json!(TASK))?.clone();
+ merge(&mut task,json!({"status":"waiting-for-qa","requiresDocumentation":false,"completionScopeReviewOrder":1000}))?;
+ replace(d,"tasks",&task)?;
+ Ok(Value::Null)
+ }).unwrap();
+    s
+}
+
+#[test]
+fn linked_review_preserves_watermark_and_requires_work_evidence() {
+    let s = pending();
+    let a = mentor_account();
+    for actor in [
+        Identity::test("lead", Some(MENTOR)),
+        Identity::test("mentor", None),
+        Identity::test("mentor", Some(OWNER)),
+    ] {
+        assert!(matches!(
+            s.mutate(|d| qa::submit(d, &actor, "", review())),
+            Err(Forbidden(_))
+        ));
+    }
+    assert!(s.mutate(|d| qa::qa_report(d, &a, "", review())).is_err());
+    assert!(s.mutate(|d| qa::report(d, &a, "", review())).is_err());
+    let state = || find(&s.read().unwrap().data, "tasks", &json!(TASK)).unwrap()["status"].clone();
+    let mut draft = review();
+    draft["status"] = json!("draft");
+    let saved = s.mutate(|d| qa::submit(d, &a, "", draft)).unwrap();
+    assert!(saved["item"]["reviewedById"].is_null());
+    assert_eq!(state(), "waiting-for-qa");
+    s.mutate(|d| qa::submit(d, &a, "", review())).unwrap();
+    assert_eq!(state(), "in-progress");
+    s.mutate(|d| logs::add(d, &a, "", log())).unwrap();
+    let req = json!({"projectId":PROJECT,"targetRefs":[{"kind":"task","id":TASK}],"mentorId":MENTOR,"requestedById":"spoofed","subject":"Review task"});
+    let pending = s
+        .mutate(|d| qa::request(d, &Identity::test("student", Some(OWNER)), "", req))
+        .unwrap();
+    assert_eq!(pending["item"]["requestedById"], OWNER);
+    let saved = s.mutate(|d| qa::submit(d, &a, "", review())).unwrap();
+    let report = &saved["item"];
+    assert_eq!(report["reviewedById"], MENTOR);
+    assert_ne!(report["reviewedAt"], review()["reviewedAt"]);
+    assert!(report["reviewOrder"].as_u64().unwrap() > 1000);
+    assert_eq!(report["requestedById"], OWNER);
+    assert_eq!(state(), "complete");
+    assert!(s.mutate(|d| qa::submit(d, &a, "", review())).is_err());
+}
+
+#[test]
+fn replayable_work_logs_remain_scoped_to_member() {
+    let s = pending();
+    let student = Identity::test("student", Some(OWNER));
+    let post = |a: &Identity, v| s.mutate(|d| logs::add(d, a, "", v));
+    let first = post(&student, log()).unwrap();
+    let again = post(&student, log()).unwrap();
+    assert_eq!(again["item"], first["item"]);
+    assert_eq!(again["replayed"], true);
+    let mut change = log();
+    change["hours"] = json!(2);
+    assert!(matches!(post(&student, change), Err(Conflict(_))));
+    let other = post(&mentor_account(), log()).unwrap();
+    assert_ne!(other["item"]["id"], first["item"]["id"]);
+    let mut invalid = log();
+    invalid["recordType"] = json!("reconstructed");
+    assert!(post(&student, invalid).is_err());
+    let d = &s.read().unwrap().data;
+    assert_eq!(
+        find(d, "tasks", &json!(TASK)).unwrap()["actualHours"].as_f64(),
+        Some(2.0)
+    );
+}
+
+#[test]
+fn stale_edits_preserve_unrelated_changes_and_unmet_dependencies_prevent_completion() {
+    let s = pending();
+    let a = mentor_account();
+    let original = find(&s.read().unwrap().data, "tasks", &json!(TASK))
+        .unwrap()
+        .clone();
+    let patch = |v| s.mutate(|d| edit::edit(d, &a, TASK, v));
+    let title = json!({"title":"Updated","expected":{"title":original["title"]}});
+    patch(title.clone()).unwrap();
+    patch(json!({"summary":"Independent","expected":{"summary":original["summary"]}})).unwrap();
+    assert_eq!(patch(title).unwrap()["item"]["summary"], "Independent");
+    assert!(matches!(
+        patch(json!({"title":"Conflict","expected":{"title":original["title"]}})),
+        Err(Conflict(_))
+    ));
+    let edge = json!({"taskId":TASK,"refId":"wire-swerve-module","kind":"task","dependencyType":"hard","requiredState":"waiting-for-qa"});
+    patch(json!({"dependencyEdit":{"before":[],"after":[edge]}})).unwrap();
+    let prior = s.read().unwrap();
+    assert!(
+        patch(json!({"title":"Rolled back","dependencyEdit":{"before":[],"after":[]}})).is_err()
+    );
+    assert!(matches!(
+        s.mutate(|d| qa::submit(d, &a, "", review())),
+        Err(Conflict(_))
+    ));
+    assert!(Arc::ptr_eq(&prior, &s.read().unwrap()));
+}
+
+#[test]
+fn invalid_test_result_cannot_publish_a_verification() {
+    let s = pending();
+    let a = mentor_account();
+    let before = s.read().unwrap();
+    for status in ["approved", "reviewed", ""] {
+        assert!(matches!(
+            s.mutate(|d| qa::test_result(
+                d,
+                &a,
+                "",
+                json!({"projectId":PROJECT,"title":"wrong enum","status":status,"targetRefs":[]})
+            )),
+            Err(Bad(_))
+        ));
+    }
+    assert!(Arc::ptr_eq(&before, &s.read().unwrap()));
+}
+
+#[test]
+fn authorized_retest_is_audited_once_and_updates_the_linked_risk() {
+    let s = pending();
+    let a = mentor_account();
+    let mut report = review();
+    report["result"] = json!("iteration-worthy");
+    let submitted = s.mutate(|d| qa::submit(d, &a, "", report)).unwrap();
+    let risk = &submitted["item"]["followUpRiskId"];
+    let finding = s.read().unwrap().data["qaFindings"]
+        .iter()
+        .find(|r| r["riskId"] == *risk)
+        .unwrap()["id"]
+        .clone();
+    let retest = |actor: &Identity, v| {
+        s.mutate(|d| findings::retest(d, actor, finding.as_str().unwrap(), v))
+    };
+    let mut pass =
+        json!({"result":"pass","sourceType":"qa","notes":"Verified","operationId":"retry-key"});
+    assert!(matches!(
+        retest(&Identity::test("mentor", Some(OWNER)), pass.clone()),
+        Err(Forbidden(_))
+    ));
+    let first = retest(&a, pass.clone()).unwrap();
+    assert_eq!(first, retest(&a, pass.clone()).unwrap());
+    pass["notes"] = json!("Changed");
+    assert!(matches!(retest(&a, pass), Err(Conflict(_))));
+    let d = &s.read().unwrap().data;
+    let saved = find(d, "qaFindings", &finding).unwrap();
+    assert_eq!(arr(&saved["retests"]).len(), 1);
+    assert_eq!(saved["retests"][0]["reviewedById"], MENTOR);
+    assert_eq!(find(d, "risks", risk).unwrap()["status"], "resolved");
+    assert_eq!(
+        d["actions"]
+            .iter()
+            .filter(|action| action["entityType"] == "qa-finding-retest"
+                && action["entityId"] == finding
+                && action["actorMemberId"] == MENTOR)
+            .count(),
+        1
+    );
+}
+#[test]
+fn traveler_conserves_quantity_and_rejects_stale_moves() {
+    let s = pending();
+    let a = mentor_account();
+    s.mutate(|d| {
+        let mut t = find(d, "tasks", &json!(TASK))?.clone();
+        t["manufacturingDetails"]["fulfillmentSource"] = json!("in-house");
+        t["manufacturingDetails"]["quantity"] = json!(3);
+        replace(d, "tasks", &t)?;
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let post = |cmd| s.mutate(|d| traveler::record(d, &a, TASK, cmd));
+    post(json!({"kind":"start","operationId":"init","stages":["assemble"],"quantity":3})).unwrap();
+    let mut movement = json!({"kind":"move","operationId":"first","version":0,"stage":0,"source":"waiting","advance":1,"scrap":1,"rework":1,"note":"replace"});
+    let first = post(movement.clone()).unwrap();
+    assert_eq!(first, post(movement.clone()).unwrap());
+    assert_eq!(first["item"]["finished"], 1);
+    assert_eq!(first["item"]["stages"][0]["rework"], 1);
+    movement["operationId"] = json!("second");
+    assert!(matches!(post(movement.clone()), Err(Conflict(_))));
+    movement["version"] = json!(1);
+    assert!(matches!(post(movement), Err(Conflict(_))));
+}
+
+#[test]
+fn create_infers_part_ancestors_and_deleted_tasks_cannot_be_replayed() {
+    let s = Store::tutorial().unwrap();
+    let a = mentor_account();
+    let part = "pi-swerve-encoder-bracket-front-left";
+    let cmd = json!({"operationId":"new-task","title":"Part inspection","summary":"Measure fit","partInstanceIds":[part,part],"workTypeId":"robot:design","ownerId":OWNER,"mentorId":MENTOR,"dueDate":"2026-10-01","priority":"medium","status":"not-started","estimatedHours":2});
+    let post = |v| s.mutate(|d| create(d, &a, v));
+    let task = &post(cmd.clone()).unwrap()["item"];
+    let id = task["id"].as_str().unwrap();
+    assert_eq!(task["projectId"], PROJECT);
+    assert_eq!(task["partInstanceIds"], json!([part]));
+    assert_eq!(task["mechanismIds"], json!(["swerve-module"]));
+    assert_eq!(task["subsystemIds"], json!(["drive"]));
+    assert_eq!(task["workstreamIds"], json!([]));
+    let patch = |v| s.mutate(|d| edit::edit(d, &a, id, v));
+    patch(json!({"title":"Updated","workstreamIds":["workstream-drive","workstream-drive"]}))
+        .unwrap();
+    let replay = post(cmd.clone()).unwrap();
+    assert_eq!(replay["item"]["title"], "Updated");
+    assert_eq!(replay["item"]["partInstanceIds"], json!([part]));
+    assert_eq!(replay["item"]["workstreamIds"], json!(["workstream-drive"]));
+    assert!(matches!(
+        patch(json!({"subsystemIds":["missing"]})),
+        Err(Bad(_))
+    ));
+    s.mutate(|d| edit::remove(d, &a, id, json!({}))).unwrap();
+    assert!(matches!(post(cmd), Err(Conflict(_))));
+}
+
+#[test]
+fn identical_finding_ids_require_explicit_source_and_shared_risk_stays_open() {
+    let s = pending();
+    let a = mentor_account();
+    let mut report = review();
+    report["result"] = json!("iteration-worthy");
+    let submitted = s.mutate(|d| qa::submit(d, &a, "", report)).unwrap();
+    let risk = &submitted["item"]["followUpRiskId"];
+    let id=s.mutate(|d|{
+ let mut twin=d["qaFindings"].iter().find(|r|r["riskId"]==*risk).unwrap().clone();
+ let test=qa::test_result(d,&a,"",json!({"projectId":PROJECT,"title":"Check","status":"fail","targetRefs":twin["targetRefs"]}))?;
+ twin["reportId"]=Value::Null;
+ twin["testResultId"]=test["item"]["id"].clone();
+ let id=twin["id"].clone();
+ rows(d,"testFindings").push(twin);Ok(id)
+ }).unwrap();
+    let retest = |v| s.mutate(|d| findings::retest(d, &a, id.as_str().unwrap(), v));
+    let mut pass = json!({"result":"pass","notes":"Verified"});
+    assert!(matches!(retest(pass.clone()), Err(Conflict(_))));
+    pass["sourceType"] = json!("qa");
+    retest(pass).unwrap();
+    let d = &s.read().unwrap().data;
+    assert_eq!(find(d, "qaFindings", &id).unwrap()["status"], "resolved");
+    assert_eq!(find(d, "testFindings", &id).unwrap()["status"], "open");
+    assert_eq!(find(d, "risks", risk).unwrap()["status"], "open");
+}

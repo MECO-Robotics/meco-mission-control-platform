@@ -1,30 +1,19 @@
-FROM node:22-alpine AS deps
-WORKDIR /app
-COPY package*.json ./
-COPY prisma ./prisma
-COPY prisma.config.ts ./
-COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
-RUN npm ci
+FROM rust:1-bookworm AS build
+WORKDIR /build
+COPY backend/Cargo.toml backend/Cargo.lock backend/catalog.json backend/tutorial.json backend/
+COPY backend/src/ backend/src/
+COPY contracts/platform/bootstrap/v1/contract.json contracts/platform/bootstrap/v1/contract.json
+WORKDIR /build/backend
+RUN cargo build --release --locked
 
-FROM deps AS build
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates wget \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 700 -o 10001 -g 10001 /app/data
 WORKDIR /app
-COPY tsconfig.json ./
-COPY src ./src
-ARG DATABASE_URL=postgresql://postgres:postgres@localhost:5432/meco_platform?schema=public
-ENV DATABASE_URL=${DATABASE_URL}
-RUN npx prisma generate && npm run build
-
-FROM node:22-alpine AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-COPY package*.json ./
-COPY prisma ./prisma
-COPY prisma.config.ts ./
-COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
-RUN npm ci
-COPY --from=build /app/node_modules/.prisma/client ./node_modules/.prisma/client
-COPY --chown=node:node --from=build /app/dist ./dist
-RUN mkdir -p /app/data && chown node:node /app/data
-USER node
+COPY --from=build /build/backend/target/release/mission-control-api /usr/local/bin/
+ENV NODE_ENV=production MC_HOST=0.0.0.0 MC_PORT=8080 MC_DATABASE=/app/data/workspace.sqlite
+USER 10001:10001
 EXPOSE 8080
-CMD ["npm", "run", "start"]
+CMD ["mission-control-api"]

@@ -1,6 +1,7 @@
 use crate::{ApiError, Result, store::Collections};
 use chrono::{NaiveDate, Utc};
 use serde_json::{Value, json};
+#[cfg(test)]
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -20,9 +21,7 @@ pub enum Command {
     Process(Option<String>, Value),
 }
 
-fn rows<'a>(d: &'a mut Collections, key: &str) -> &'a mut Vec<Value> {
-    Arc::make_mut(d.get_mut(key).expect("validated collection"))
-}
+use crate::store::rows;
 
 fn input(mut body: Value, allowed: &[&str]) -> Result<Value> {
     let obj = body
@@ -55,7 +54,7 @@ fn text<'a>(v: &'a Value, key: &str, min: usize) -> Result<&'a str> {
 }
 
 impl Command {
-    pub fn apply(self, d: &mut Collections) -> Result<Value> {
+    pub fn apply(self, d: &mut Collections, actor: &crate::auth::Identity) -> Result<Value> {
         let (table, kind, key) = match &self {
             Self::Season(_) => ("seasons", "season", None),
             Self::Project(key, _) => ("projects", "project", key.as_deref()),
@@ -96,16 +95,8 @@ impl Command {
             rows(d, table).push(item.clone());
             "create"
         };
-        let project = if kind == "project" {
-            &item["id"]
-        } else {
-            &item["projectId"]
-        };
-        let action = json!({"id":Uuid::new_v4(),"timestamp":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
-            "operation":operation,"entityType":kind,"entityId":item["id"],"entityLabel":item["name"],
-            "message":format!("{operation} {kind}"),"changedFields":changed,"requestId":null,"projectId":project,
-            "taskId":null,"subsystemId":null,"actorMemberId":null,"memberIds":[]});
-        rows(d, "actions").insert(0, action);
+        crate::store::audit(d, actor, operation, kind, &item);
+        rows(d, "actions")[0]["changedFields"] = json!(changed);
         Ok(item)
     }
 }
@@ -337,11 +328,18 @@ mod tests {
         ]);
         let update = |body| Command::Workstream(Some("w".into()), body);
         assert!(matches!(
-            update(json!({"projectId":"b"})).apply(&mut data),
+            update(json!({"projectId":"b"}))
+                .apply(&mut data, &crate::auth::Identity::test("mentor", None)),
             Err(ApiError::Conflict(_))
         ));
-        assert!(update(json!({"description":" "})).apply(&mut data).is_err());
-        let item = update(json!({"isArchived":true})).apply(&mut data).unwrap();
+        assert!(
+            update(json!({"description":" "}))
+                .apply(&mut data, &crate::auth::Identity::test("mentor", None))
+                .is_err()
+        );
+        let item = update(json!({"isArchived":true}))
+            .apply(&mut data, &crate::auth::Identity::test("mentor", None))
+            .unwrap();
         assert_eq!(item["projectId"], "a");
         assert_eq!(item["isArchived"], true);
         assert_eq!(data["actions"].len(), 1);
@@ -365,12 +363,14 @@ mod tests {
         ]);
         let archive = || Command::Process(Some("p".into()), json!({"isActive":false}));
         assert!(matches!(
-            archive().apply(&mut data),
+            archive().apply(&mut data, &crate::auth::Identity::test("mentor", None)),
             Err(ApiError::Conflict(_))
         ));
         assert_eq!(data["manufacturingProcesses"][0]["isActive"], true);
         rows(&mut data, "tasks").clear();
-        let item = archive().apply(&mut data).unwrap();
+        let item = archive()
+            .apply(&mut data, &crate::auth::Identity::test("mentor", None))
+            .unwrap();
         assert_eq!(item["code"], "print");
         assert_eq!(item["isActive"], false);
     }

@@ -35,8 +35,8 @@ assignees: []
 ### Validation plan
 
 - Local command(s):
-  - `npm run typecheck:test` (`npm.cmd run typecheck:test` on Windows)
-  - `npm run test` (`npm.cmd run test` on Windows)
+  - `cargo fmt --manifest-path backend/Cargo.toml --check`
+  - `cargo test --locked --manifest-path backend/Cargo.toml`
 - API smoke check(s):
 - Contract fixture/example request:
 - Cross-repo verification needed in consumer:

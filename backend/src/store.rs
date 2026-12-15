@@ -1,19 +1,115 @@
 use crate::{
     ApiError, Result,
-    commands::Command,
     scope::{Selection, TaskIndex},
 };
 use axum::body::Bytes;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     path::Path,
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, LazyLock, Mutex, RwLock},
 };
 
 pub(crate) type Collections = BTreeMap<String, Arc<Vec<Value>>>;
 const CONTRACT: &str = include_str!("../../contracts/platform/bootstrap/v1/contract.json");
+// Auxiliary state is deliberately separate from the client bootstrap contract.
+const PRIVATE: &[&str] = &[
+    "taskOperations",
+    "taskTravelers",
+    "reviewClock",
+    "physicalCounts",
+    "stockCuts",
+    "machineQualifications",
+    "machinePairings",
+    "eventSpares",
+    "pitLoans",
+    "fabricationReleases",
+    "revisionChanges",
+    "shopAppointments",
+    "packingManifests",
+    "attachments",
+    "driveEvidenceReviews",
+    "grantApplications",
+    "sponsorAgreements",
+    "outreachEvidence",
+    "awardPackets",
+    "studentHandoffs",
+    "batteryPacks",
+    "scoutCoverage",
+    "scoutingSheets",
+    "observationReviews",
+    "pitInterviews",
+    "allianceSelections",
+    "matchBriefs",
+    "scoutingForms",
+    "matchTurnarounds",
+    "pitAssistance",
+    "robotConfigurations",
+    "robotFaults",
+    "retrospectiveActions",
+    "cadAssets",
+    "cadSnapshots",
+    "cadRules",
+    "cadRuns",
+    "onshapeDocuments",
+    "onshapeRuns",
+    "onshapeSnapshots",
+    "onshapeOAuth",
+    "onshapeBudget",
+    "mediaQuota",
+];
+pub fn is_private(name: &str) -> bool {
+    PRIVATE.contains(&name)
+}
+pub fn rows<'a>(d: &'a mut Collections, key: &str) -> &'a mut Vec<Value> {
+    Arc::make_mut(d.get_mut(key).expect("registered collection"))
+}
+static COMMANDS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
+    let doc: Value = serde_json::from_str(CONTRACT).expect("embedded contract");
+    doc["x_commands"]
+        .as_object()
+        .expect("command registry")
+        .iter()
+        .map(|(key, schema)| {
+            let validator = jsonschema::options()
+                .should_validate_formats(true)
+                .build(schema)
+                .expect("embedded command schema");
+            (key.clone(), validator)
+        })
+        .collect()
+});
+
+pub fn validate_command(name: &str, value: &Value) -> Result<()> {
+    let validator = COMMANDS.get(name).ok_or(ApiError::Internal)?;
+    if validator.is_valid(value) {
+        Ok(())
+    } else {
+        Err(ApiError::bad("Invalid command payload."))
+    }
+}
+
+pub fn audit(
+    d: &mut Collections,
+    who: &crate::auth::Identity,
+    operation: &str,
+    kind: &str,
+    record: &Value,
+) {
+    let label = ["name", "title", "summary", "id"]
+        .iter()
+        .find_map(|k| record[*k].as_str())
+        .unwrap_or(kind);
+    let action = json!({"id":uuid::Uuid::new_v4(),"timestamp":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
+        "operation":operation,"entityType":kind,"entityId":record["id"].as_str().unwrap_or(kind),"entityLabel":label,
+        "message":format!("{operation} {kind}"),"changedFields":[],"requestId":null,"projectId":if kind=="project"{&record["id"]}else{&record["projectId"]},
+        "projectIds":crate::records::arr(&record["projectIds"]),
+        "taskId":if kind=="task"{&record["id"]}else{&record["taskId"]},
+        "subsystemId":if kind=="subsystem"{&record["id"]}else{&record["subsystemId"]},"actorMemberId":who.member_id,"memberIds":crate::records::arr(&record["memberIds"])});
+    rows(d, "actions").insert(0, action);
+}
+
 const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 pub struct Workspace {
@@ -52,6 +148,7 @@ struct Writer {
     schemas: BTreeMap<String, jsonschema::Validator>,
 }
 pub struct Store {
+    directory: Option<std::path::PathBuf>,
     writer: Mutex<Writer>,
     current: RwLock<Arc<Workspace>>,
 }
@@ -77,8 +174,41 @@ fn validate(schema: &jsonschema::Validator, name: &str, value: &Value) -> Result
 }
 
 impl Store {
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
     pub fn open(path: &Path, seed: Option<&Path>) -> Result<Self> {
-        let mut db = Connection::open(path)?;
+        Self::initialize(Connection::open(path)?, seed, None)
+    }
+    fn initial(tutorial: bool) -> Result<Value> {
+        let mut seed: Value = serde_json::from_str(include_str!("../catalog.json"))?;
+        if tutorial {
+            crate::records::merge(
+                &mut seed,
+                serde_json::from_str(include_str!("../tutorial.json"))?,
+            )?
+        } else {
+            let doc: Value = serde_json::from_str(CONTRACT)?;
+            for key in doc["properties"]
+                .as_object()
+                .ok_or(ApiError::Internal)?
+                .keys()
+            {
+                if seed.get(key).is_none() {
+                    seed[key] = json!([])
+                }
+            }
+        }
+        Ok(seed)
+    }
+    pub fn tutorial() -> Result<Self> {
+        Self::initialize(
+            Connection::open_in_memory()?,
+            None,
+            Some(Self::initial(true)?),
+        )
+    }
+    fn initialize(mut db: Connection, seed: Option<&Path>, fixture: Option<Value>) -> Result<Self> {
         // One service owns each SQLite file and its in-memory read model.
         db.execute_batch("PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL;")?;
         let tx = db.transaction()?;
@@ -104,10 +234,12 @@ impl Store {
         }
         let count: i64 = tx.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?;
         let mut initial = if count == 0 {
-            let source = if let Some(file) = seed {
+            let source = if let Some(data) = fixture {
+                data
+            } else if let Some(file) = seed {
                 serde_json::from_slice(&std::fs::read(file)?)?
             } else {
-                Value::Object(schemas.keys().map(|k| (k.clone(), json!([]))).collect())
+                Self::initial(false)?
             };
             let Value::Object(map) = source else {
                 return Err(ApiError::bad("Expected a bootstrap document."));
@@ -147,9 +279,29 @@ impl Store {
         if initial.is_some_and(|m| !m.is_empty()) {
             return Err(ApiError::bad("Unknown bootstrap collections."));
         }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS auxiliary (name TEXT PRIMARY KEY, body BLOB NOT NULL)",
+        )?;
+        for &name in PRIVATE {
+            let body: Option<Vec<u8>> = tx
+                .query_row("SELECT body FROM auxiliary WHERE name=?1", [name], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let records = body
+                .map(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes))
+                .transpose()?
+                .unwrap_or_default();
+            data.insert(name.to_owned(), Arc::new(records));
+        }
         let tasks = Arc::new(TaskIndex::new(&data["tasks"])?);
         tx.commit()?;
         Ok(Self {
+            directory: db
+                .path()
+                .filter(|p| !p.is_empty())
+                .and_then(|p| Path::new(p).parent())
+                .map(Path::to_owned),
             writer: Mutex::new(Writer { db, schemas }),
             current: RwLock::new(Arc::new(Workspace {
                 data,
@@ -163,15 +315,20 @@ impl Store {
         Ok(self.current.read()?.clone())
     }
 
-    pub fn execute(&self, cmd: Command) -> Result<Value> {
+    pub fn mutate(&self, change: impl FnOnce(&mut Collections) -> Result<Value>) -> Result<Value> {
         let mut writer = self.writer.lock()?;
         let Writer { db, schemas } = &mut *writer;
         let old = self.read()?;
         let mut data = old.data.clone();
-        let item = cmd.apply(&mut data)?;
+        let item = change(&mut data)?;
+        crate::readiness::refresh(&mut data, &old.data);
         let tx = db.transaction()?;
         for (name, items) in &mut data {
             if Arc::ptr_eq(items, &old.data[name]) {
+                continue;
+            }
+            if is_private(name) {
+                tx.execute("INSERT INTO auxiliary VALUES (?1,?2) ON CONFLICT(name) DO UPDATE SET body=excluded.body",(name,serde_json::to_vec(items.as_ref())?))?;
                 continue;
             }
             let value = Value::Array(std::mem::take(Arc::make_mut(items)));
@@ -188,7 +345,6 @@ impl Store {
             };
             *items = Arc::new(rows);
         }
-        // Planning commands cannot mutate task records.
         let tasks = if Arc::ptr_eq(&data["tasks"], &old.data["tasks"]) {
             old.tasks.clone()
         } else {

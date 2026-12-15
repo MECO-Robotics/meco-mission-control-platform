@@ -26,10 +26,10 @@ fn scope_id<'de, D: serde::Deserializer<'de>>(
 }
 
 type Ids<'a> = HashSet<&'a str>;
-fn field<'a>(r: &'a Value, k: &str) -> &'a str {
+pub(crate) fn field<'a>(r: &'a Value, k: &str) -> &'a str {
     r[k].as_str().unwrap_or_default()
 }
-fn id(r: &Value) -> &str {
+pub(crate) fn id(r: &Value) -> &str {
     field(r, "id")
 }
 fn array<'a>(r: &'a Value, k: &str) -> &'a [Value] {
@@ -174,7 +174,7 @@ impl<'a> Scope<'a> {
     pub fn in_project(&self, r: &Value) -> bool {
         self.projects.contains(field(r, "projectId"))
     }
-    fn task(&self, key: &str) -> Option<&'a Value> {
+    pub(crate) fn task(&self, key: &str) -> Option<&'a Value> {
         let i = *self.ws.tasks.by_id.get(key)?;
         self.task_groups[self.ws.tasks.group_for_task[i]].then(|| &self.ws.data["tasks"][i])
     }
@@ -212,38 +212,7 @@ impl<'a> Scope<'a> {
         if e["dependencyType"] == "soft" {
             return false;
         }
-        let d = &self.ws.data;
-        if kind == "task" {
-            return self
-                .ws
-                .tasks
-                .by_id
-                .get(key)
-                .is_none_or(|&i| d["tasks"][i]["status"] != e["requiredState"]);
-        }
-        let rows = if kind == "milestone" {
-            &d["milestones"]
-        } else {
-            &d["partInstances"]
-        };
-        let Some(record) = rows.iter().find(|r| id(r) == key) else {
-            return true;
-        };
-        let cond = &e["requiredCondition"];
-        if cond["kind"] == "physical-location" {
-            return record["location"]["kind"] != cond["value"];
-        }
-        let rank = |s: &str| {
-            ["not-ready", "blocked", "qa", "ready"]
-                .iter()
-                .position(|&v| v == s)
-        };
-        let state = if kind == "milestone" {
-            field(e, "requiredState")
-        } else {
-            field(cond, "value")
-        };
-        rank(field(record, "readinessStatus")) < rank(state)
+        !crate::tasks::satisfied(e, &self.ws.data)
     }
 }
 
@@ -356,6 +325,9 @@ pub fn bootstrap(ws: &Workspace, q: &Selection) -> Result<Vec<u8>> {
     let mut encoder = serde_json::Serializer::new(&mut body);
     let mut map = serde::Serializer::serialize_map(&mut encoder, Some(d.len()))?;
     for (name, rows) in d {
+        if crate::store::is_private(name) {
+            continue;
+        }
         match name.as_str() {
             "vendors" | "materials" | "materialTransactions" | "manufacturingProcesses" => {
                 map.serialize_entry(name, rows.as_slice())?

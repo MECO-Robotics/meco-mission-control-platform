@@ -5,7 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-axum = "0.8"
+axum = { version="0.8", features=["multipart"] }
+regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 jsonschema = { version = "0.66", default-features = false }
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -15,6 +16,13 @@ subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 uuid = { version = "1", features = ["v4","serde"] }
 
+ring = "0.17"
+base64 = "0.22"
+reqwest = { version="0.12", default-features=false, features=["rustls-tls","json"] }
+lettre = { version="0.11", default-features=false, features=["builder","smtp-transport","tokio1-rustls-tls"] }
+url = "2"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors"] }
+
 [dev-dependencies]
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }

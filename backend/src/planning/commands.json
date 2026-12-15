@@ -1,0 +1,323 @@
+{
+  "member": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 2
+      },
+      "email": {
+        "default": "",
+        "anyOf": [
+          {
+            "type": "string",
+            "const": ""
+          },
+          {
+            "type": "string",
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          }
+        ]
+      },
+      "photoUrl": {
+        "default": "",
+        "type": "string"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "student",
+          "lead",
+          "mentor",
+          "admin",
+          "external",
+          "unknown"
+        ]
+      },
+      "elevated": {
+        "default": false,
+        "type": "boolean"
+      },
+      "seasonId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "activeSeasonIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "plannedWeeklyAttendanceHours": {
+        "default": 0,
+        "type": "number",
+        "minimum": 0,
+        "maximum": 80
+      },
+      "plannedAttendanceDays": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday"
+          ]
+        }
+      },
+      "plannedAttendanceNotes": {
+        "default": "",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "role"
+    ],
+    "additionalProperties": false
+  },
+  "meeting": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 2
+      },
+      "meetingType": {
+        "default": "general",
+        "type": "string",
+        "enum": [
+          "general",
+          "build",
+          "review",
+          "outreach",
+          "competition",
+          "other"
+        ]
+      },
+      "seasonId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "projectIds": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "date": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dateLabel": {
+        "type": "string"
+      },
+      "startAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "endAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "location": {
+        "default": "",
+        "type": "string"
+      },
+      "description": {
+        "default": "",
+        "type": "string"
+      }
+    },
+    "required": [
+      "title",
+      "startAt"
+    ],
+    "additionalProperties": false
+  },
+  "milestone": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 2
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "practice",
+          "competition",
+          "deadline",
+          "internal-review",
+          "demo"
+        ]
+      },
+      "status": {
+        "default": "planned",
+        "type": "string",
+        "enum": [
+          "planned",
+          "active",
+          "complete"
+        ]
+      },
+      "date": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "dateLabel": {
+        "type": "string"
+      },
+      "startAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "endAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isExternal": {
+        "default": false,
+        "type": "boolean"
+      },
+      "description": {
+        "default": "",
+        "type": "string"
+      },
+      "projectIds": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "photoUrl": {
+        "default": "",
+        "type": "string"
+      }
+    },
+    "required": [
+      "title",
+      "type",
+      "startAt",
+      "endAt"
+    ],
+    "additionalProperties": false
+  },
+  "mechanism": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "cadSource": {
+        "type": "string",
+        "enum": [
+          "manual",
+          "step",
+          "onshape"
+        ]
+      },
+      "cadImportSource": {
+        "type": "string",
+        "enum": [
+          "MANUAL",
+          "STEP_UPLOAD",
+          "ONSHAPE_API",
+          "ONSHAPE_BOM_CSV",
+          "MANUAL_BOM_CSV"
+        ]
+      },
+      "cadEditedAfterImport": {
+        "type": "boolean"
+      },
+      "cadSourceLabel": {
+        "type": "string",
+        "minLength": 1
+      },
+      "cadUpdatedAt": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "subsystemId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 2
+      },
+      "description": {
+        "type": "string",
+        "minLength": 3
+      },
+      "googleSheetsUrl": {
+        "default": "",
+        "type": "string"
+      },
+      "photoUrl": {
+        "default": "",
+        "type": "string"
+      },
+      "iteration": {
+        "default": 1,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "isArchived": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "subsystemId",
+      "name",
+      "description"
+    ],
+    "additionalProperties": false
+  }
+}

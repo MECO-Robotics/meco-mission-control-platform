@@ -20,7 +20,7 @@ and `meco-mission-control-mobile`.
 
 Contract version 2 requires every responsible group to store an `icon` from the
 supported team icon enum and a six-digit `#RRGGBB` `color`. Team creation requires
-both fields; PATCH omission retains the saved identity. The generated
+both fields; PATCH omission retains the saved identity. The embedded
 `x_commands.responsibleGroup` and `responsibleGroupPatch` describe these inputs.
 Identity is explicit and does not follow the team's name or task work types.
 
@@ -32,7 +32,12 @@ coverage. Only recorded hours contribute to worked time.
 
 Revision 4 types bootstrap rows for seasons, workstreams, members, work logs, attendance, actions, and project-scoped design iterations. Recorded work logs can carry an actor-scoped submission ID for offline retries. The published artifact family stays at v1.
 
-Platform snapshots use schema version 3 and require material transactions and
-vendor part number maps. Earlier snapshots fail startup without modification.
-Stop the API and run `npm run snapshot:reset` to archive disposable local data
-and reseed on restart. The reset does not modify PostgreSQL or CAD storage.
+## Validation
+
+The checked-in JSON schema is read directly by Rust. Edit it and the consuming clients together. The published artifact path stays stable. The route inventory in [routes.txt](routes.txt) records the HTTP surface separately from the bootstrap schema. The native test verifies method registration and validates a served tutorial payload and the command definitions.
+
+```sh
+cargo test --locked --manifest-path backend/Cargo.toml bootstrap_contract
+```
+
+The workspace database also contains private workflow records. See [data and reset instructions](../../README.md#data-and-resets) before changing a local database.

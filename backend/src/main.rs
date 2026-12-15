@@ -1,16 +1,30 @@
+mod auth;
+mod cad;
 mod commands;
+mod drive;
+mod events;
+mod insights;
+mod inventory;
+mod planning;
+mod programs;
+mod readiness;
+mod records;
 mod scope;
 mod store;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod tutorial;
 
+#[cfg(test)]
+use auth::Keys;
+use auth::{Auth, Identity};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{Method, StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, patch},
 };
@@ -23,14 +37,14 @@ use std::{
     path::PathBuf,
     sync::{Arc, PoisonError},
 };
-use store::Store;
-use subtle::ConstantTimeEq;
+use store::{Store, validate_command};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
 #[derive(Debug)]
 enum ApiError {
     Bad(&'static str),
+    Forbidden(&'static str),
     Conflict(&'static str),
     Missing,
     Internal,
@@ -67,6 +81,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Self::Bad(s) => (StatusCode::BAD_REQUEST, s),
+            Self::Forbidden(s) => (StatusCode::FORBIDDEN, s),
             Self::Conflict(s) => (StatusCode::CONFLICT, s),
             Self::Missing => (StatusCode::NOT_FOUND, "Record not found."),
             Self::Internal => (
@@ -76,58 +91,6 @@ impl IntoResponse for ApiError {
         };
         (status, Json(json!({"message":message}))).into_response()
     }
-}
-
-struct Keys {
-    mentor: String,
-    reader: Option<String>,
-}
-impl Keys {
-    fn load() -> std::result::Result<Self, &'static str> {
-        let mentor = env::var("MC_MENTOR_TOKEN").map_err(|_| "Set MC_MENTOR_TOKEN")?;
-        let reader = env::var("MC_READER_TOKEN").ok();
-        if reader.as_ref() == Some(&mentor)
-            || std::iter::once(&mentor)
-                .chain(reader.iter())
-                .any(|k| k.len() < 32 || !k.bytes().all(|b| b.is_ascii_graphic()))
-        {
-            return Err("Set distinct tokens of at least 32 visible ASCII characters.");
-        }
-        Ok(Self { mentor, reader })
-    }
-}
-
-async fn authorize(State(keys): State<Arc<Keys>>, request: Request, next: Next) -> Response {
-    let token = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
-    let matches = |key: &str| bool::from(key.as_bytes().ct_eq(token.as_bytes()));
-    if !matches(&keys.mentor) {
-        if !keys.reader.as_deref().is_some_and(matches) {
-            return (
-                StatusCode::UNAUTHORIZED,
-                [(header::WWW_AUTHENTICATE, "Bearer")],
-                Json(json!({"message":"Authentication required."})),
-            )
-                .into_response();
-        }
-        if !matches!(*request.method(), Method::GET | Method::HEAD) {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({"message":"Mentor access required."})),
-            )
-                .into_response();
-        }
-    }
-    let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("private, no-store"),
-    );
-    response
 }
 
 async fn blocking<T: Send + 'static>(
@@ -215,19 +178,52 @@ fn list(name: &'static str) -> axum::routing::MethodRouter<Arc<Store>> {
 }
 
 async fn write(
+    who: Identity,
     store: Arc<Store>,
     command: Command,
     status: StatusCode,
 ) -> Result<impl IntoResponse> {
-    let item = blocking(move || store.execute(command)).await?;
+    if !who.is_mentor() {
+        return Err(ApiError::Forbidden("Mentor access required."));
+    }
+    let item = blocking(move || store.mutate(|d| command.apply(d, &who))).await?;
     Ok((status, Json(json!({"item":item}))))
 }
 
+#[cfg(test)]
 fn app(store: Arc<Store>, keys: Keys) -> Router {
+    server(store.clone(), Auth::local(keys, store))
+}
+fn server(store: Arc<Store>, auth: Arc<Auth>) -> Router {
+    use tower_http::cors::CorsLayer;
+    let production = env::var("NODE_ENV").as_deref() == Ok("production");
+    let cors = CorsLayer::new()
+        .allow_credentials(true)
+        .allow_origin(
+            auth.origins()
+                .iter()
+                .filter_map(|v| v.parse::<header::HeaderValue>().ok())
+                .collect::<Vec<_>>(),
+        )
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("x-csrf-token"),
+            header::HeaderName::from_static("x-request-id"),
+        ]);
     let mut api = Router::new().route("/api/bootstrap", get(bootstrap)).route(
         "/api/seasons",
-        list("seasons")
-            .post(|State(store), Json(v)| write(store, Command::Season(v), StatusCode::CREATED)),
+        list("seasons").post(|Extension(who), State(store), Json(v)| {
+            write(who, store, Command::Season(v), StatusCode::CREATED)
+        }),
     );
     for (path, name, command) in [
         (
@@ -245,15 +241,17 @@ fn app(store: Arc<Store>, keys: Keys) -> Router {
         api = api
             .route(
                 path,
-                list(name).post(move |State(store), Json(v)| {
-                    write(store, command(None, v), StatusCode::CREATED)
+                list(name).post(move |Extension(who), State(store), Json(v)| {
+                    write(who, store, command(None, v), StatusCode::CREATED)
                 }),
             )
             .route(
                 &format!("{path}/{{id}}"),
-                patch(move |State(store), Path(key): Path<String>, Json(v)| {
-                    write(store, command(Some(key), v), StatusCode::OK)
-                }),
+                patch(
+                    move |Extension(who), State(store), Path(key): Path<String>, Json(v)| {
+                        write(who, store, command(Some(key), v), StatusCode::OK)
+                    },
+                ),
             );
     }
     for (path, name) in [
@@ -272,30 +270,56 @@ fn app(store: Arc<Store>, keys: Keys) -> Router {
     ] {
         api = api.route(&format!("/api/{path}"), list(name));
     }
-    api.route_layer(middleware::from_fn_with_state(Arc::new(keys),authorize))
+    let api = api
+        .merge(drive::routes())
+        .merge(events::routes())
+        .merge(insights::routes())
+        .merge(cad::routes())
+        .merge(programs::routes())
+        .merge(planning::routes())
+        .merge(tasks::routes())
+        .merge(inventory::routes())
+        .route("/api/users/me/profile", patch(auth::profile));
+    tutorial::routes(api,store)
+        .layer(middleware::from_fn_with_state(auth.clone(),auth::authorize))
+        .merge(auth::routes(auth))
         .layer(DefaultBodyLimit::max(2*1024*1024))
         .route("/health",get(||async{Json(json!({"service":"meco-platform","status":"ok","timestamp":chrono::Utc::now().to_rfc3339()}))}))
-        .with_state(store)
+        .layer(cors)
+        .layer(middleware::map_response(move |mut response:Response|async move{
+            let headers=response.headers_mut();
+            for (key,value) in [("x-content-type-options","nosniff"),("x-frame-options","DENY"),("referrer-policy","no-referrer"),("permissions-policy","camera=(), microphone=(), geolocation=()"),("pragma","no-cache")]{
+                headers.insert(key,header::HeaderValue::from_static(value));
+            }
+            if production{headers.insert(header::STRICT_TRANSPORT_SECURITY,header::HeaderValue::from_static("max-age=31536000; includeSubDomains"));}
+            response
+        }))
 }
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let keys = Keys::load()?;
     let path = env::var_os("MC_DATABASE")
         .map(PathBuf::from)
         .unwrap_or_else(|| "workspace.sqlite".into());
     let seed = env::var_os("MC_BOOTSTRAP_SEED").map(PathBuf::from);
     let store = Store::open(&path, seed.as_deref())
         .map_err(|e| format!("Unable to initialize workspace: {e:?}"))?;
+    let store = Arc::new(store);
+    let auth = Auth::open(&path, store.clone())
+        .map_err(|e| format!("Unable to initialize authentication: {e:?}"))?;
     let port = env::var("MC_PORT")
         .unwrap_or_else(|_| "8090".into())
         .parse::<u16>()?;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    let host = env::var("MC_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     eprintln!("Rust workspace API listening on {}", listener.local_addr()?);
-    axum::serve(listener, app(Arc::new(store), keys))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        server(store, auth).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }
