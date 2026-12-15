@@ -62,10 +62,7 @@ fn approved(report: &Value, task: &Value, data: &Collections) -> bool {
 }
 
 fn completion(task: &Value, data: &Collections) -> Value {
-    let logs = data["workLogs"]
-        .iter()
-        .filter(|log| log["taskId"] == task["id"] && log["recordType"] != "reconstructed")
-        .count();
+    let logs = logs::evidence(data, &task["id"]).count();
     let mut count = 0;
     let mut latest = None;
     let mut order = task["completionScopeReviewOrder"].as_f64().unwrap_or(0.);

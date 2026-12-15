@@ -36,15 +36,25 @@ fn validate(d: &Collections, log: &mut Value) -> Result<()> {
     }
 }
 
-fn hours(d: &mut Collections, id: &Value) {
-    let total: f64 = d["workLogs"]
+pub(super) fn evidence<'a>(d: &'a Collections, id: &Value) -> impl Iterator<Item = &'a Value> {
+    d["workLogs"]
         .iter()
-        .filter(|l| l["taskId"] == *id && l["recordType"] != "reconstructed")
-        .filter_map(|l| l["hours"].as_f64())
-        .sum();
-    if let Some(t) = rows(d, "tasks").iter_mut().find(|t| t["id"] == *id) {
-        t["actualHours"] = json!(total);
+        .filter(move |log| log["taskId"] == *id && log["recordType"] != "reconstructed")
+}
+
+// Check the proposed log set before publishing either a move or a deletion.
+fn update_hours(d: &mut Collections, id: &Value) -> Result<()> {
+    let mut logs = evidence(d, id).peekable();
+    if logs.peek().is_none() && find(d, "tasks", id)?["status"] == "complete" {
+        return Err(Conflict("A completed task must retain work evidence."));
     }
+    let total: f64 = logs.filter_map(|l| l["hours"].as_f64()).sum();
+    let task = rows(d, "tasks")
+        .iter_mut()
+        .find(|t| t["id"] == *id)
+        .ok_or(Missing)?;
+    task["actualHours"] = json!(total);
+    Ok(())
 }
 
 fn event(d: &mut Collections, a: &Identity, op: &str, v: &Value) {
@@ -107,7 +117,7 @@ pub(super) fn add(d: &mut Collections, a: &Identity, _: &str, mut v: Value) -> R
         receipt(d, "log", linked(a)?, &key, &original, &log["id"]);
     }
     rows(d, "workLogs").push(log.clone());
-    hours(d, &log["taskId"]);
+    update_hours(d, &log["taskId"])?;
     event(d, a, "create", &log);
     Ok(item(log))
 }
@@ -138,9 +148,9 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
     merge(&mut log, v)?;
     validate(d, &mut log)?;
     replace(d, "workLogs", &log)?;
-    hours(d, &previous);
+    update_hours(d, &previous)?;
     if previous != log["taskId"] {
-        hours(d, &log["taskId"]);
+        update_hours(d, &log["taskId"])?;
     }
     event(d, a, "update", &log);
     Ok(item(log))
@@ -148,7 +158,7 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
 pub(super) fn remove(d: &mut Collections, a: &Identity, id: &str, _: Value) -> Result<Value> {
     let log = editable(d, a, id)?;
     shared::remove(d, "workLogs", id)?;
-    hours(d, &log["taskId"]);
+    update_hours(d, &log["taskId"])?;
     event(d, a, "delete", &log);
     Ok(item(log))
 }

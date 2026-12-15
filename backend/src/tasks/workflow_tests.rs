@@ -256,3 +256,43 @@ fn identical_finding_ids_require_explicit_source_and_shared_risk_stays_open() {
     assert_eq!(find(d, "testFindings", &id).unwrap()["status"], "open");
     assert_eq!(find(d, "risks", risk).unwrap()["status"], "open");
 }
+
+#[test]
+fn completed_task_retains_evidence_across_log_moves_and_deletions() {
+    let s = pending();
+    let actor = mentor_account();
+    let first = s.mutate(|d| logs::add(d, &actor, "", log())).unwrap();
+    let id = first["item"]["id"].as_str().unwrap();
+    s.mutate(|d| qa::submit(d, &actor, "", review())).unwrap();
+    let state = s.read().unwrap();
+    assert_eq!(
+        find(&state.data, "tasks", &json!(TASK)).unwrap()["status"],
+        "complete"
+    );
+    let move_log = || {
+        s.mutate(|d| {
+            logs::edit(
+                d,
+                &actor,
+                id,
+                json!({"taskId":"manufacture-sensor-bracket"}),
+            )
+        })
+    };
+    assert!(matches!(move_log(), Err(Conflict(_))));
+    assert!(matches!(
+        s.mutate(|d| logs::remove(d, &actor, id, Value::Null)),
+        Err(Conflict(_))
+    ));
+    assert!(Arc::ptr_eq(&state, &s.read().unwrap()));
+    let mut extra = log();
+    extra["submissionId"] = json!("second");
+    extra["hours"] = json!(2);
+    s.mutate(|d| logs::add(d, &actor, "", extra)).unwrap();
+    move_log().unwrap();
+    let ws = s.read().unwrap();
+    let task = find(&ws.data, "tasks", &json!(TASK)).unwrap();
+    assert_eq!(task["actualHours"], 2.0);
+    assert_eq!(task["status"], "complete");
+    assert_eq!(logs::evidence(&ws.data, &task["id"]).count(), 1);
+}
