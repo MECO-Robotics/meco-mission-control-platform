@@ -354,6 +354,15 @@ async fn bootstrap_contract_and_registered_methods() {
         .should_validate_formats(true)
         .build(&contract)
         .unwrap();
+    let fresh = request_json(&api, "GET", BOOT, MENTOR, Value::Null).await;
+    assert!(validator.is_valid(&fresh));
+    assert!(
+        fresh["vendors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["isArchived"] == false)
+    );
     let demo = request_json(
         &api,
         "GET",

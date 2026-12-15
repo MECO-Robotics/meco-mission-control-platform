@@ -22,7 +22,7 @@ Production requires HTTPS web origins and Google or mail configuration. Set `AUT
 
 ## Data and resets
 
-A new database starts with the work type and manufacturing catalogs. Creating a season adds its six project scopes. To initialize a new file with a complete bootstrap document, set `MC_BOOTSTRAP_SEED` to a private JSON file before starting the service. It is ignored once initialized. A bootstrap export excludes session credentials, auxiliary workflow history, and files. Use a whole-directory backup for recovery.
+A new database starts with the shared vendor, work type and manufacturing catalogs. Creating a season adds its six project scopes. To initialize a new file with a complete bootstrap document, set `MC_BOOTSTRAP_SEED` to a private JSON file before starting the service. It is ignored once initialized. A bootstrap export excludes session credentials, auxiliary workflow history, and files. Use a whole-directory backup for recovery.
 
 This release replaces the TypeScript service, PostgreSQL sessions, and JSON snapshots. It does not import legacy databases. Start with a fresh directory and sign in again. To reset the disposable workspace from the example above, stop the service, then run
 

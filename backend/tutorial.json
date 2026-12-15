@@ -33,22 +33,6 @@
     {"id":"workstream-strategy-scouting","projectId":"project-strategy-2026","name":"Scouting Intel","description":"Opponent tendencies, matchup scouting notes, and pick-list evidence.","isArchived":false},
     {"id":"workstream-strategy-playbooks","projectId":"project-strategy-2026","name":"Playbooks","description":"Scenario planning, alliance strategy cards, and drive-team readiness briefs.","isArchived":false}
   ],
-  "vendors": [
-    {"id":"vendor-demo-1","name":"McMaster-Carr","website":null,"isArchived":false},
-    {"id":"vendor-demo-2","name":"Markforged","website":null,"isArchived":false},
-    {"id":"vendor-demo-3","name":"Grainger","website":null,"isArchived":false},
-    {"id":"vendor-demo-4","name":"AutomationDirect","website":null,"isArchived":false},
-    {"id":"vendor-demo-5","name":"Online Metals","website":null,"isArchived":false},
-    {"id":"vendor-demo-6","name":"AndyMark","website":null,"isArchived":false},
-    {"id":"vendor-demo-7","name":"Uline","website":null,"isArchived":false},
-    {"id":"vendor-demo-8","name":"Monoprice","website":null,"isArchived":false},
-    {"id":"vendor-demo-9","name":"McMaster","website":null,"isArchived":false},
-    {"id":"vendor-demo-10","name":"REV Robotics","website":null,"isArchived":false},
-    {"id":"vendor-demo-11","name":"West Coast Products","website":null,"isArchived":false},
-    {"id":"vendor-demo-12","name":"Local Print Shop","website":null,"isArchived":false},
-    {"id":"vendor-demo-13","name":"Anker","website":null,"isArchived":false},
-    {"id":"vendor-demo-14","name":"B&H","website":null,"isArchived":false}
-  ],
   "members": [
     {"id":"demo-member-1","name":"Emma Bennett","role":"student","plannedWeeklyAttendanceHours":6,"plannedAttendanceDays":["tuesday","thursday"],"seasonId":"default-season","activeSeasonIds":["default-season"]},
     {"id":"demo-member-2","name":"Liam Nguyen","role":"student","plannedWeeklyAttendanceHours":6,"plannedAttendanceDays":["tuesday","thursday"],"seasonId":"default-season","activeSeasonIds":["default-season"]},
@@ -107,16 +91,16 @@
     {"id":"team-prototype-shop","subsystemId":"shared-fabrication","name":"Team Prototype Shop","description":"Shared fabrication workbench for team prototype jobs.","iteration":1,"isArchived":false,"cadSource":"manual","cadImportSource":"MANUAL","cadEditedAfterImport":false,"cadSourceLabel":"Manual","cadUpdatedAt":null}
   ],
   "materials": [
-    {"id":"mat-1-8-polycarbonate","name":"1/8 Polycarbonate Sheet","category":"plastic","unit":"sheet","onHandQuantity":2,"reorderPoint":3,"location":"Shelf B2","preferredVendorId":"vendor-demo-1","notes":"Used for intake guards and light-duty prototyping."},
-    {"id":"mat-onyx-filament","name":"Onyx Filament","category":"filament","unit":"spool","onHandQuantity":1,"reorderPoint":2,"location":"Filament cabinet","preferredVendorId":"vendor-demo-2","notes":"Reserve spool for drivetrain and load-bearing prints."},
-    {"id":"mat-m3-hardware","name":"M3 Hardware Kit","category":"hardware","unit":"kit","onHandQuantity":6,"reorderPoint":4,"location":"Hardware drawers","preferredVendorId":"vendor-demo-3","notes":"Mixed nuts, bolts, washers, and spacers."},
-    {"id":"mat-ferrules","name":"Ferrule Refill Kit","category":"electronics","unit":"kit","onHandQuantity":0,"reorderPoint":1,"location":"Wiring bench","preferredVendorId":"vendor-demo-4","notes":"Matches the drivetrain crimping station."},
-    {"id":"mat-12awg-wire","name":"12 AWG Wire","category":"consumable","unit":"ft","onHandQuantity":84,"reorderPoint":50,"location":"Wire rack","preferredVendorId":"vendor-demo-5","notes":"Red and black stock for power distribution runs."},
-    {"id":"mat-6061-angle","name":"6061 Aluminum Angle","category":"metal","unit":"ft","onHandQuantity":14,"reorderPoint":8,"location":"Metal rack A1","preferredVendorId":"vendor-demo-5","notes":"Used for vision mounts and pit fixture brackets."},
-    {"id":"mat-anderson-pack","name":"Anderson Connector Pack","category":"electronics","unit":"pack","onHandQuantity":3,"reorderPoint":2,"location":"Electrical shelf","preferredVendorId":"vendor-demo-6","notes":"Power connector replacements for pit service and battery accessories."},
-    {"id":"mat-vinyl-banner","name":"Vinyl Banner Roll","category":"other","unit":"roll","onHandQuantity":2,"reorderPoint":1,"location":"Outreach cabinet","preferredVendorId":"vendor-demo-7","notes":"Sponsor signage and milestone booth headers."},
-    {"id":"mat-cat6-cable","name":"CAT6 Cable Spool","category":"electronics","unit":"ft","onHandQuantity":220,"reorderPoint":80,"location":"Network bin","preferredVendorId":"vendor-demo-8","notes":"Scouting and pit-network cable runs."},
-    {"id":"mat-zip-tie-kit","name":"Zip Tie Assortment","category":"consumable","unit":"box","onHandQuantity":5,"reorderPoint":2,"location":"Pit consumables","preferredVendorId":"vendor-demo-1","notes":"Cable management for field repair and quick routing."}
+    {"id":"mat-1-8-polycarbonate","name":"1/8 Polycarbonate Sheet","category":"plastic","unit":"sheet","onHandQuantity":2,"reorderPoint":3,"location":"Shelf B2","preferredVendorId":"vendor-mcmaster-carr","notes":"Used for intake guards and light-duty prototyping."},
+    {"id":"mat-onyx-filament","name":"Onyx Filament","category":"filament","unit":"spool","onHandQuantity":1,"reorderPoint":2,"location":"Filament cabinet","preferredVendorId":"vendor-markforged","notes":"Reserve spool for drivetrain and load-bearing prints."},
+    {"id":"mat-m3-hardware","name":"M3 Hardware Kit","category":"hardware","unit":"kit","onHandQuantity":6,"reorderPoint":4,"location":"Hardware drawers","preferredVendorId":"vendor-grainger","notes":"Mixed nuts, bolts, washers, and spacers."},
+    {"id":"mat-ferrules","name":"Ferrule Refill Kit","category":"electronics","unit":"kit","onHandQuantity":0,"reorderPoint":1,"location":"Wiring bench","preferredVendorId":"vendor-automationdirect","notes":"Matches the drivetrain crimping station."},
+    {"id":"mat-12awg-wire","name":"12 AWG Wire","category":"consumable","unit":"ft","onHandQuantity":84,"reorderPoint":50,"location":"Wire rack","preferredVendorId":"vendor-online-metals","notes":"Red and black stock for power distribution runs."},
+    {"id":"mat-6061-angle","name":"6061 Aluminum Angle","category":"metal","unit":"ft","onHandQuantity":14,"reorderPoint":8,"location":"Metal rack A1","preferredVendorId":"vendor-online-metals","notes":"Used for vision mounts and pit fixture brackets."},
+    {"id":"mat-anderson-pack","name":"Anderson Connector Pack","category":"electronics","unit":"pack","onHandQuantity":3,"reorderPoint":2,"location":"Electrical shelf","preferredVendorId":"vendor-andymark","notes":"Power connector replacements for pit service and battery accessories."},
+    {"id":"mat-vinyl-banner","name":"Vinyl Banner Roll","category":"other","unit":"roll","onHandQuantity":2,"reorderPoint":1,"location":"Outreach cabinet","preferredVendorId":"vendor-uline","notes":"Sponsor signage and milestone booth headers."},
+    {"id":"mat-cat6-cable","name":"CAT6 Cable Spool","category":"electronics","unit":"ft","onHandQuantity":220,"reorderPoint":80,"location":"Network bin","preferredVendorId":"vendor-monoprice","notes":"Scouting and pit-network cable runs."},
+    {"id":"mat-zip-tie-kit","name":"Zip Tie Assortment","category":"consumable","unit":"box","onHandQuantity":5,"reorderPoint":2,"location":"Pit consumables","preferredVendorId":"vendor-mcmaster-carr","notes":"Cable management for field repair and quick routing."}
   ],
   "materialTransactions": [
     {"id":"opening-balance-mat-1-8-polycarbonate","operationId":"opening-balance-mat-1-8-polycarbonate","materialId":"mat-1-8-polycarbonate","movementType":"opening-balance","quantityDelta":2,"reason":"Synthetic seed inventory","recordedAt":"2026-10-01T00:00:00.000Z","actorMemberId":null},

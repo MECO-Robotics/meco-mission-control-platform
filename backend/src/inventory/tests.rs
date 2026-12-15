@@ -72,7 +72,7 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     let student = client(&store, "student", "demo-member-1");
     let mentor = client(&store, "mentor", "demo-member-5");
     let mut order = json!({"taskId":"wire-swerve-module","kind":"cots-goods","title":"Ferrules","partDefinitionId":null,"materialId":"mat-ferrules","quantity":2,
-    "quotes":[{"id":"q","vendorId":"vendor-demo-1","reference":null,"amount":null,"quotedAt":null}],"selectedQuoteId":"q","approvalStatus":"pending","approvedById":null,"approvedAt":null,"purchaseOrderNumber":null,"orderStatus":"not-ordered","finalCost":null,"expectedDeliveryDate":null,"trackingNumber":null,"trackingUrl":null,"orderedAt":null,"deliveredAt":null});
+    "quotes":[{"id":"q","vendorId":"vendor-mcmaster-carr","reference":null,"amount":null,"quotedAt":null}],"selectedQuoteId":"q","approvalStatus":"pending","approvedById":null,"approvedAt":null,"purchaseOrderNumber":null,"orderStatus":"not-ordered","finalCost":null,"expectedDeliveryDate":null,"trackingNumber":null,"trackingUrl":null,"orderedAt":null,"deliveredAt":null});
     let mut invalid = order.clone();
     invalid["quotes"][0]["amount"] = json!(-5);
     send(&student, "POST", "/api/purchases", invalid, 400).await;

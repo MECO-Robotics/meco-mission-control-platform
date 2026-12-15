@@ -1,4 +1,20 @@
 {
+  "vendors": [
+    {"id":"vendor-mcmaster-carr","name":"McMaster-Carr","website":null,"isArchived":false},
+    {"id":"vendor-markforged","name":"Markforged","website":null,"isArchived":false},
+    {"id":"vendor-grainger","name":"Grainger","website":null,"isArchived":false},
+    {"id":"vendor-automationdirect","name":"AutomationDirect","website":null,"isArchived":false},
+    {"id":"vendor-online-metals","name":"Online Metals","website":null,"isArchived":false},
+    {"id":"vendor-andymark","name":"AndyMark","website":null,"isArchived":false},
+    {"id":"vendor-uline","name":"Uline","website":null,"isArchived":false},
+    {"id":"vendor-monoprice","name":"Monoprice","website":null,"isArchived":false},
+    {"id":"vendor-rev-robotics","name":"REV Robotics","website":null,"isArchived":false},
+    {"id":"vendor-west-coast-products","name":"West Coast Products","website":null,"isArchived":false},
+    {"id":"vendor-local-print-shop","name":"Local Print Shop","website":null,"isArchived":false},
+    {"id":"vendor-anker","name":"Anker","website":null,"isArchived":false},
+    {"id":"vendor-b-h","name":"B&H","website":null,"isArchived":false},
+    {"id":"vendor-local","name":"Local supplier","website":null,"isArchived":false}
+  ],
   "workTypes": [
     {"id":"robot:design","projectType":"robot","code":"design","name":"Design","isActive":true},
     {"id":"robot:manufacturing","projectType":"robot","code":"manufacturing","name":"Manufacturing","isActive":true},
