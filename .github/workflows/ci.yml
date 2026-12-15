@@ -92,6 +92,14 @@ jobs:
           PLATFORM_BOOTSTRAP_CONTRACT_BRANCH: development
         run: npm run verify
 
+      - name: Verify Rust backend
+        working-directory: backend
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/mission-control-api
+        run: |
+          cargo fmt --check
+          cargo test --locked
+
       - name: Validate Prisma schema
         run: npx prisma validate
 

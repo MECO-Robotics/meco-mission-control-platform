@@ -2,6 +2,8 @@
 
 Backend API for MECO Mission Control manufacturing, planning, and operations workflows.
 
+The [Rust backend](backend/README.md) runs independently for local planning and workspace reads. The current clients and deployment still use the TypeScript service.
+
 ## Hosting direction
 
 This repo now targets a self-managed Linux VPS instead of App Platform.
