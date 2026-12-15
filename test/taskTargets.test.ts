@@ -31,6 +31,20 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     for (const field of targetFields) assert.equal(field.slice(0, -1) in task, false);
     const url = `/api/tasks/${task.id}`;
     const patch = (body: object) => app.inject({ method: "PATCH", url, payload: body });
+    const roster = getSnapshot();
+    const prior = { ...roster.seasons[0], id: "prior" };
+    const returner = { ...roster.members.find(member => member.id === "ava")!, id: "returner", email: "", seasonId: prior.id, activeSeasonIds: [prior.id] };
+    resetStore({ ...roster, seasons: [...roster.seasons, prior], members: [...roster.members, returner] });
+    const assign = { assigneeIds: [returner.id] };
+    assert.equal((await patch(assign)).statusCode, 400);
+    const enroll = (activeSeasonIds: string[]) => app.inject({
+      method: "PATCH", url: `/api/members/${returner.id}`, payload: { activeSeasonIds },
+    });
+    assert.equal((await enroll([roster.seasons[0].id])).statusCode, 200);
+    assert.equal((await patch(assign)).statusCode, 200);
+    const assigned = getSnapshot();
+    assert.equal((await enroll([])).statusCode, 409);
+    assert.equal(getSnapshot(), assigned);
     const selected = await patch({ workstreamIds: [controlsWorkstream.json().item.id, "workstream-drive", controlsWorkstream.json().item.id] });
     assert.equal(selected.statusCode, 200, selected.body);
     assert.deepEqual(selected.json().item.workstreamIds, [controlsWorkstream.json().item.id, "workstream-drive"]);

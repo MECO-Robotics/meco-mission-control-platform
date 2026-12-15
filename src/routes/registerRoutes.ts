@@ -2185,6 +2185,7 @@ export async function registerRoutes(
         (assigneeId) => assigneeId !== currentTask.ownerId,
       );
       const assignmentError = validateTaskPeople({
+        projectId: currentTask.projectId,
         ownerId: null,
         assigneeIds: nextAssigneeIds,
         mentorId: currentTask.mentorId,
@@ -2247,6 +2248,7 @@ export async function registerRoutes(
         ? uniqueIds([...assigneeIdsWithoutPreviousOwner, parsed.data.ownerId])
         : assigneeIdsWithoutPreviousOwner;
       const assignmentError = validateTaskPeople({
+        projectId: currentTask.projectId,
         ownerId: parsed.data.ownerId,
         assigneeIds: nextAssigneeIds,
         mentorId: currentTask.mentorId,

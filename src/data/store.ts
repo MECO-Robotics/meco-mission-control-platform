@@ -5352,7 +5352,7 @@ export function createMember(input: MemberInput) {
   return member;
 }
 
-function assertMemberTaskPeople(memberId: string, candidate: SnapshotView, operation: "changing this person's role" | "removing this person") {
+function assertMemberTaskPeople(memberId: string, candidate: SnapshotView, operation: "changing this person's role or seasons" | "removing this person") {
   const tasksById = new Map(candidate.tasks.map((task) => [task.id, task]));
   const invalid = currentSnapshot.tasks.filter((task) => {
     if (task.ownerId !== memberId && task.mentorId !== memberId && !task.assigneeIds.includes(memberId)) return false;
@@ -5384,7 +5384,9 @@ export function updateMember(
     ...currentSnapshot,
     members: currentSnapshot.members.map((member) => member.id === memberId ? updatedMember : member),
   };
-  if (updatedMember.role !== previousMember.role) assertMemberTaskPeople(memberId, candidate, "changing this person's role");
+  if (updatedMember.role !== previousMember.role || input.seasonId !== undefined || input.activeSeasonIds !== undefined) {
+    assertMemberTaskPeople(memberId, candidate, "changing this person's role or seasons");
+  }
   const teamAudits: ReturnType<typeof primaryTeamAudits> = [];
   if (eligibleForPrimaryTeam(previousMember.role) !== eligibleForPrimaryTeam(updatedMember.role)) {
     candidate.responsibleGroups = assignPrimaryTeams(candidate.responsibleGroups, candidate.members);

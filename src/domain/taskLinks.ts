@@ -1,11 +1,14 @@
+import { isActiveInSeason } from "./seasonMembership";
 import type { SnapshotView } from "./types";
 import { partInstanceMechanismId, partInstanceSubsystemId } from "./partInstanceLocation";
 
 export function validateTaskPeople(snapshot: SnapshotView, input: {
+  projectId: string;
   ownerId?: string | null;
   mentorId?: string | null;
   assigneeIds?: readonly string[];
-}) {
+}, project = snapshot.projects.find(row => row.id === input.projectId)) {
+  if (!project) return "The selected project does not exist.";
   const contributorIds = [...new Set([
     input.ownerId,
     ...(input.assigneeIds ?? []),
@@ -16,6 +19,10 @@ export function validateTaskPeople(snapshot: SnapshotView, input: {
     const contributor = membersById.get(contributorId);
     if (!contributor) {
       return "One or more assigned people do not exist.";
+    }
+
+    if (!isActiveInSeason(contributor, project.seasonId)) {
+      return "Task owners, assignees and mentors must be active in the project's season.";
     }
 
     if (contributor.role !== "student" && contributor.role !== "lead" && contributor.role !== "mentor" && contributor.role !== "unknown") {
@@ -138,5 +145,5 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
   }
 
 
-  return validateTaskPeople(snapshot, input);
+  return validateTaskPeople(snapshot, input, project);
 }
