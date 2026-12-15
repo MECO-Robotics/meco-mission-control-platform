@@ -60,27 +60,8 @@ export function buildRosterInsights(source: RosterInsightsSource): RosterInsight
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const { byMember, attendanceTimeline, recent } = summarizeAttendance(source, today);
   const dueSoonEnd = new Date(today.getTime() + 7 * MS_PER_DAY);
-  const openTasks = source.tasks.filter((task) => task.status !== "complete");
-  const overdueTaskCount = openTasks.filter((task) => {
-    const dueDate = parseDateValue(task.dueDate);
-    return dueDate !== null && dueDate.getTime() < today.getTime();
-  }).length;
-  const blockedTaskCount = openTasks.filter(
-    (task) => task.isBlocked,
-  ).length;
-  const waitingForQaTaskCount = openTasks.filter(
-    (task) => task.status === "waiting-for-qa",
-  ).length;
-  const projectsById = new Map(source.projects.map((project) => [project.id, project] as const));
-
-  const members = buildMemberInsights({
-    members: source.members,
-    attendance: byMember,
-    openTasks,
-    projectsById,
-    today,
-    dueSoonEnd,
-  }).sort((left, right) => {
+  const { members, taskSummary } = buildMemberInsights(source, byMember, today, dueSoonEnd);
+  members.sort((left, right) => {
     const statusOrder: Record<RosterAvailabilityStatus, number> = {
       unavailable: 0,
       overloaded: 1,
@@ -122,13 +103,7 @@ export function buildRosterInsights(source: RosterInsightsSource): RosterInsight
     summary: {
       memberCount: members.length,
       activeMemberCount: members.filter((member) => member.activeTaskCount > 0).length,
-      openTaskCount: openTasks.length,
-      overdueTaskCount,
-      blockedTaskCount,
-      waitingForQaTaskCount,
-      unassignedTaskCount: openTasks.filter(
-        (task) => task.ownerId === null && task.assigneeIds.length === 0,
-      ).length,
+      ...taskSummary,
       overloadedMemberCount: members.filter((member) => member.availabilityStatus === "overloaded").length,
       unavailableMemberCount: members.filter((member) => member.availabilityStatus === "unavailable").length,
       plannedWeeklyAttendanceHours: Number(

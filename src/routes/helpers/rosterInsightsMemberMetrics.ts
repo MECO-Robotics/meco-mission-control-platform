@@ -56,87 +56,76 @@ function availabilityStatusFromMetrics(metrics: {
   return "available";
 }
 
-function sortTaskPreviews(left: RosterInsightsTaskPreview, right: RosterInsightsTaskPreview) {
-  const leftDue = parseDateValue(left.dueDate)?.getTime() ?? Number.POSITIVE_INFINITY;
-  const rightDue = parseDateValue(right.dueDate)?.getTime() ?? Number.POSITIVE_INFINITY;
-  if (leftDue !== rightDue) {
-    return leftDue - rightDue;
-  }
+type Task = RosterInsightsSource["tasks"][number];
+type RankedTask = { task: Task; due: number };
+const priorityOrder = { critical: 0, high: 1, medium: 2, low: 3 } as const;
 
-  const priorityOrder = {
-    critical: 0,
-    high: 1,
-    medium: 2,
-    low: 3,
-  } as const;
-  const priorityDelta = priorityOrder[left.priority] - priorityOrder[right.priority];
-  if (priorityDelta !== 0) {
-    return priorityDelta;
-  }
-
-  return left.title.localeCompare(right.title);
+function compareTasks(left: RankedTask, right: RankedTask) {
+  if (left.due !== right.due) return left.due - right.due;
+  return priorityOrder[left.task.priority] - priorityOrder[right.task.priority] ||
+    left.task.title.localeCompare(right.task.title);
 }
 
-export function buildMemberInsights(args: {
-  members: RosterInsightsSource["members"];
-  attendance: ReadonlyMap<string, RosterAttendanceTotals>;
-  openTasks: RosterInsightsSource["tasks"];
-  projectsById: Map<string, { id: string; name: string }>;
-  today: Date;
-  dueSoonEnd: Date;
-}) {
-  const tasksByMember = new Map<string, Array<typeof args.openTasks[number]>>();
-  for (const task of args.openTasks) {
+function taskCounts(tasks: RankedTask[], today: number) {
+  let overdueTaskCount = 0;
+  let blockedTaskCount = 0;
+  let waitingForQaTaskCount = 0;
+  for (const { task, due } of tasks) {
+    if (due < today) overdueTaskCount++;
+    if (task.isBlocked) blockedTaskCount++;
+    if (task.status === "waiting-for-qa") waitingForQaTaskCount++;
+  }
+  return { overdueTaskCount, blockedTaskCount, waitingForQaTaskCount };
+}
+
+export function buildMemberInsights(
+  source: RosterInsightsSource,
+  attendanceByMember: ReadonlyMap<string, RosterAttendanceTotals>,
+  today: Date,
+  dueSoonEnd: Date,
+) {
+  const projects = new Map(source.projects.map(project => [project.id, project.name]));
+  const openTasks: RankedTask[] = [];
+  const tasksByMember = new Map<string, RankedTask[]>();
+  let unassignedTaskCount = 0;
+  for (const task of source.tasks) {
+    if (task.status === "complete") continue;
+    const ranked = { task, due: parseDateValue(task.dueDate)?.getTime() ?? Infinity };
+    openTasks.push(ranked);
+    if (task.ownerId === null && task.assigneeIds.length === 0) unassignedTaskCount++;
     for (const memberId of new Set([task.ownerId, ...task.assigneeIds])) {
       if (!memberId) continue;
       const bucket = tasksByMember.get(memberId) ?? [];
-      bucket.push(task);
+      bucket.push(ranked);
       tasksByMember.set(memberId, bucket);
     }
   }
-  return args.members.map<RosterInsightsMember>((member) => {
+
+  const start = today.getTime();
+  const end = dueSoonEnd.getTime();
+  const members = source.members.map<RosterInsightsMember>((member) => {
     const assignedTasks = tasksByMember.get(member.id) ?? [];
-    const topTasks = assignedTasks
-      .map<RosterInsightsTaskPreview>((task) => ({
+    const counts = taskCounts(assignedTasks, start);
+    let dueSoonTaskCount = 0;
+    let estimatedOpenHours = 0;
+    let remainingOpenHours = 0;
+    for (const { task, due } of assignedTasks) {
+      if (due >= start && due <= end) dueSoonTaskCount++;
+      estimatedOpenHours += task.estimatedHours;
+      remainingOpenHours += Math.max(0, task.estimatedHours - task.actualHours);
+    }
+    const topTasks = assignedTasks.sort(compareTasks).slice(0, 3)
+      .map<RosterInsightsTaskPreview>(({ task }) => ({
         id: task.id,
         title: task.title,
         dueDate: task.dueDate,
         priority: task.priority,
         projectId: task.projectId,
-        projectName: args.projectsById.get(task.projectId)?.name ?? "Unknown project",
+        projectName: projects.get(task.projectId) ?? "Unknown project",
         status: task.status,
-      }))
-      .sort(sortTaskPreviews)
-      .slice(0, 3);
+      }));
 
-    const overdueTaskCount = assignedTasks.filter((task) => {
-      const dueDate = parseDateValue(task.dueDate);
-      return dueDate !== null && dueDate.getTime() < args.today.getTime();
-    }).length;
-
-    const dueSoonTaskCount = assignedTasks.filter((task) => {
-      const dueDate = parseDateValue(task.dueDate);
-      if (!dueDate) {
-        return false;
-      }
-
-      const time = dueDate.getTime();
-      return time >= args.today.getTime() && time <= args.dueSoonEnd.getTime();
-    }).length;
-
-    const blockedTaskCount = assignedTasks.filter(
-      (task) => task.isBlocked,
-    ).length;
-    const waitingForQaTaskCount = assignedTasks.filter(
-      (task) => task.status === "waiting-for-qa",
-    ).length;
-    const estimatedOpenHours = assignedTasks.reduce((sum, task) => sum + task.estimatedHours, 0);
-    const remainingOpenHours = assignedTasks.reduce(
-      (sum, task) => sum + Math.max(0, task.estimatedHours - task.actualHours),
-      0,
-    );
-
-    const attendance = args.attendance.get(member.id)!;
+    const attendance = attendanceByMember.get(member.id)!;
     const plannedWeeklyAttendanceHours = Number(
       Math.max(0, member.plannedWeeklyAttendanceHours ?? 0).toFixed(1),
     );
@@ -145,9 +134,7 @@ export function buildMemberInsights(args: {
       memberName: member.name,
       role: member.role,
       activeTaskCount: assignedTasks.length,
-      blockedTaskCount,
-      waitingForQaTaskCount,
-      overdueTaskCount,
+      ...counts,
       dueSoonTaskCount,
       estimatedOpenHours: Number(estimatedOpenHours.toFixed(1)),
       remainingOpenHours: Number(remainingOpenHours.toFixed(1)),
@@ -161,11 +148,14 @@ export function buildMemberInsights(args: {
       availabilityStatus: availabilityStatusFromMetrics({
         activeTaskCount: assignedTasks.length,
         plannedWeeklyAttendanceHours,
-        overdueTaskCount,
-        blockedTaskCount,
+        ...counts,
         remainingOpenHours,
       }),
       topTasks,
     };
   });
+  return {
+    members,
+    taskSummary: { openTaskCount: openTasks.length, unassignedTaskCount, ...taskCounts(openTasks, start) },
+  };
 }
