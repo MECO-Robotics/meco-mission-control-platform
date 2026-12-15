@@ -110,6 +110,41 @@ test("leads cannot elevate roster roles while admins can perform legitimate role
       const { getSnapshot } = require("../src/data/store") as typeof import("../src/data/store");
       const roleChangeMember = getSnapshot().members.find((member) => member.email === "role-change-student@mecorobotics.org");
       assert.ok(roleChangeMember);
+      const headers = { authorization: `Bearer ${adminToken}` };
+      const invalidSeason = await app.inject({
+        method: "POST", url: "/api/members", headers,
+        payload: { name: "Unknown Season", role: "student", seasonId: "unknown-season" },
+      });
+      assert.equal(invalidSeason.statusCode, 400, invalidSeason.body);
+      resetLimits();
+      const invalidActive = await app.inject({
+        method: "PATCH", url: `/api/members/${roleChangeMember.id}`, headers,
+        payload: { activeSeasonIds: ["unknown-season"] },
+      });
+      assert.equal(invalidActive.statusCode, 400, invalidActive.body);
+      resetLimits();
+      const team = await app.inject({
+        method: "POST", url: "/api/responsible-groups", headers,
+        payload: {
+          seasonId: roleChangeMember.seasonId, name: "Role change", icon: "wrench", color: "#123456",
+          projectIds: [], memberIds: [roleChangeMember.id],
+        },
+      });
+      assert.equal(team.statusCode, 201, team.body);
+      assert.deepEqual(team.json().item.primaryMemberIds, [roleChangeMember.id]);
+      const patchTeam = (payload: object) => {
+        resetLimits();
+        return app.inject({ method: "PATCH", url: `/api/responsible-groups/${team.json().item.id}`, headers, payload });
+      };
+      const invalidPrimary = await patchTeam({ memberIds: [], primaryMemberIds: [roleChangeMember.id] });
+      assert.equal(invalidPrimary.statusCode, 400, invalidPrimary.body);
+      const removed = await patchTeam({ memberIds: [] });
+      assert.equal(removed.statusCode, 200, removed.body);
+      assert.deepEqual(removed.json().item.primaryMemberIds, []);
+      const restored = await patchTeam({ memberIds: [roleChangeMember.id] });
+      assert.equal(restored.statusCode, 200, restored.body);
+      assert.deepEqual(restored.json().item.primaryMemberIds, [roleChangeMember.id]);
+      resetLimits();
       const allowed = await app.inject({
         method: "PATCH",
         url: `/api/members/${roleChangeMember.id}`,
@@ -118,6 +153,10 @@ test("leads cannot elevate roster roles while admins can perform legitimate role
       });
       assert.equal(allowed.statusCode, 200);
       assert.equal(allowed.json().item.role, "mentor");
+      const renamed = await patchTeam({ name: "Mentored team" });
+      assert.equal(renamed.statusCode, 200, renamed.body);
+      assert.deepEqual(renamed.json().item.memberIds, [roleChangeMember.id]);
+      assert.deepEqual(renamed.json().item.primaryMemberIds, []);
     },
     {
       env: authEnv,

@@ -28,7 +28,7 @@ export function restoreMaterialBalances(materials: readonly Material[], history:
   const balances = new Map<string, number | null>();
   for (const entry of history) {
     const prior = balances.get(entry.materialId);
-    balances.set(entry.materialId, balanceAfter(prior === undefined ? 0 : prior, entry.quantityDelta));
+    balances.set(entry.materialId, entry.movementType === "physical-count" ? entry.countedQuantity ?? null : balanceAfter(prior === undefined ? 0 : prior, entry.quantityDelta));
   }
   return materials.map(material => {
     const balance = balances.get(material.id);

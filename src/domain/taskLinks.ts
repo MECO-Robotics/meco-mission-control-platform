@@ -1,11 +1,14 @@
+import { isActiveInSeason } from "./seasonMembership";
 import type { SnapshotView } from "./types";
 import { partInstanceMechanismId, partInstanceSubsystemId } from "./partInstanceLocation";
 
 export function validateTaskPeople(snapshot: SnapshotView, input: {
+  projectId: string;
   ownerId?: string | null;
   mentorId?: string | null;
   assigneeIds?: readonly string[];
-}) {
+}, project = snapshot.projects.find(row => row.id === input.projectId)) {
+  if (!project) return "The selected project does not exist.";
   const contributorIds = [...new Set([
     input.ownerId,
     ...(input.assigneeIds ?? []),
@@ -16,6 +19,10 @@ export function validateTaskPeople(snapshot: SnapshotView, input: {
     const contributor = membersById.get(contributorId);
     if (!contributor) {
       return "One or more assigned people do not exist.";
+    }
+
+    if (!isActiveInSeason(contributor, project.seasonId)) {
+      return "Task owners, assignees and mentors must be active in the project's season.";
     }
 
     if (contributor.role !== "student" && contributor.role !== "lead" && contributor.role !== "mentor" && contributor.role !== "unknown") {
@@ -69,7 +76,7 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
   }
 
   const subsystemIds = input.subsystemIds ?? [];
-  if (subsystemIds.length === 0) {
+  if (project.projectType === "robot" && subsystemIds.length === 0) {
     return "Select at least one subsystem, mechanism, or part instance target.";
   }
   for (const subsystemId of subsystemIds) {
@@ -123,20 +130,24 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
       return "The selected part instance does not exist.";
     }
 
-    if (!subsystemIds.includes(partInstanceSubsystemId(partInstance) ?? "")) {
-      return "One or more selected part instances do not belong to a selected subsystem.";
-    }
-
-    const mechanismId = partInstanceMechanismId(partInstance);
-    if (!mechanismId) {
-      return "The selected part instance must be linked to a mechanism.";
-    }
-
-    if (!mechanismIds.includes(mechanismId)) {
-      return "One or more selected part instances do not belong to a selected mechanism.";
-    }
+    const error = taskPartPlacementError(partInstance, subsystemIds, mechanismIds);
+    if (error) return error;
   }
 
+  return validateTaskPeople(snapshot, input, project);
+}
 
-  return validateTaskPeople(snapshot, input);
+export function taskPartPlacementError(
+  part: SnapshotView["partInstances"][number],
+  subsystemIds: readonly string[],
+  mechanismIds: readonly string[],
+) {
+  if (!subsystemIds.includes(partInstanceSubsystemId(part) ?? "")) {
+    return "One or more selected part instances do not belong to a selected subsystem.";
+  }
+  const mechanismId = partInstanceMechanismId(part);
+  if (mechanismId && !mechanismIds.includes(mechanismId)) {
+    return "One or more selected part instances do not belong to a selected mechanism.";
+  }
+  return null;
 }

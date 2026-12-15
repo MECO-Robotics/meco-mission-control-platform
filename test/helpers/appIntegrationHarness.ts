@@ -39,6 +39,7 @@ const INTEGRATION_ENV_MODULES = [
   "../../src/routes/mobileAuthSchemas",
   "../../src/routes/purchaseRoutes",
   "../../src/routes/workflowActors",
+  "../../src/routes/materialCountRoutes",
   "../../src/routes/registerRoutes",
   "../../src/routes/routeSchemas",
   "../../src/routes/webAuthRoutes",

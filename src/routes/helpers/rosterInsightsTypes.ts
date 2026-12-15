@@ -1,4 +1,4 @@
-﻿import type { MemberRole, TaskPriority, TaskStatus } from "../../domain/types";
+import type { MemberRole, SnapshotView, TaskPriority, TaskStatus } from "../../domain/types";
 
 export type RosterAvailabilityStatus = "available" | "at-risk" | "overloaded" | "unavailable";
 
@@ -12,7 +12,14 @@ export interface RosterInsightsTaskPreview {
   status: TaskStatus;
 }
 
-export interface RosterInsightsMember {
+export interface RosterAttendanceTotals {
+  attendanceHoursLast7Days: number;
+  attendanceHoursLast14Days: number;
+  attendanceHoursLast30Days: number;
+  attendanceSessionsLast30Days: number;
+}
+
+export interface RosterInsightsMember extends RosterAttendanceTotals {
   memberId: string;
   memberName: string;
   role: MemberRole;
@@ -23,10 +30,6 @@ export interface RosterInsightsMember {
   dueSoonTaskCount: number;
   estimatedOpenHours: number;
   remainingOpenHours: number;
-  attendanceHoursLast7Days: number;
-  attendanceHoursLast14Days: number;
-  attendanceHoursLast30Days: number;
-  attendanceSessionsLast30Days: number;
   plannedWeeklyAttendanceHours: number;
   plannedAttendanceDays: ReadonlyArray<import("../../domain/types").PlannedAttendanceDay>;
   plannedAttendanceNotes: string;
@@ -75,36 +78,9 @@ export interface RosterInsightsResponse {
   generatedAt: string;
 }
 
-export interface RosterInsightsSource {
-  attendanceRecords?: ReadonlyArray<{
-    id: string;
-    memberId: string;
-    date: string;
-    totalHours: number;
-  }>;
-  members: ReadonlyArray<{
-    id: string;
-    name: string;
-    role: MemberRole;
-    plannedWeeklyAttendanceHours?: number;
-    plannedAttendanceDays?: ReadonlyArray<import("../../domain/types").PlannedAttendanceDay>;
-    plannedAttendanceNotes?: string;
-  }>;
-  projects: ReadonlyArray<{
-    id: string;
-    name: string;
-  }>;
-  tasks: ReadonlyArray<{
-    id: string;
-    projectId: string;
-    title: string;
-    ownerId: string | null;
-    assigneeIds: readonly string[];
-    dueDate: string | null;
-    priority: TaskPriority;
-    status: TaskStatus;
-    estimatedHours: number;
-    actualHours: number;
-    isBlocked?: boolean;
-  }>;
-}
+export type RosterInsightsSource = Pick<SnapshotView, "attendanceRecords" | "members" | "projects"> & {
+  tasks: ReadonlyArray<Pick<SnapshotView["tasks"][number],
+    "id" | "projectId" | "title" | "ownerId" | "assigneeIds" | "dueDate" |
+    "priority" | "status" | "estimatedHours" | "actualHours" | "isBlocked"
+  >>;
+};

@@ -279,7 +279,7 @@ export interface Material {
   photoUrl?: string;
 }
 
-export type MaterialMovementType = "opening-balance" | "receipt" | "consumption" | "adjustment";
+export type MaterialMovementType = "physical-count" | "opening-balance" | "receipt" | "consumption" | "adjustment";
 
 export interface MaterialTransaction {
   id: string;
@@ -287,6 +287,7 @@ export interface MaterialTransaction {
   materialId: string;
   movementType: MaterialMovementType;
   quantityDelta: number | null;
+  countedQuantity?: number;
   reason: string;
   recordedAt: string;
   actorMemberId: string | null;
@@ -311,6 +312,7 @@ export interface Artifact {
 }
 
 export interface Task extends TaskTargets {
+  batchTraveler?: import("./batchTraveler").BatchTraveler;
   id: string;
   completionScopeReviewOrder?: number;
   createdAt?: string;
@@ -461,6 +463,7 @@ export interface QaReport extends ReportBase {
 }
 
 export interface TeamReport extends ReportBase {
+  practiceComparison?: import("./practiceComparison").PracticeComparison;
   reportType: "practice" | "competition" | "review";
   result: string | null;
 }
@@ -486,36 +489,22 @@ export interface ReportFinding {
   retests?: QaRetest[];
 }
 
-export type TaskDependency =
-  | {
-  id: string;
+export type TaskDependencyInput = {
   taskId: string;
-  kind: "task";
   refId: string;
-  requiredState: TaskWorkflowStatus;
   dependencyType: TaskDependencyType;
-  createdAt: string;
-}
+} & (
+  | { kind: "task"; requiredState: TaskWorkflowStatus }
+  | { kind: "milestone"; requiredState: ReadinessStatus }
   | {
-  id: string;
-  taskId: string;
-  kind: "milestone";
-  refId: string;
-  requiredState: ReadinessStatus;
-  dependencyType: TaskDependencyType;
-  createdAt: string;
-}
-  | {
-  id: string;
-  taskId: string;
-  kind: "part-instance";
-  refId: string;
-  requiredCondition:
-    | { kind: "physical-location"; value: PartInstanceLocation["kind"] }
-    | { kind: "derived-readiness"; value: ReadinessStatus };
-  dependencyType: TaskDependencyType;
-  createdAt: string;
-};
+      kind: "part-instance";
+      requiredCondition:
+        | { kind: "physical-location"; value: PartInstanceLocation["kind"] }
+        | { kind: "derived-readiness"; value: ReadinessStatus };
+    }
+);
+
+export type TaskDependency = TaskDependencyInput & { id: string; createdAt: string };
 
 export type AcquisitionMethod = "stock" | "purchase-cots" | "manufacture";
 export type PurchaseKind = "cots-goods" | "manufacturing-service";
@@ -785,6 +774,30 @@ export interface SlackHomeResponse {
 }
 
 export interface PlatformSnapshot {
+  sponsorAgreements?: import("./sponsorAgreement").SponsorAgreement[];
+  revisionChanges?: import("./revisionDisposition").RevisionChange[];
+  grantApplications?: import("./grantApplications").GrantApplication[];
+  outreachEvidence?: import("./outreachEvidence").OutreachEvidence[];
+  awardPackets?: import("./outreachEvidence").AwardPacket[];
+  robotConfigurations?: import("./robotConfiguration").Configuration[];
+  robotFaults?: import("./robotFault").RobotFault[];
+  batteryPacks?: import("./batteryFleet").Pack[];
+  allianceSelections?: import("./allianceSelection").SelectionEntry[];
+  matchBriefs?: import("./matchBrief").MatchBrief[];
+  scoutCoverage?: import("./scoutCoverage").Coverage[];
+  pitAssistance?: import("./pitAssistance").Assistance[];
+  observationReviews?: import("./observationReview").Review[];
+  pitInterviews?: import("./pitInterview").Interview[];
+  scoutingForms?: import("./scoutingForm").ScoutingForm[];
+  scoutingSheets?: import("./scoutingSheet").ScoutingSheet[];
+  matchTurnarounds?: import("./matchTurnaround").Turnaround[];
+  packingManifests?: import("./packingManifest").PackingManifest[];
+  eventSpares?: import("./eventSpares").SpareRecord[];
+  machineQualifications?: import("./machineQualification").Qualification[];
+  studentHandoffs?: import("./studentSuccession").Succession[];
+  fabricationReleases?: import("./fabricationRelease").ReleaseEntry[];
+  shopAppointments?: import("./shopAppointment").Appointment[];
+  machinePairings?: import("./machineQualification").Pairing[];
   snapshotSchemaVersion: 3;
   /** Optional migration-free, server-owned monotonic QA review counter. */
   qaReviewSequence?: number;
@@ -799,6 +812,9 @@ export interface PlatformSnapshot {
   mechanisms: Mechanism[];
   materials: Material[];
   materialTransactions: MaterialTransaction[];
+  stockCuts?: import("./linearStock").CutRecord[];
+  physicalCounts?: import("./physicalCount").PhysicalCount[];
+  pitLoans?: import("./pitLoans").PitLoan[];
   artifacts: Artifact[];
   partDefinitions: PartDefinition[];
   partInstances: PartInstance[];
@@ -808,6 +824,7 @@ export interface PlatformSnapshot {
   milestoneRequirements?: MilestoneRequirement[];
   taskDependencies: TaskDependency[];
   qaReports: QaReport[];
+  driveEvidenceReviews?: import("./driveEvidence").DriveReview[];
   teamReports: TeamReport[];
   qaRequests?: QaRequest[];
   testResults: TestResult[];
@@ -815,7 +832,9 @@ export interface PlatformSnapshot {
   testFindings: TestFinding[];
   designIterations: DesignIteration[];
   risks: Risk[];
+  retrospectiveActions?: import("./eventRetrospective").Retro[];
   workLogs: WorkLog[];
+  taskSubmissions?: { id: string; payloadHash: string; taskId: string }[];
   workLogSubmissions?: { id: string; actorId: string; payloadHash: string }[];
   meetings: Meeting[];
   events: ScheduleEvent[];

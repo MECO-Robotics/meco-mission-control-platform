@@ -1,3 +1,4 @@
+import { practiceComparisonSchema } from "../domain/practiceComparison";
 import { MAX_MANUAL_MOVEMENT_QUANTITY } from "../domain/materialLedger";
 import { MATERIAL_CATEGORIES } from "../domain/materialCategories";
 import { z } from "zod";
@@ -134,6 +135,7 @@ const taskFieldsSchema = z.object({
 }).strict();
 
 export const taskSchema = taskFieldsSchema.extend({
+  operationId: z.string().trim().min(8).max(128).optional(),
   status: z.enum(["not-started", "in-progress", "waiting-for-qa", "complete", "unrecorded"]),
   responsibleGroupId: taskFieldsSchema.shape.responsibleGroupId.default(null),
   requestedById: taskFieldsSchema.shape.requestedById.default(null),
@@ -303,7 +305,7 @@ const reportBaseSchema = z.object({
 });
 export const reportSchema = z.discriminatedUnion("reportType", [
   reportBaseSchema.extend({ reportType: z.literal("qa"), result: z.enum(["pass", "minor-fix", "iteration-worthy"]), reviewedById: z.string().trim().min(1).nullable(), reviewedAt: z.string().datetime({ offset: true }).nullable(), targetRevisions: z.record(z.string(), z.string()).optional(), inspectedPartInstanceIds: z.array(z.string()).optional(), reviewOrder: z.number().int().positive().optional(), followUpTaskId: z.string().nullable().optional(), followUpRiskId: z.string().nullable().optional() }).strict(),
-  reportBaseSchema.extend({ reportType: z.enum(["practice", "competition", "review"]), result: z.string().trim().nullable() }).strict(),
+  reportBaseSchema.extend({ practiceComparison: practiceComparisonSchema.optional(), reportType: z.enum(["practice", "competition", "review"]), result: z.string().trim().nullable() }).strict(),
 ]);
 
 export const reportFindingSchema = z.object({
@@ -336,13 +338,6 @@ export const taskPatchSchema = taskFieldsSchema.partial().extend({
   expected: z.record(z.string(), z.unknown()).optional(),
   dependencyEdit: z.object({ before: z.array(taskDependencySchema), after: z.array(taskDependencySchema) }).strict().optional(),
 });
-export const taskDependencyPatchSchema = z.object({
-  ...taskDependencyFields,
-  kind: z.enum(["task", "milestone", "part-instance"]),
-  requiredState: z.union([dependencyTaskStateSchema, dependencyReadinessStateSchema]).optional(),
-  requiredCondition: z.object({ kind: z.string(), value: z.string() }).strict().optional(),
-}).strict().partial();
-
 export const riskSchema = z.object({
   createdByMemberId: z.string().trim().min(1).nullable().optional(),
   projectId: z.string().trim().min(1),
