@@ -2972,31 +2972,9 @@ export async function registerRoutes(
         });
       }
 
-      const nextPartInstanceShape = {
-        location: parsed.data.location ?? currentPartInstance.location,
-        intendedSubsystemId: parsed.data.intendedSubsystemId ?? currentPartInstance.intendedSubsystemId,
-        intendedMechanismId: parsed.data.intendedMechanismId ?? currentPartInstance.intendedMechanismId,
-        partDefinitionId:
-          parsed.data.partDefinitionId === undefined
-            ? currentPartInstance.partDefinitionId
-            : parsed.data.partDefinitionId,
-      };
-
-      const validationError = validatePartInstanceLinks(nextPartInstanceShape);
-      if (validationError) {
-        return reply.code(400).send({
-          message: validationError,
-        });
-      }
-
-      const partInstance = updatePartInstance(request.params.partInstanceId, {
-        ...parsed.data,
-        partDefinitionId: nextPartInstanceShape.partDefinitionId,
-      });
-
-      return {
-        item: partInstance,
-      };
+      const validationError = validatePartInstanceLinks({ ...currentPartInstance, ...parsed.data });
+      if (validationError) return reply.code(400).send({ message: validationError });
+      return { item: updatePartInstance(request.params.partInstanceId, parsed.data) };
     },
   );
 

@@ -35,7 +35,7 @@ import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { assertDependencyTargetsCanBeRemoved, getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies, planTaskDependencyEdit } from "../domain/taskDependencyState";
 import { matchesMilestoneCondition } from "../domain/readiness";
-import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { applyMechanismPlacement, partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
 import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
 import { applyDriveEvidence, type DriveCommand } from "../domain/driveEvidence";
 import { createHash, randomUUID } from "node:crypto";
@@ -2824,9 +2824,11 @@ export function removeSubsystem(subsystemId: string) {
     mechanisms: currentSnapshot.mechanisms.filter(
       (mechanism) => !mechanismIdsToRemove.has(mechanism.id),
     ),
-    partInstances: currentSnapshot.partInstances.filter(
-      (partInstance) => !partInstanceIdsToRemove.has(partInstance.id),
-    ),
+    partInstances: currentSnapshot.partInstances
+      .filter(part => !partInstanceIdsToRemove.has(part.id))
+      .map(part => part.intendedSubsystemId && subsystemIdsToRemove.has(part.intendedSubsystemId)
+        ? { ...part, intendedSubsystemId: null, intendedMechanismId: null }
+        : part),
     tasks: currentSnapshot.tasks.filter((task) => !taskIdsToRemove.has(task.id)),
     taskDependencies: currentSnapshot.taskDependencies.filter((dependency) => !taskIdsToRemove.has(dependency.taskId)),
     workLogs: currentSnapshot.workLogs.filter(
@@ -3270,7 +3272,7 @@ export function createPartInstance(input: PartInstanceInput): ReadonlyData<PartI
     photoUrl: input.photoUrl ?? "",
   };
   replaceCurrentSnapshot({ ...currentSnapshot, partInstances: [...currentSnapshot.partInstances, partInstance] });
-  const subsystemId = input.location.kind === "installed" ? input.location.subsystemId : input.intendedSubsystemId;
+  const subsystemId = partInstanceSubsystemId(input);
   recordAuditAction({ operation: "create", entityType: "part-instance", entityId: id,
     entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === input.partDefinitionId)?.name ?? input.partDefinitionId,
     projectId: getSubsystemProjectId(subsystemId), subsystemId: subsystemId ?? undefined });
@@ -3307,7 +3309,7 @@ export function updatePartInstance(
   replaceCurrentSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds));
   const savedPartInstance = updatedPartInstance;
   {
-    const subsystemId = savedPartInstance.location.kind === "installed" ? savedPartInstance.location.subsystemId : savedPartInstance.intendedSubsystemId;
+    const subsystemId = partInstanceSubsystemId(savedPartInstance);
     recordAuditAction({
       operation: "update",
       entityType: "part-instance",
@@ -3430,15 +3432,7 @@ export function updateMechanism(mechanismId: string, input: Partial<MechanismInp
         ]),
       });
     }),
-    partInstances: currentSnapshot.partInstances.map((partInstance) =>
-      partInstanceMechanismId(partInstance) === mechanismId
-        ? {
-            ...partInstance,
-            intendedSubsystemId: nextSubsystemId,
-            ...(partInstance.location.kind === "installed" ? { location: { ...partInstance.location, subsystemId: nextSubsystemId } } : {}),
-          }
-        : partInstance,
-    ),
+    partInstances: currentSnapshot.partInstances.map(part => applyMechanismPlacement(part, mechanismId, nextSubsystemId)),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 
@@ -3487,15 +3481,7 @@ export function removeMechanism(mechanismId: string) {
         mechanismIds,
       });
     }),
-    partInstances: currentSnapshot.partInstances.map((partInstance) =>
-      partInstanceMechanismId(partInstance) === mechanismId
-        ? {
-            ...partInstance,
-            intendedMechanismId: null,
-            ...(partInstance.location.kind === "installed" ? { location: { ...partInstance.location, mechanismId: null } } : {}),
-          }
-        : partInstance,
-    ),
+    partInstances: currentSnapshot.partInstances.map(part => applyMechanismPlacement(part, mechanismId, null)),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 

@@ -217,9 +217,7 @@ export function validatePartDefinitionMaterialId(materialId: string | null | und
   return null;
 }
 
-export function validatePartInstanceLinks(input: Pick<PartInstance, "location" | "intendedSubsystemId" | "intendedMechanismId" | "partDefinitionId">) {
-  const subsystemId = input.location.kind === "installed" ? input.location.subsystemId : input.intendedSubsystemId;
-  const mechanismId = input.location.kind === "installed" ? input.location.mechanismId : input.intendedMechanismId;
+function validatePartPlacement(subsystemId: string | null, mechanismId: string | null) {
   if (subsystemId && !findSubsystem(subsystemId)) return "The selected subsystem does not exist.";
   if (mechanismId) {
     const mechanism = findMechanism(mechanismId);
@@ -232,7 +230,14 @@ export function validatePartInstanceLinks(input: Pick<PartInstance, "location" |
     }
   }
 
-  return validatePartDefinitionLink(input.partDefinitionId);
+  return null;
+}
+
+export function validatePartInstanceLinks(input: Pick<PartInstance, "location" | "intendedSubsystemId" | "intendedMechanismId" | "partDefinitionId">) {
+  const { location, intendedSubsystemId, intendedMechanismId } = input;
+  return validatePartPlacement(intendedSubsystemId, intendedMechanismId) ??
+    (location.kind === "installed" ? validatePartPlacement(location.subsystemId, location.mechanismId) : null) ??
+    validatePartDefinitionLink(input.partDefinitionId);
 }
 
 export function validatePurchaseItemLinks(input: { taskId: string | null; sourceReference?: string; kind: PurchaseItem["kind"]; partDefinitionId: string | null; materialId: string | null; quotes: readonly Pick<PurchaseItem["quotes"][number], "id" | "vendorId">[]; selectedQuoteId: string | null }) {

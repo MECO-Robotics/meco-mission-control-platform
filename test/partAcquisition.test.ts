@@ -18,8 +18,8 @@ function payload(method: "stock" | "manufacture" | "purchase-cots" = "manufactur
   };
 }
 
-test("part acquisition rejects forbidden or inconsistent input without publishing any records", async () => {
-  await withWorkflowAuthApp(async ({ app, resetLimits }) => {
+test("part acquisition rejects inconsistent input and placements track their own mechanisms", async () => {
+  await withWorkflowAuthApp(async ({ app }) => {
     const before = getSnapshot();
     const denied = await app.inject({ method: "POST", url: "/api/part-definitions", headers: await createWorkflowAuthHeaders("student"), payload: payload() });
     assert.equal(denied.statusCode, 403);
@@ -30,7 +30,6 @@ test("part acquisition rejects forbidden or inconsistent input without publishin
       { subsystemId: "missing" }, { disciplineId: "missing" }, { ownerId: "missing" },
       { mentorId: "ava" }, { dueDate: "not-a-date" }, { approvedByMentor: true },
     ]) {
-      resetLimits();
       const response = await app.inject({ method: "POST", url: "/api/part-definitions", headers, payload: { ...valid, acquisition: { ...valid.acquisition, ...patch } } });
       assert.equal(response.statusCode, 400, response.body);
       assert.equal(getSnapshot(), before);
@@ -39,16 +38,47 @@ test("part acquisition rejects forbidden or inconsistent input without publishin
       { materialId: "missing" }, { seasonId: "missing" }, { activeSeasonIds: ["missing"] },
       { defaultAcquisitionMethod: "invalid" }, { isArchived: true },
     ]) {
-      resetLimits();
       const response = await app.inject({ method: "POST", url: "/api/part-definitions", headers, payload: { ...valid, ...patch } });
       assert.equal(response.statusCode, 400, response.body);
       assert.equal(getSnapshot(), before);
     }
     resetStore({ ...before, members: before.members.map((member) => member.id === "ava" ? { ...member, seasonId: "another-season", activeSeasonIds: ["another-season"] } : member) });
     const scopedBefore = getSnapshot();
-    resetLimits();
     const wrongSeason = await app.inject({ method: "POST", url: "/api/part-definitions", headers, payload: valid });
     assert.equal(wrongSeason.statusCode, 400, wrongSeason.body);
     assert.equal(getSnapshot(), scopedBefore);
-  });
+
+    const part = { ...before.partInstances[0], id: "test-part", intendedSubsystemId: "drive", intendedMechanismId: "actual",
+      location: { kind: "installed" as const, subsystemId: "drive", mechanismId: "actual" } };
+    resetStore({
+      ...before, partInstances: [...before.partInstances, part],
+      mechanisms: [...before.mechanisms,
+        { ...before.mechanisms[0], id: "actual", subsystemId: "drive" },
+        { ...before.mechanisms[0], id: "intended", subsystemId: "manipulator" },
+      ],
+    });
+    const patchPart = (payload: object) => app.inject({ method: "PATCH", url: `/api/part-instances/${part.id}`, headers, payload });
+    assert.equal((await patchPart({ intendedSubsystemId: "manipulator" })).statusCode, 400);
+    assert.equal((await patchPart({ intendedSubsystemId: "manipulator", intendedMechanismId: null })).statusCode, 200);
+    assert.equal((await patchPart({ intendedMechanismId: "intended" })).statusCode, 200);
+    const saved = () => getSnapshot().partInstances.find(row => row.id === part.id)!;
+    const move = await app.inject({ method: "PATCH", url: "/api/mechanisms/intended", headers, payload: { subsystemId: "vision" } });
+    assert.equal(move.statusCode, 200, move.body);
+    assert.equal(saved().intendedSubsystemId, "vision");
+    assert.deepEqual(saved().location, part.location);
+    const remove = (id: string) => app.inject({ method: "DELETE", url: `/api/mechanisms/${id}`, headers });
+    assert.equal((await remove("actual")).statusCode, 200);
+    assert.equal(saved().intendedMechanismId, "intended");
+    assert.deepEqual(saved().location, { ...part.location, mechanismId: null });
+    assert.equal((await remove("intended")).statusCode, 200);
+    assert.equal(saved().intendedMechanismId, null);
+    const task = await app.inject({ method: "POST", url: "/api/tasks", headers, payload: {
+      title: "Install directly on drive", summary: "No mechanism required", workTypeId: "robot:design",
+      partInstanceIds: [part.id], ownerId: "ava", mentorId: null, dueDate: null,
+      priority: "medium", status: "not-started", estimatedHours: 1,
+    } });
+    assert.equal(task.statusCode, 201, task.body);
+    assert.deepEqual(task.json().item.subsystemIds, ["drive"]);
+    assert.deepEqual(task.json().item.mechanismIds, []);
+  }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });

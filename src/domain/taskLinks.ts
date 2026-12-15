@@ -135,11 +135,7 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
     }
 
     const mechanismId = partInstanceMechanismId(partInstance);
-    if (!mechanismId) {
-      return "The selected part instance must be linked to a mechanism.";
-    }
-
-    if (!mechanismIds.includes(mechanismId)) {
+    if (mechanismId && !mechanismIds.includes(mechanismId)) {
       return "One or more selected part instances do not belong to a selected mechanism.";
     }
   }
