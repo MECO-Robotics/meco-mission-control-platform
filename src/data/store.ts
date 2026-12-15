@@ -30,7 +30,7 @@ import { MAX_MANUAL_MOVEMENT_QUANTITY, planManualMovement, planPurchasedStock, r
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
-import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
+import { taskPartPlacementError, validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { assertDependencyTargetsCanBeRemoved, getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies, planTaskDependencyEdit } from "../domain/taskDependencyState";
@@ -1155,13 +1155,6 @@ function collectChangedFields(previous: object, next: object) {
     .sort((left, right) => left.localeCompare(right));
 }
 
-function collectProvidedFields(input: Record<string, unknown>) {
-  return Object.entries(input)
-    .filter(([, value]) => value !== undefined)
-    .map(([key]) => key)
-    .sort((left, right) => left.localeCompare(right));
-}
-
 function isSensitiveAuditField(fieldName: string) {
   return SENSITIVE_AUDIT_FIELD_PATTERN.test(fieldName);
 }
@@ -1691,24 +1684,12 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
     currentSnapshot.responsibleGroups.filter((candidate) => candidate.id !== groupId),
     currentSnapshot.members,
   );
+  const detached = detachTargets("responsible-group", new Set([groupId]));
   publishAuditedSnapshot({
-    ...currentSnapshot,
+    ...detached,
     responsibleGroups: remainingGroups,
-    tasks: currentSnapshot.tasks.map((task) => task.responsibleGroupId === groupId ? { ...task, responsibleGroupId: null } : task),
-    artifacts: withoutResponsibleGroupTarget(currentSnapshot.artifacts, groupId),
-    milestoneRequirements: currentSnapshot.milestoneRequirements?.map((item) => ({ ...item, targetRefs: withoutResponsibleGroupRef(item.targetRefs, groupId) })),
-    qaReports: withoutResponsibleGroupTarget(currentSnapshot.qaReports, groupId),
-    teamReports: withoutResponsibleGroupTarget(currentSnapshot.teamReports, groupId),
-    qaRequests: currentSnapshot.qaRequests?.map((item) => ({ ...item, targetRefs: withoutResponsibleGroupRef(item.targetRefs, groupId) })),
-    testResults: withoutResponsibleGroupTarget(currentSnapshot.testResults, groupId),
-    qaFindings: withoutResponsibleGroupTarget(currentSnapshot.qaFindings, groupId),
-    testFindings: withoutResponsibleGroupTarget(currentSnapshot.testFindings, groupId),
-    designIterations: withoutResponsibleGroupTarget(currentSnapshot.designIterations, groupId),
-    risks: currentSnapshot.risks.map((risk) => ({
-      ...risk,
-      ownerGroupId: risk.ownerGroupId === groupId ? null : risk.ownerGroupId,
-      relatedTargets: withoutResponsibleGroupRef(risk.relatedTargets, groupId),
-    })),
+    tasks: currentSnapshot.tasks.map(task => task.responsibleGroupId === groupId ? { ...task, responsibleGroupId: null } : task),
+    risks: detached.risks.map(risk => risk.ownerGroupId === groupId ? { ...risk, ownerGroupId: null } : risk),
   }, ...primaryTeamAudits(remainingGroups, auditContext), {
     operation: "delete",
     entityType: "responsible-group",
@@ -1723,12 +1704,36 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
   return group;
 }
 
-function withoutResponsibleGroupRef(refs: DomainReference[], groupId: string) {
-  return refs.filter((ref) => ref.kind !== "responsible-group" || ref.id !== groupId);
-}
-
-function withoutResponsibleGroupTarget<T extends { targetRefs: DomainReference[] }>(records: T[], groupId: string) {
-  return records.map((record) => ({ ...record, targetRefs: withoutResponsibleGroupRef(record.targetRefs, groupId) }));
+function detachTargets(kind: "responsible-group" | "mechanism", ids: ReadonlySet<string>): PlatformSnapshot {
+  if (!ids.size) return currentSnapshot;
+  const matches = (ref: DomainReference) => ref.kind === kind && ids.has(ref.id);
+  const linked = (row: { targetRefs: DomainReference[] }) => row.targetRefs.some(matches);
+  if (kind === "mechanism") {
+    const evidence = [currentSnapshot.testResults, currentSnapshot.qaFindings, currentSnapshot.testFindings, currentSnapshot.designIterations];
+    const reports = [currentSnapshot.qaReports, currentSnapshot.teamReports];
+    if (evidence.some(rows => rows.some(linked)) ||
+        reports.some(rows => rows.some(row => row.status === "reviewed" && linked(row)))) {
+      throw Object.assign(new Error("Archive mechanisms with recorded evidence to preserve their review history."), { statusCode: 409 });
+    }
+  }
+  const keep = (ref: DomainReference) => !matches(ref);
+  function detach<T extends { targetRefs: DomainReference[] }>(rows: T[]) {
+    return rows.map(row => linked(row) ? { ...row, targetRefs: row.targetRefs.filter(keep) } : row);
+  }
+  return {
+    ...currentSnapshot,
+    artifacts: detach(currentSnapshot.artifacts),
+    milestoneRequirements: detach(currentSnapshot.milestoneRequirements ?? []),
+    qaReports: detach(currentSnapshot.qaReports),
+    teamReports: detach(currentSnapshot.teamReports),
+    qaRequests: detach(currentSnapshot.qaRequests ?? []),
+    testResults: detach(currentSnapshot.testResults),
+    qaFindings: detach(currentSnapshot.qaFindings),
+    testFindings: detach(currentSnapshot.testFindings),
+    designIterations: detach(currentSnapshot.designIterations),
+    risks: currentSnapshot.risks.map(risk => risk.relatedTargets.some(matches)
+      ? { ...risk, relatedTargets: risk.relatedTargets.filter(keep) } : risk),
+  };
 }
 
 export function getMembers(): SnapshotView["members"] {
@@ -2808,16 +2813,17 @@ export function removeSubsystem(subsystemId: string) {
   assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: taskIdsToRemove, "part-instance": partInstanceIdsToRemove });
   assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
-  const risksToRemove = currentSnapshot.risks.filter((risk) =>
+  const detached = detachTargets("mechanism", mechanismIdsToRemove);
+  const risksToRemove = detached.risks.filter((risk) =>
     ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
     (risk.mitigationTaskId !== null && taskIdsToRemove.has(risk.mitigationTaskId)) ||
-    risk.relatedTargets.some((target) => (target.kind === "mechanism" && mechanismIdsToRemove.has(target.id)) || (target.kind === "part-instance" && partInstanceIdsToRemove.has(target.id))),
+    risk.relatedTargets.some((target) => target.kind === "part-instance" && partInstanceIdsToRemove.has(target.id)),
   );
   const riskIdsToRemove = new Set(risksToRemove.map((risk) => risk.id));
   assertRisksHaveNoCorrectiveFindingLinks(riskIdsToRemove);
 
   replaceCurrentSnapshot({
-    ...currentSnapshot,
+    ...detached,
     subsystems: currentSnapshot.subsystems.filter(
       (candidate) => !subsystemIdsToRemove.has(candidate.id),
     ),
@@ -2834,14 +2840,13 @@ export function removeSubsystem(subsystemId: string) {
     workLogs: currentSnapshot.workLogs.filter(
       (workLog) => !taskIdsToRemove.has(workLog.taskId),
     ),
-    milestones: currentSnapshot.milestones.map((milestone) => milestone),
-    qaReports: currentSnapshot.qaReports.filter(
+    qaReports: detached.qaReports.filter(
       (report) => !report.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
     ),
-    qaRequests: getQaRequests().map((request) => ({ ...request, targetRefs: request.targetRefs.map((ref) => ({ ...ref })) })).filter(
+    qaRequests: detached.qaRequests?.filter(
       (request) => !request.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
     ),
-    risks: currentSnapshot.risks.filter((risk) => !riskIdsToRemove.has(risk.id)),
+    risks: detached.risks.filter((risk) => !riskIdsToRemove.has(risk.id)),
   });
 
   recordAuditAction({
@@ -3296,40 +3301,37 @@ export function updatePartInstance(
     ...normalizePmCadProvenance({ ...currentPartInstance, ...input,
       cadEditedAfterImport: markPmCadEditedAfterImport(currentPartInstance, input) }),
   };
-  if (currentPartInstance.partDefinitionId !== updatedPartInstance.partDefinitionId) {
-    assertPartInstanceDefinitionHasNoReceiptHistory(partInstanceId);
+  const definitionChanged = currentPartInstance.partDefinitionId !== updatedPartInstance.partDefinitionId;
+  if (definitionChanged) assertPartInstanceDefinitionHasNoReceiptHistory(partInstanceId);
+
+  const previousSubsystemId = partInstanceSubsystemId(currentPartInstance);
+  const subsystemId = partInstanceSubsystemId(updatedPartInstance);
+  const placementChanged = previousSubsystemId !== subsystemId ||
+    partInstanceMechanismId(currentPartInstance) !== partInstanceMechanismId(updatedPartInstance);
+  const taskIds = new Set<string>();
+  if (definitionChanged || placementChanged) {
+    for (const task of currentSnapshot.tasks) {
+      if (!task.partInstanceIds.includes(partInstanceId)) continue;
+      if (placementChanged && taskPartPlacementError(updatedPartInstance, task.subsystemIds, task.mechanismIds)) {
+        throw Object.assign(new Error("Retarget linked tasks before changing this part placement."), { statusCode: 409 });
+      }
+      if (definitionChanged) taskIds.add(task.id);
+    }
   }
   const nextSnapshot = {
     ...currentSnapshot,
     partInstances: currentSnapshot.partInstances.map((part) => part.id === partInstanceId ? updatedPartInstance : part),
   };
-  const taskIds = currentPartInstance.partDefinitionId === updatedPartInstance.partDefinitionId
-    ? new Set<string>()
-    : new Set(currentSnapshot.tasks.filter((task) => task.partInstanceIds.includes(partInstanceId)).map((task) => task.id));
-  replaceCurrentSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds));
-  const savedPartInstance = updatedPartInstance;
-  {
-    const subsystemId = partInstanceSubsystemId(savedPartInstance);
-    recordAuditAction({
-      operation: "update",
-      entityType: "part-instance",
-      entityId: savedPartInstance.id,
-      entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === savedPartInstance.partDefinitionId)?.name ?? savedPartInstance.partDefinitionId,
-      projectIds: uniqueIds([
-        getSubsystemProjectId(currentPartInstance.intendedSubsystemId),
-        getSubsystemProjectId(subsystemId),
-      ]),
-      subsystemId: subsystemId ?? undefined,
-      changedFields: updatedPartInstance
-        ? collectChangedFields(
-            currentPartInstance,
-            updatedPartInstance,
-          )
-        : collectProvidedFields(input),
-    });
-  }
-
-  return savedPartInstance;
+  publishAuditedSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds), {
+    operation: "update",
+    entityType: "part-instance",
+    entityId: partInstanceId,
+    entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === updatedPartInstance.partDefinitionId)?.name ?? updatedPartInstance.partDefinitionId,
+    projectIds: uniqueIds([getSubsystemProjectId(previousSubsystemId), getSubsystemProjectId(subsystemId)]),
+    subsystemId: subsystemId ?? undefined,
+    changedFields: collectChangedFields(currentPartInstance, updatedPartInstance),
+  });
+  return updatedPartInstance;
 }
 
 export function removePartInstance(partInstanceId: string) {
@@ -3464,7 +3466,7 @@ export function removeMechanism(mechanismId: string) {
   }
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets("mechanism", new Set([mechanismId])),
     mechanisms: currentSnapshot.mechanisms.filter(
       (candidate) => candidate.id !== mechanismId,
     ),

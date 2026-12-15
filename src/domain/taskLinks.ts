@@ -130,16 +130,24 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
       return "The selected part instance does not exist.";
     }
 
-    if (!subsystemIds.includes(partInstanceSubsystemId(partInstance) ?? "")) {
-      return "One or more selected part instances do not belong to a selected subsystem.";
-    }
-
-    const mechanismId = partInstanceMechanismId(partInstance);
-    if (mechanismId && !mechanismIds.includes(mechanismId)) {
-      return "One or more selected part instances do not belong to a selected mechanism.";
-    }
+    const error = taskPartPlacementError(partInstance, subsystemIds, mechanismIds);
+    if (error) return error;
   }
 
-
   return validateTaskPeople(snapshot, input, project);
+}
+
+export function taskPartPlacementError(
+  part: SnapshotView["partInstances"][number],
+  subsystemIds: readonly string[],
+  mechanismIds: readonly string[],
+) {
+  if (!subsystemIds.includes(partInstanceSubsystemId(part) ?? "")) {
+    return "One or more selected part instances do not belong to a selected subsystem.";
+  }
+  const mechanismId = partInstanceMechanismId(part);
+  if (mechanismId && !mechanismIds.includes(mechanismId)) {
+    return "One or more selected part instances do not belong to a selected mechanism.";
+  }
+  return null;
 }

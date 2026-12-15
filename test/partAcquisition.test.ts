@@ -80,5 +80,19 @@ test("part acquisition rejects inconsistent input and placements track their own
     assert.equal(task.statusCode, 201, task.body);
     assert.deepEqual(task.json().item.subsystemIds, ["drive"]);
     assert.deepEqual(task.json().item.mechanismIds, []);
+    assert.equal((await patchPart({ intendedSubsystemId: "manipulator" })).statusCode, 200);
+    const linked = getSnapshot();
+    const otherProject = linked.subsystems.find(row => row.projectId !== task.json().item.projectId)!;
+    const stock = { kind: "stock", location: "Shelf" };
+    for (const location of [
+      stock,
+      { kind: "installed", subsystemId: "drive", mechanismId: "swerve-module" },
+      { kind: "installed", subsystemId: otherProject.id, mechanismId: null },
+    ]) {
+      const response = await patchPart({ location });
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(getSnapshot(), linked);
+    }
+    assert.equal((await patchPart({ intendedSubsystemId: "drive", location: stock })).statusCode, 200);
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });
