@@ -6,79 +6,70 @@ import {
   findProject,
   findSubsystem,
   getMembers,
-  getReports,
   getTasks,
   getSnapshot,
 } from "../../data/store";
 import { isActiveInSeason } from "../../domain/seasonMembership";
-import type { PartInstance, PurchaseItem } from "../../domain/types";
+import type { DomainReference, PartInstance, PurchaseItem, RiskSource } from "../../domain/types";
 
-function taskParticipantLinksError(taskId: string, participantIds: readonly string[]) {
-  if (!getTasks().some((task) => task.id === taskId)) {
-    return "The selected task does not exist.";
-  }
-
-  const memberIds = new Set(getMembers().map((member) => member.id));
-  const missingParticipant = participantIds.find(
-    (participantId) => !memberIds.has(participantId),
-  );
-  return missingParticipant ? "One or more selected participants do not exist." : null;
+function participantLinksError(participantIds: readonly string[]) {
+  const members = new Set(getMembers().map(member => member.id));
+  return participantIds.some(id => !members.has(id)) ? "One or more selected participants do not exist." : null;
 }
 
 export function validateWorkLogLinks(input: {
   taskId: string;
   participantIds: readonly string[];
 }) {
-  return taskParticipantLinksError(input.taskId, input.participantIds);
+  if (!getTasks().some(task => task.id === input.taskId)) return "The selected task does not exist.";
+  return participantLinksError(input.participantIds);
 }
 
-function validateTargetReferences(targetRefs: readonly { kind: string; id: string }[] = []) {
+function validateTargetReferences(targetRefs: readonly DomainReference[] = [], source?: RiskSource) {
   const snapshot = getSnapshot();
-  const collections: Record<string, readonly { id: string }[]> = {
+  const collections: Record<DomainReference["kind"], readonly { id: string }[]> = {
     project: snapshot.projects, workstream: snapshot.workstreams, "responsible-group": snapshot.responsibleGroups,
     task: snapshot.tasks, subsystem: snapshot.subsystems, mechanism: snapshot.mechanisms,
     "part-definition": snapshot.partDefinitions, "part-instance": snapshot.partInstances, material: snapshot.materials,
     vendor: snapshot.vendors, "manufacturing-details": snapshot.tasks.filter((task) => task.manufacturingDetails),
     "purchase-item": snapshot.purchaseItems, meeting: snapshot.meetings, event: snapshot.events,
     milestone: snapshot.milestones, "qa-request": snapshot.qaRequests ?? [], "test-result": snapshot.testResults,
-    report: [...snapshot.qaReports.map(({ id }) => ({ id })), ...snapshot.testResults.map(({ id }) => ({ id }))],
+    report: [...snapshot.qaReports, ...snapshot.teamReports],
     artifact: snapshot.artifacts, "qa-finding": snapshot.qaFindings, "test-finding": snapshot.testFindings,
     "task-dependency": snapshot.taskDependencies, risk: snapshot.risks, "design-iteration": snapshot.designIterations,
   };
+  const exists = (ref: DomainReference) => collections[ref.kind].some(record => record.id === ref.id);
+  if (source && source.kind !== "manual" && !exists(source)) {
+    return `The selected ${source.kind} source does not exist.`;
+  }
   for (const target of targetRefs) {
-    if (!collections[target.kind]?.some((record) => record.id === target.id)) {
-      return `The selected ${target.kind} target does not exist.`;
-    }
+    if (!exists(target)) return `The selected ${target.kind} target does not exist.`;
   }
   return null;
 }
 
 export function validateQaReportLinks(input: {
-  targetRefs?: readonly { kind: string; id: string }[];
-  taskId?: string;
-  projectId?: string;
+  targetRefs: readonly DomainReference[];
+  projectId: string;
   participantIds: readonly string[];
 }) {
-  const linkError = input.taskId
-    ? taskParticipantLinksError(input.taskId, input.participantIds)
-    : input.participantIds.some((id) => !getMembers().some((member) => member.id === id))
-      ? "One or more selected participants do not exist."
-      : null;
-  if (linkError) {
-    return linkError;
-  }
-  if (input.taskId && input.projectId !== undefined && getTasks().find((task) => task.id === input.taskId)?.projectId !== input.projectId) {
-    return "The QA report project must match its task.";
-  }
-  const targetError = validateTargetReferences(input.targetRefs);
-  if (targetError) return targetError;
+  return participantLinksError(input.participantIds) ?? validateEvidenceLinks(input);
+}
 
+export function validateEvidenceLinks(input: { projectId: string; targetRefs: readonly DomainReference[] }) {
+  const error = validateProjectTargetLinks(input);
+  if (error) return error;
+  for (const ref of input.targetRefs) {
+    if (ref.kind === "task" && getTasks().find(task => task.id === ref.id)?.projectId !== input.projectId) {
+      return "The evidence project must match its task.";
+    }
+  }
   return null;
 }
 
 export function validateQaRequestLinks(input: {
   projectId?: string;
-  targetRefs?: readonly { kind: string; id: string }[];
+  targetRefs?: readonly DomainReference[];
   mentorId?: string | null;
   requestedById?: string | null;
 }) {
@@ -96,7 +87,7 @@ export function validateQaRequestLinks(input: {
   return null;
 }
 
-export function validateTestResultLinks(input: { projectId: string; targetRefs: readonly { kind: string; id: string }[] }) {
+export function validateProjectTargetLinks(input: { projectId: string; targetRefs: readonly DomainReference[] }) {
   const targetError = validateTargetReferences(input.targetRefs);
   if (targetError) return targetError;
   return getSnapshot().projects.some((project) => project.id === input.projectId) ? null : "The selected project does not exist.";
@@ -105,53 +96,16 @@ export function validateTestResultLinks(input: { projectId: string; targetRefs: 
 export function validateRiskLinks(input: {
   createdByMemberId?: string | null;
   projectId: string;
-  source: { kind: string; id?: string };
-  relatedTargets: readonly { kind: string; id: string }[];
+  source: RiskSource;
+  relatedTargets: readonly DomainReference[];
   mitigationTaskId?: string | null;
   ownerGroupId?: string | null;
   ownerMemberId?: string | null;
 }) {
   const snapshot = getSnapshot();
   if (!snapshot.projects.some((project) => project.id === input.projectId)) return "The selected project does not exist.";
-  if (input.source.kind !== "manual") {
-    const sourceExists = input.source.kind === "manufacturing-details"
-      ? snapshot.tasks.some((task) => task.id === input.source.id && task.manufacturingDetails !== null)
-      : input.source.kind === "report"
-        ? getReports().some((report) => report.id === input.source.id)
-        : input.source.kind === "task-dependency"
-          ? snapshot.taskDependencies.some((record) => record.id === input.source.id)
-          : input.source.kind === "qa-finding"
-            ? snapshot.qaFindings.some((record) => record.id === input.source.id)
-            : input.source.kind === "test-finding"
-              ? snapshot.testFindings.some((record) => record.id === input.source.id)
-              : input.source.kind === "qa-request"
-                ? snapshot.qaRequests?.some((record) => record.id === input.source.id)
-                : input.source.kind === "test-result"
-                  ? snapshot.testResults.some((record) => record.id === input.source.id)
-                  : input.source.kind === "event"
-                    ? snapshot.events.some((record) => record.id === input.source.id)
-                    : input.source.kind === "milestone"
-                      ? snapshot.milestones.some((record) => record.id === input.source.id)
-                      : input.source.kind === "part-instance"
-                        ? snapshot.partInstances.some((record) => record.id === input.source.id)
-                        : input.source.kind === "material"
-                          ? snapshot.materials.some((record) => record.id === input.source.id)
-                          : snapshot.tasks.some((record) => record.id === input.source.id);
-    if (!sourceExists) return `The selected ${input.source.kind} source does not exist.`;
-  }
-  const collections: Record<string, readonly { id: string }[]> = {
-    project: snapshot.projects, workstream: snapshot.workstreams, "responsible-group": snapshot.responsibleGroups,
-    task: snapshot.tasks, subsystem: snapshot.subsystems, mechanism: snapshot.mechanisms,
-    "part-definition": snapshot.partDefinitions, "part-instance": snapshot.partInstances, material: snapshot.materials,
-    vendor: snapshot.vendors, "manufacturing-details": snapshot.tasks, "purchase-item": snapshot.purchaseItems,
-    meeting: snapshot.meetings, event: snapshot.events, milestone: snapshot.milestones,
-    "qa-request": snapshot.qaRequests ?? [], "test-result": snapshot.testResults, report: getReports(),
-    artifact: snapshot.artifacts, "qa-finding": snapshot.qaFindings, "test-finding": snapshot.testFindings,
-    "task-dependency": snapshot.taskDependencies, risk: snapshot.risks, "design-iteration": snapshot.designIterations,
-  };
-  for (const target of input.relatedTargets) {
-    if (!collections[target.kind]?.some((record) => record.id === target.id)) return `The selected ${target.kind} target does not exist.`;
-  }
+  const targetError = validateTargetReferences(input.relatedTargets, input.source);
+  if (targetError) return targetError;
   if (input.mitigationTaskId && !snapshot.tasks.some((task) => task.id === input.mitigationTaskId && task.projectId === input.projectId)) return "The selected mitigation task does not exist in this project.";
   if (input.ownerGroupId && !snapshot.responsibleGroups.some((group) => group.id === input.ownerGroupId)) return "The selected responsible group does not exist.";
   if (input.createdByMemberId && !snapshot.members.some((member) => member.id === input.createdByMemberId)) return "The risk creator does not exist.";
@@ -166,31 +120,14 @@ export function validateTaskPeople(input: Parameters<typeof taskPeopleError>[1])
 
 export function validateArtifactLinks(input: {
   projectId: string;
-  targetRefs?: readonly { kind: string; id: string }[];
+  targetRefs?: readonly DomainReference[];
 }) {
   const project = findProject(input.projectId);
   if (!project) {
     return "The selected project does not exist.";
   }
 
-  const snapshot = getSnapshot();
-  const collections: Record<string, readonly { id: string }[]> = {
-    project: snapshot.projects, workstream: snapshot.workstreams, "responsible-group": snapshot.responsibleGroups,
-    task: snapshot.tasks, subsystem: snapshot.subsystems, mechanism: snapshot.mechanisms,
-    "part-definition": snapshot.partDefinitions, "part-instance": snapshot.partInstances,
-    material: snapshot.materials, vendor: snapshot.vendors, "manufacturing-details": snapshot.tasks,
-    "purchase-item": snapshot.purchaseItems, meeting: snapshot.meetings, event: snapshot.events,
-    milestone: snapshot.milestones, "qa-request": snapshot.qaRequests ?? [], "test-result": snapshot.testResults,
-    artifact: snapshot.artifacts, "qa-finding": snapshot.qaFindings, "test-finding": snapshot.testFindings,
-    "task-dependency": snapshot.taskDependencies, risk: snapshot.risks, "design-iteration": snapshot.designIterations,
-  };
-  for (const target of input.targetRefs ?? []) {
-    if (!collections[target.kind]?.some((record) => record.id === target.id)) {
-      return `The selected ${target.kind} target does not exist.`;
-    }
-  }
-
-  return null;
+  return validateTargetReferences(input.targetRefs);
 }
 
 function validatePartDefinitionLink(partDefinitionId: string | null | undefined) {

@@ -164,7 +164,8 @@ import {
   validateRiskLinks,
   validateSubsystemPeople,
   validateTaskPeople,
-  validateTestResultLinks,
+  validateEvidenceLinks,
+  validateProjectTargetLinks,
   validateWorkLogLinks,
   wouldCreateSubsystemCycle,
 } from "./helpers/linkValidation";
@@ -981,10 +982,9 @@ export async function registerRoutes(
       return reply.code(400).send({ message: "QA approval must use POST /api/qa-reports/submit as a reviewed transition." });
     }
 
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
     const validationError = parsed.data.reportType === "qa"
-      ? taskId ? validateQaReportLinks({ taskId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds }) : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+      ? validateQaReportLinks(parsed.data)
+      : validateProjectTargetLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
@@ -1088,10 +1088,7 @@ export async function registerRoutes(
       return reply.code(400).send({ message: "QA approval must use POST /api/qa-reports/submit as a reviewed transition." });
     }
 
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
-    const validationError = taskId
-      ? validateQaReportLinks({ taskId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+    const validationError = validateQaReportLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
@@ -1120,10 +1117,7 @@ export async function registerRoutes(
     if (new Set(parsed.data.targetRefs.filter((ref) => ref.kind === "task").map((ref) => ref.id)).size > 1) {
       return reply.code(400).send({ message: "Submit QA for one task at a time." });
     }
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
-    const validationError = taskId
-      ? validateQaReportLinks({ taskId, projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+    const validationError = validateQaReportLinks(parsed.data);
     if (validationError) return reply.code(400).send({ message: validationError });
     const approvalMember = parsed.data.status === "reviewed" && isAuthEnabled() ? getWorkflowApprovalMember(request) : null;
     if (parsed.data.status === "reviewed" && isAuthEnabled() && !approvalMember) return reply.code(403).send({ message: "A roster-linked mentor or admin reviewer is required." });
@@ -1219,7 +1213,7 @@ export async function registerRoutes(
       return reply;
     }
 
-    const validationError = validateTestResultLinks(parsed.data);
+    const validationError = validateEvidenceLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
