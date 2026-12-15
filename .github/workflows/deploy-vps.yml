@@ -150,7 +150,21 @@ jobs:
 
           if [ -f /opt/pm-server/.env.production ] && [ -f /opt/pm-server/docker-compose.prod.yml ]; then
             cd /opt/pm-server
-            bash deploy/workspace.sh backup "$backup_root/pm-server-workspace-${timestamp}.tgz"
+            compose=(docker compose --env-file .env.production -f docker-compose.prod.yml)
+            services=$("${compose[@]}" config --services)
+            if grep -qx postgres <<<"$services"; then
+              # The first Rust rollout runs before rsync, against the installed Postgres stack.
+              archive="$backup_root/pm-server-data-$timestamp.tgz"
+              dump="$backup_root/pm-server-db-$timestamp.sql"
+              "${compose[@]}" exec -T app tar -C /app/data -czf - . > "$archive.partial"
+              tar -tzf "$archive.partial" >/dev/null
+              "${compose[@]}" exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dump.partial"
+              test -s "$dump.partial"
+              mv "$archive.partial" "$archive"
+              mv "$dump.partial" "$dump"
+            else
+              bash deploy/workspace.sh backup "$backup_root/pm-server-workspace-${timestamp}.tgz"
+            fi
           else
             echo "No existing deployment to back up."
           fi
