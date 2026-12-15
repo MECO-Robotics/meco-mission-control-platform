@@ -51,7 +51,7 @@ export function preparePartAcquisition(
   if (peopleError) {
     return { error: peopleError };
   }
-  const taskPeopleError = validateTaskPeople({ ownerId: owner.id, mentorId: mentor.id });
+  const taskPeopleError = validateTaskPeople({ projectId: project.id, ownerId: owner.id, mentorId: mentor.id });
   if (taskPeopleError) return { error: taskPeopleError };
   const targets = normalizeTaskTargets({ subsystemIds: [subsystem.id] });
   const task = {

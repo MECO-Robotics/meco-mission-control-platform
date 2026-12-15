@@ -114,23 +114,23 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `POST /api/milestones`: create a milestone.
 - `PATCH /api/milestones/:milestoneId`: update a milestone.
 - `DELETE /api/milestones/:milestoneId`: delete a milestone.
-- `GET /api/tasks/:taskId/milestones`: list milestones matched to a task.
+- `GET /api/tasks/:taskId/milestones`: list milestones matched to a task. Both lookup directions include explicit schedule links and matching requirement targets. Artifacts link through their task references. Part instances use the iteration of their definition. An individual matching target can link a task even when other required targets keep the milestone unready.
 - `GET /api/milestones/:milestoneId/tasks`: list tasks matched to a milestone.
 
 ## Tasks And Blockers
 
 - `GET /api/tasks`: list tasks, with filters and pagination handled by route helpers.
-- `POST /api/tasks`: create a task. Requires mentor, lead, or admin when auth is enabled.
+- `POST /api/tasks` creates a task. Requires mentor, lead, or admin when auth is enabled. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH. Owners, assignees and mentors must be active in the project season. Roster changes that would invalidate assignments return `409` until you reassign those tasks.
 - `POST /api/tasks/:taskId/claim`: claim a task for the signed-in student or lead. Optional `{ "start": true }` starts eligible unblocked work. Returns `409 task_already_claimed` when another owner claimed first.
 - `POST /api/tasks/:taskId/release`: release a task. Students can release their own task; leads, mentors, and admins can release any task.
 - `POST /api/tasks/:taskId/reassign`: assign or unassign a task owner. Requires lead, mentor, or admin when auth is enabled.
 - `PATCH /api/tasks/:taskId`: update a task. Requires mentor, lead, or admin when auth is enabled. Setting status to `complete` returns `409` until required work-log, documentation and reviewed QA evidence exist, or while blocking risks or unfinished hard dependencies remain.
 - `DELETE /api/tasks/:taskId`: delete a task. Requires mentor, lead, or admin when auth is enabled.
+- Robot tasks require a subsystem, either selected directly or inferred from a mechanism or part. Other project types can omit all three. Workstreams are optional and must belong to the selected project.
+- Deleting a task, subsystem, mechanism, part definition or part instance detaches its references from editable records. Direct deletion and cascades return `409` if a reviewed report, test result, finding or design iteration cites a removed target, or a risk uses it as its source. Part updates also return `409` if the resulting placement falls outside a linked task’s targets. Retarget that task first.
 - `GET /api/task-targets`: list valid target entities for task linkage.
-- `GET /api/task-dependencies`: list dependencies.
-- `POST /api/task-dependencies`: create a dependency. Requires lead, mentor, or admin when auth is enabled. Hard task dependencies cannot create cycles; self-dependencies are rejected.
-- `PATCH /api/task-dependencies/:dependencyId`: update a dependency. Requires lead, mentor, or admin when auth is enabled. Hard task dependencies cannot create cycles; self-dependencies are rejected.
-- `DELETE /api/task-dependencies/:dependencyId`: delete a dependency. Requires lead, mentor, or admin when auth is enabled.
+- `GET /api/task-dependencies` lists dependencies. Project and season filters hide satisfied prerequisites outside the selection while keeping unmet prerequisites visible. Use the unfiltered bootstrap for a complete dependency edit baseline.
+- Edit dependencies through `PATCH /api/tasks/:taskId` with `dependencyEdit: { before, after }`. Both arrays contain all dependencies for that task with `id` and `createdAt` omitted. Order is irrelevant. The server commits field and dependency edits together. An already applied edit succeeds on retry. Stale edits and removal of dependencies linked to risks or evidence return `409`. A condition change on the same target keeps its ID. Missing targets, self-dependencies and hard task cycles return `400`. Remove dependencies on a task, milestone or part instance before deleting its target.
 
 ## Work Logs And Meetings
 
@@ -200,7 +200,7 @@ A roster-linked mentor or admin can post to `/api/materials/:materialId/counts/:
 
 - `GET /api/responsible-groups`: list canonical team groups.
 - `POST /api/responsible-groups`: create a team with a season, applicable project IDs and member IDs. ResponsibleGroups and WorkTypes are independent; creating or renaming a team does not create or change WorkTypes. An empty project list applies to every project in the season. Requires mentor/admin.
-- `PATCH /api/responsible-groups/:groupId`: edit team name, season, project applicability, membership, primary student membership, or archive state. Students may belong to multiple teams but have one primary team per season. `primaryMemberIds` must be a subset of `memberIds` and contain only students or student leads. Assigning a student as primary in another team transfers the primary membership; archiving/removing the primary membership falls back to another active team membership when available. Projects and members must belong to the selected season. Tasks continue to reference groups through `responsibleGroupId`.
+- `PATCH /api/responsible-groups/:groupId`: edit team name, season, project applicability, membership, primary student membership, or archive state. Students may belong to multiple teams but have one primary team per season. `primaryMemberIds` must be a subset of `memberIds` and contain only students or student leads. Assigning a student as primary in another team transfers the primary membership. If you omit `primaryMemberIds`, removing or archiving a primary membership falls back to another active team membership when available. Projects must belong to the selected season. Members qualify through their home season or any active season. Changing a member’s role recalculates primary eligibility without removing team membership. Tasks continue to reference groups through `responsibleGroupId`.
 - `DELETE /api/responsible-groups/:groupId`: remove a team. Existing tasks remain and have `responsibleGroupId` cleared; typed target references and risk group ownership are also cleared. Affected students transfer primary capacity attribution to another active membership when available. Requires mentor/admin.
 - `GET /api/members`: list members.
 - `POST /api/members`: create or invite a member. Mentors/leads may create ordinary accounts; only admins may create mentor/admin/elevated accounts.

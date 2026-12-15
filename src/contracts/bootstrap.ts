@@ -190,7 +190,7 @@ export const bootstrapContractDocument = {
     resource: "/api/bootstrap",
     migrationPolicy: "Prototype contracts are replaced in coordination with both clients; no legacy payload support.",
   },
-  x_commands: Object.fromEntries(Object.entries({ task: taskSchema, taskPatch: taskPatchSchema, subsystem: subsystemSchema, subsystemPatch: subsystemPatchSchema, responsibleGroup: responsibleGroupCommandSchema, responsibleGroupPatch: responsibleGroupPatchSchema, report: reportSchema, qaReport: qaReportSchema, qaSubmit: qaSubmitSchema, risk: riskSchema, purchaseItem: purchaseItemSchema, taskDependency: taskDependencySchema, manufacturingProcessCreate: manufacturingProcessCreateSchema, manufacturingProcessArchive: manufacturingProcessArchiveSchema }).map(([name, schema]) => [name, z.toJSONSchema(schema, { io: "input" })])),
+  x_commands: Object.fromEntries(Object.entries({ task: taskSchema, taskPatch: taskPatchSchema, subsystem: subsystemSchema, subsystemPatch: subsystemPatchSchema, responsibleGroup: responsibleGroupCommandSchema, responsibleGroupPatch: responsibleGroupPatchSchema, report: reportSchema, qaReport: qaReportSchema, qaSubmit: qaSubmitSchema, risk: riskSchema, purchaseItem: purchaseItemSchema, manufacturingProcessCreate: manufacturingProcessCreateSchema, manufacturingProcessArchive: manufacturingProcessArchiveSchema }).map(([name, schema]) => [name, z.toJSONSchema(schema, { io: "input" })])),
 };
 
 export function toBootstrapContractDocument() {

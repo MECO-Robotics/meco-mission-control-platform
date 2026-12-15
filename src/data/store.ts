@@ -1,3 +1,4 @@
+import { assignPrimaryTeams, eligibleForPrimaryTeam } from "../domain/responsibleGroups";
 import { applySuccession, type SuccessionCommand } from "../domain/studentSuccession";
 import { applySponsorCommand, sponsorDesk } from "../domain/sponsorAgreement";
 import { grantDesk, recordGrantCommand } from "../domain/grantApplications";
@@ -29,12 +30,12 @@ import { MAX_MANUAL_MOVEMENT_QUANTITY, planManualMovement, planPurchasedStock, r
 import { MAX_RECEIPT_QUANTITY, validateDiscretePurchaseQuantity, validateReceivedPurchaseItemUpdate } from "../domain/purchaseInvariants";
 import { isActiveInSeason } from "../domain/seasonMembership";
 import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/taskTargets";
-import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
+import { taskPartPlacementError, validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
-import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
-import { derivePartInstanceReadiness } from "../domain/readiness";
-import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
+import { assertDependencyTargetsCanBeRemoved, getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies, planTaskDependencyEdit } from "../domain/taskDependencyState";
+import { matchesMilestoneCondition } from "../domain/readiness";
+import { applyMechanismPlacement, partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
 import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
 import { applyDriveEvidence, type DriveCommand } from "../domain/driveEvidence";
 import { createHash, randomUUID } from "node:crypto";
@@ -75,6 +76,7 @@ import type {
   Task,
   TeamReport,
   TaskDependency,
+  TaskDependencyInput,
   TestResult,
   TestFinding,
   Workstream,
@@ -116,7 +118,6 @@ import type {
   PurchaseItemInput,
   SeasonInput,
   SubsystemInput,
-  TaskDependencyInput,
   TaskInput,
   TestResultInput,
   WorkLogInput,
@@ -141,7 +142,6 @@ export type {
   PurchaseItemInput,
   SeasonInput,
   SubsystemInput,
-  TaskDependencyInput,
   TaskInput,
   TestResultInput,
   WorkLogInput,
@@ -169,150 +169,7 @@ const REDACTED_AUDIT_VALUE = "[redacted]";
 const SENSITIVE_AUDIT_FIELD_PATTERN =
   /(password|passcode|secret|token|credential|authorization|authHeader|cookie|session|privateKey|apiKey)/i;
 
-function parseIterationCondition(conditionValue: string) {
-  const normalized = conditionValue.trim().toLowerCase();
-  const match = normalized.match(/^iteration\s*(?:([<>]=?|==|=)\s*)?(\d+)$/);
-  if (!match) {
-    return null;
-  }
-
-  const [, rawOperator, iterationText] = match;
-  const parsedIteration = Number.parseInt(iterationText, 10);
-  if (!Number.isFinite(parsedIteration)) {
-    return null;
-  }
-
-  return {
-    operator: rawOperator === "==" || rawOperator === "=" || rawOperator === undefined ? "=" : rawOperator,
-    iteration: Math.max(1, Math.trunc(parsedIteration)),
-  };
-}
-
-function normalizeStateValue(value: string) {
-  return value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-}
-
-function extractComparableState(targetRef: MilestoneRequirement["targetRefs"][number]) {
-  if (targetRef.kind === "artifact") {
-    const artifact = currentSnapshot.artifacts.find((candidate) => candidate.id === targetRef.id);
-    if (!artifact) {
-      return null;
-    }
-
-    return normalizeStateValue(artifact.status);
-  }
-
-  if (targetRef.kind === "part-instance") {
-    const partInstance = currentSnapshot.partInstances.find(
-      (candidate) => candidate.id === targetRef.id,
-    );
-    if (!partInstance) {
-      return null;
-    }
-
-    return normalizeStateValue(derivePartInstanceReadiness(partInstance, currentSnapshot));
-  }
-
-  return null;
-}
-
-function extractComparableIteration(targetRef: MilestoneRequirement["targetRefs"][number]) {
-  if (targetRef.kind === "subsystem") {
-    const subsystem = currentSnapshot.subsystems.find((candidate) => candidate.id === targetRef.id);
-    return subsystem?.iteration;
-  }
-
-  if (targetRef.kind === "mechanism") {
-    const mechanism = currentSnapshot.mechanisms.find((candidate) => candidate.id === targetRef.id);
-    return mechanism?.iteration;
-  }
-
-  return undefined;
-}
-
-function isConditionSatisfied({
-  targetRef,
-  conditionType,
-  conditionValue,
-}: { targetRef: MilestoneRequirement["targetRefs"][number] } & Pick<MilestoneRequirement, "conditionType" | "conditionValue">) {
-  if (conditionType === "custom") {
-    return conditionValue.trim().toLowerCase() === "in_scope";
-  }
-
-  if (conditionType === "iteration") {
-    const parsed = parseIterationCondition(conditionValue);
-    if (!parsed) {
-      return false;
-    }
-
-    const actualIteration = extractComparableIteration(targetRef);
-    if (typeof actualIteration !== "number") {
-      return false;
-    }
-
-    if (parsed.operator === "=") {
-      return actualIteration === parsed.iteration;
-    }
-    if (parsed.operator === ">=") {
-      return actualIteration >= parsed.iteration;
-    }
-    if (parsed.operator === ">") {
-      return actualIteration > parsed.iteration;
-    }
-    if (parsed.operator === "<=") {
-      return actualIteration <= parsed.iteration;
-    }
-    if (parsed.operator === "<") {
-      return actualIteration < parsed.iteration;
-    }
-
-    return false;
-  }
-
-  const parsedState = normalizeStateValue(conditionValue.replace(/^state\s*=\s*/i, ""));
-  if (!parsedState.length || parsedState === "STATE") {
-    return false;
-  }
-
-  const actualState = extractComparableState(targetRef);
-  if (!actualState) {
-    return false;
-  }
-
-  const stateAliases: Record<string, string[]> = {
-    COMPLETE: ["COMPLETE", "DONE", "PASS", "PASSED", "OK", "PUBLISHED", "INSTALLED"],
-    IN_REVIEW: ["IN_REVIEW", "REVIEW", "UNDER_REVIEW", "REVIEWING"],
-    QA_PASSED: ["QA_PASSED", "PASSED", "APPROVED", "COMPLETE", "PUBLISHED"],
-  };
-
-  return (
-    actualState === parsedState ||
-    (stateAliases[parsedState] ?? []).includes(actualState)
-  );
-}
-
-function matchesMilestoneRequirement({
-  milestoneRequirement,
-  targetType,
-  targetId,
-}: {
-  milestoneRequirement: ReadonlyData<MilestoneRequirement>;
-  targetType: string;
-  targetId: string;
-}) {
-  const targetRef = milestoneRequirement.targetRefs.find((ref) => ref.kind === targetType && ref.id === targetId);
-  if (!targetRef) {
-    return false;
-  }
-
-  if (milestoneRequirement.conditionType === "custom") {
-    return true;
-  }
-
-  return isConditionSatisfied({ targetRef, conditionType: milestoneRequirement.conditionType, conditionValue: milestoneRequirement.conditionValue });
-}
-
-function normalizeMemberSeasonMembership(
+function normalizeMemberSchedule(
   member: Member,
   fallbackSeasonId: string,
 ): Member {
@@ -569,7 +426,7 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
       ...normalizePmCadProvenance(subsystem),
     })),
     members: clonedSnapshot.members.map((member) =>
-      normalizeMemberSeasonMembership(member, fallbackSeasonId),
+      normalizeMemberSchedule(member, fallbackSeasonId),
     ),
     mechanisms: clonedSnapshot.mechanisms.map((mechanism) => ({
       ...mechanism,
@@ -980,21 +837,23 @@ export interface TaskTargetLink {
   targetId: string;
 }
 
+function taskTargetLink(task: Task, targetType: TaskTargetType, targetId: string): TaskTargetLink {
+  return {
+    id: `${task.id}:${targetType}:${targetId}`,
+    taskId: task.id,
+    taskTitle: task.title,
+    projectId: task.projectId,
+    workstreamId: task.workstreamIds[0] ?? null,
+    subsystemId: task.subsystemIds[0] ?? "",
+    targetType,
+    targetId,
+  };
+}
+
 function flattenTaskTargets(task: Task): TaskTargetLink[] {
   const links: TaskTargetLink[] = [];
-  const appendTargets = (targetType: TaskTargetType, targetIds: string[]) => {
-    for (const targetId of targetIds) {
-      links.push({
-        id: `${task.id}:${targetType}:${targetId}`,
-        taskId: task.id,
-        taskTitle: task.title,
-        projectId: task.projectId,
-        workstreamId: task.workstreamIds[0] ?? null,
-        subsystemId: task.subsystemIds[0] ?? "",
-        targetType,
-        targetId,
-      });
-    }
+  const appendTargets = (type: TaskTargetType, ids: string[]) => {
+    for (const id of ids) links.push(taskTargetLink(task, type, id));
   };
 
   appendTargets("project", [task.projectId]);
@@ -1293,13 +1152,6 @@ function collectChangedFields(previous: object, next: object) {
 
       return JSON.stringify(previousValue) !== JSON.stringify(nextValue);
     })
-    .sort((left, right) => left.localeCompare(right));
-}
-
-function collectProvidedFields(input: Record<string, unknown>) {
-  return Object.entries(input)
-    .filter(([, value]) => value !== undefined)
-    .map(([key]) => key)
     .sort((left, right) => left.localeCompare(right));
 }
 
@@ -1772,112 +1624,73 @@ export function getResponsibleGroups(): SnapshotView["responsibleGroups"] {
   return currentSnapshot.responsibleGroups;
 }
 
-function normalizeResponsibleGroupPrimaries(
-  groups: ResponsibleGroup[],
-  preferredGroupId: string,
-  preferredMemberIds: string[],
-) {
-  const membersById = new Map(currentSnapshot.members.map((member) => [member.id, member]));
-  const preferred = new Set(preferredMemberIds);
-  const primaryBySeasonAndMember = new Map<string, string>();
-  for (const member of currentSnapshot.members) {
-    if (member.role !== "student" && member.role !== "lead") continue;
-    const seasons = new Set(groups.filter((group) => group.memberIds.includes(member.id)).map((group) => group.seasonId));
-    for (const seasonId of seasons) {
-      const key = `${seasonId}\u0000${member.id}`;
-      const eligibleGroups = groups.filter((group) => !group.isArchived && group.seasonId === seasonId && group.memberIds.includes(member.id) && (member.activeSeasonIds ?? [member.seasonId]).includes(seasonId));
-      const preferredGroup = preferred.has(member.id) ? eligibleGroups.find((group) => group.id === preferredGroupId) : undefined;
-      const existingPrimary = eligibleGroups.find((group) => (group.primaryMemberIds ?? []).includes(member.id));
-      const primary = preferredGroup ?? existingPrimary ?? eligibleGroups[0];
-      if (primary) primaryBySeasonAndMember.set(key, primary.id);
-    }
-  }
-  return groups.map((group) => ({
-    ...group,
-    primaryMemberIds: group.memberIds.filter((memberId) => {
-      const member = membersById.get(memberId);
-      return (member?.role === "student" || member?.role === "lead") && primaryBySeasonAndMember.get(`${group.seasonId}\u0000${memberId}`) === group.id;
-    }),
-  }));
+function primaryTeamAudits(groups: ResponsibleGroup[], auditContext: AuditMutationContext, editedId?: string) {
+  const previous = new Map(currentSnapshot.responsibleGroups.map(group => [group.id, group.primaryMemberIds]));
+  return groups.flatMap(group => {
+    const before = previous.get(group.id);
+    if (group.id === editedId || !before || isDeepStrictEqual(before, group.primaryMemberIds)) return [];
+    return [{
+      operation: "update" as const, entityType: "responsible-group" as const,
+      entityId: group.id, entityLabel: group.name, memberIds: group.memberIds,
+      changedFields: ["primaryMemberIds"], detailsJson: getSeasonAuditDetails(group), ...auditContext,
+    }];
+  });
 }
 
-export function createResponsibleGroup(input: ResponsibleGroupInput) {
-  const previousGroups = currentSnapshot.responsibleGroups;
-  const ids = new Set(currentSnapshot.responsibleGroups.map((group) => group.id));
+export function createResponsibleGroup(input: ResponsibleGroupInput, auditContext: AuditMutationContext = {}) {
+  const ids = new Set(currentSnapshot.responsibleGroups.map(group => group.id));
   const id = uniqueId(toSlug(input.name) || "team", ids);
-  const groups = normalizeResponsibleGroupPrimaries([
-    ...currentSnapshot.responsibleGroups,
-    { ...input, workTypeIds: input.workTypeIds ?? [], projectIds: uniqueIds(input.projectIds), memberIds: uniqueIds(input.memberIds), primaryMemberIds: uniqueIds(input.primaryMemberIds), id, isArchived: input.isArchived ?? false },
-  ], id, input.primaryMemberIds);
-  const created = groups.find((group) => group.id === id)!;
-  replaceCurrentSnapshot({ ...currentSnapshot, responsibleGroups: groups });
-  for (const group of groups) {
-    const previous = previousGroups.find((candidate) => candidate.id === group.id);
-    if (previous && previous.primaryMemberIds.join("\u0000") !== group.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: group.id, entityLabel: group.name, memberIds: group.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({ operation: "create", entityType: "responsible-group", entityId: created.id, entityLabel: created.name, memberIds: created.memberIds });
+  const team: ResponsibleGroup = {
+    ...input, id, isArchived: input.isArchived ?? false, workTypeIds: uniqueIds(input.workTypeIds ?? []),
+    projectIds: uniqueIds(input.projectIds), memberIds: uniqueIds(input.memberIds), primaryMemberIds: uniqueIds(input.primaryMemberIds),
+  };
+  const groups = assignPrimaryTeams([...currentSnapshot.responsibleGroups, team], currentSnapshot.members, team);
+  const created = groups.find(group => group.id === id)!;
+  publishAuditedSnapshot({ ...currentSnapshot, responsibleGroups: groups }, ...primaryTeamAudits(groups, auditContext), {
+    operation: "create", entityType: "responsible-group", entityId: id, entityLabel: created.name,
+    memberIds: created.memberIds, detailsJson: getSeasonAuditDetails(created), ...auditContext,
+  });
   return created;
 }
 
 export function updateResponsibleGroup(groupId: string, input: Partial<ResponsibleGroupInput>, auditContext: AuditMutationContext = {}) {
-  const previousGroups = currentSnapshot.responsibleGroups;
-  const previous = previousGroups.find((group) => group.id === groupId);
+  const previous = currentSnapshot.responsibleGroups.find(group => group.id === groupId);
   if (!previous) return null;
-  const name = input.name ?? previous.name;
-  const projectIds = input.projectIds === undefined ? previous.projectIds : uniqueIds(input.projectIds);
-  const updated = { ...previous, ...input, name, workTypeIds: input.workTypeIds === undefined ? previous.workTypeIds : uniqueIds(input.workTypeIds), projectIds, memberIds: input.memberIds === undefined ? previous.memberIds : uniqueIds(input.memberIds), primaryMemberIds: input.primaryMemberIds === undefined ? previous.primaryMemberIds : uniqueIds(input.primaryMemberIds) };
-  const groups = normalizeResponsibleGroupPrimaries(currentSnapshot.responsibleGroups.map((group) => group.id === groupId ? updated : group), groupId, input.primaryMemberIds ?? []);
-  const normalizedUpdated = groups.find((group) => group.id === groupId)!;
-  replaceCurrentSnapshot({ ...currentSnapshot, responsibleGroups: groups });
-  for (const group of groups) {
-    if (group.id === groupId) continue;
-    const previousGroup = previousGroups.find((candidate) => candidate.id === group.id);
-    if (previousGroup && previousGroup.primaryMemberIds.join("\u0000") !== group.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: group.id, entityLabel: group.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: group.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: normalizedUpdated.id, entityLabel: normalizedUpdated.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: normalizedUpdated.memberIds, changedFields: collectChangedFields(previous, normalizedUpdated) });
-  return normalizedUpdated;
+  const updated = {
+    ...previous, ...input,
+    workTypeIds: uniqueIds(input.workTypeIds ?? previous.workTypeIds),
+    projectIds: uniqueIds(input.projectIds ?? previous.projectIds),
+    memberIds: uniqueIds(input.memberIds ?? previous.memberIds),
+    primaryMemberIds: uniqueIds(input.primaryMemberIds ?? previous.primaryMemberIds),
+  };
+  const groups = assignPrimaryTeams(
+    currentSnapshot.responsibleGroups.map(group => group.id === groupId ? updated : group),
+    currentSnapshot.members, { id: groupId, primaryMemberIds: input.primaryMemberIds ?? [] },
+  );
+  const item = groups.find(group => group.id === groupId)!;
+  publishAuditedSnapshot({ ...currentSnapshot, responsibleGroups: groups }, ...primaryTeamAudits(groups, auditContext, groupId), {
+    operation: "update", entityType: "responsible-group", entityId: groupId, entityLabel: item.name,
+    memberIds: item.memberIds, changedFields: collectChangedFields(previous, item),
+    detailsJson: getSeasonAuditDetails(previous, item), ...auditContext,
+  });
+  return item;
 }
 
 export function removeResponsibleGroup(groupId: string, auditContext: AuditMutationContext = {}) {
   const group = currentSnapshot.responsibleGroups.find((candidate) => candidate.id === groupId);
   if (!group) return null;
-  const previousGroups = currentSnapshot.responsibleGroups;
   const unassignedTaskCount = currentSnapshot.tasks.filter((task) => task.responsibleGroupId === groupId).length;
-  const remainingGroups = normalizeResponsibleGroupPrimaries(
+  const remainingGroups = assignPrimaryTeams(
     currentSnapshot.responsibleGroups.filter((candidate) => candidate.id !== groupId),
-    "",
-    [],
+    currentSnapshot.members,
   );
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
+  const detached = detachTargets({ "responsible-group": new Set([groupId]) });
+  publishAuditedSnapshot({
+    ...detached,
     responsibleGroups: remainingGroups,
-    tasks: currentSnapshot.tasks.map((task) => task.responsibleGroupId === groupId ? { ...task, responsibleGroupId: null } : task),
-    artifacts: withoutResponsibleGroupTarget(currentSnapshot.artifacts, groupId),
-    milestoneRequirements: currentSnapshot.milestoneRequirements?.map((item) => ({ ...item, targetRefs: withoutResponsibleGroupRef(item.targetRefs, groupId) })),
-    qaReports: withoutResponsibleGroupTarget(currentSnapshot.qaReports, groupId),
-    teamReports: withoutResponsibleGroupTarget(currentSnapshot.teamReports, groupId),
-    qaRequests: currentSnapshot.qaRequests?.map((item) => ({ ...item, targetRefs: withoutResponsibleGroupRef(item.targetRefs, groupId) })),
-    testResults: withoutResponsibleGroupTarget(currentSnapshot.testResults, groupId),
-    qaFindings: withoutResponsibleGroupTarget(currentSnapshot.qaFindings, groupId),
-    testFindings: withoutResponsibleGroupTarget(currentSnapshot.testFindings, groupId),
-    designIterations: withoutResponsibleGroupTarget(currentSnapshot.designIterations, groupId),
-    risks: currentSnapshot.risks.map((risk) => ({
-      ...risk,
-      ownerGroupId: risk.ownerGroupId === groupId ? null : risk.ownerGroupId,
-      relatedTargets: withoutResponsibleGroupRef(risk.relatedTargets, groupId),
-    })),
-  });
-  for (const remaining of remainingGroups) {
-    const previous = previousGroups.find((candidate) => candidate.id === remaining.id);
-    if (previous && previous.primaryMemberIds.join("\u0000") !== remaining.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: remaining.id, entityLabel: remaining.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: remaining.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({
+    tasks: currentSnapshot.tasks.map(task => task.responsibleGroupId === groupId ? { ...task, responsibleGroupId: null } : task),
+    risks: detached.risks.map(risk => risk.ownerGroupId === groupId ? { ...risk, ownerGroupId: null } : risk),
+  }, ...primaryTeamAudits(remainingGroups, auditContext), {
     operation: "delete",
     entityType: "responsible-group",
     entityId: group.id,
@@ -1886,17 +1699,44 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
     requestId: auditContext.requestId ?? null,
     projectIds: group.projectIds,
     memberIds: group.memberIds,
-    detailsJson: { unassignedTaskCount },
+    detailsJson: { ...getSeasonAuditDetails(group), unassignedTaskCount },
   });
   return group;
 }
 
-function withoutResponsibleGroupRef(refs: DomainReference[], groupId: string) {
-  return refs.filter((ref) => ref.kind !== "responsible-group" || ref.id !== groupId);
-}
-
-function withoutResponsibleGroupTarget<T extends { targetRefs: DomainReference[] }>(records: T[], groupId: string) {
-  return records.map((record) => ({ ...record, targetRefs: withoutResponsibleGroupRef(record.targetRefs, groupId) }));
+function detachTargets(removed: Partial<Record<DomainReference["kind"], ReadonlySet<string>>>): PlatformSnapshot {
+  const matches = (ref: DomainReference) => removed[ref.kind === "manufacturing-details" ? "task" : ref.kind]?.has(ref.id) ?? false;
+  if (currentSnapshot.risks.some(risk => risk.source.kind !== "manual" && matches(risk.source))) {
+    throw Object.assign(new Error("Retarget the linked risk source before deleting this record."), { statusCode: 409 });
+  }
+  const linked = (row: { targetRefs: DomainReference[] }) => row.targetRefs.some(matches);
+  // Team attribution may be cleared without losing the subject of a review.
+  const losesSubject = (row: { targetRefs: DomainReference[] }) =>
+    row.targetRefs.some(ref => ref.kind !== "responsible-group" && matches(ref));
+  const evidence = [currentSnapshot.testResults, currentSnapshot.qaFindings, currentSnapshot.testFindings, currentSnapshot.designIterations];
+  const reports = [currentSnapshot.qaReports, currentSnapshot.teamReports];
+  if (evidence.some(rows => rows.some(losesSubject)) ||
+      reports.some(rows => rows.some(row => row.status === "reviewed" && losesSubject(row)))) {
+    throw Object.assign(new Error("Records linked to evidence cannot be deleted."), { statusCode: 409 });
+  }
+  const keep = (ref: DomainReference) => !matches(ref);
+  function detach<T extends { targetRefs: DomainReference[] }>(rows: T[]) {
+    return rows.map(row => linked(row) ? { ...row, targetRefs: row.targetRefs.filter(keep) } : row);
+  }
+  return {
+    ...currentSnapshot,
+    artifacts: detach(currentSnapshot.artifacts),
+    milestoneRequirements: detach(currentSnapshot.milestoneRequirements ?? []),
+    qaReports: detach(currentSnapshot.qaReports),
+    teamReports: detach(currentSnapshot.teamReports),
+    qaRequests: detach(currentSnapshot.qaRequests ?? []),
+    testResults: detach(currentSnapshot.testResults),
+    qaFindings: detach(currentSnapshot.qaFindings),
+    testFindings: detach(currentSnapshot.testFindings),
+    designIterations: detach(currentSnapshot.designIterations),
+    risks: currentSnapshot.risks.map(risk => risk.relatedTargets.some(matches)
+      ? { ...risk, relatedTargets: risk.relatedTargets.filter(keep) } : risk),
+  };
 }
 
 export function getMembers(): SnapshotView["members"] {
@@ -1939,10 +1779,6 @@ export function getMilestoneRequirements(): NonNullable<SnapshotView["milestoneR
   return currentSnapshot.milestoneRequirements ?? [];
 }
 
-export function getTaskDependencies(): SnapshotView["taskDependencies"] {
-  return currentSnapshot.taskDependencies;
-}
-
 export function getQaReports(): SnapshotView["qaReports"] {
   return currentSnapshot.qaReports;
 }
@@ -1967,122 +1803,79 @@ export function getFindings(): FindingListItem[] {
   return buildFindings(currentSnapshot);
 }
 
-export function getTaskTargets() {
-  const taskTargets = currentSnapshot.tasks.flatMap((task) => flattenTaskTargets(task));
-  const taskById = new Map(currentSnapshot.tasks.map((task) => [task.id, task]));
-  const evidenceTargets = currentSnapshot.artifacts.flatMap((artifact) =>
-    artifact.targetRefs.flatMap((ref) => {
-      if (ref.kind !== "task") return [];
+function taskTargetsWithEvidence(tasks: Task[]) {
+  const links = tasks.flatMap(flattenTaskTargets);
+  const taskById = new Map(tasks.map(task => [task.id, task]));
+  for (const artifact of currentSnapshot.artifacts) {
+    for (const ref of artifact.targetRefs) {
+      if (ref.kind !== "task") continue;
       const task = taskById.get(ref.id);
-      if (!task) return [];
-      return [{
-        id: `${task.id}:artifact:${artifact.id}`,
-        taskId: task.id,
-        taskTitle: task.title,
-        projectId: task.projectId,
-        workstreamId: task.workstreamIds[0] ?? null,
-        subsystemId: task.subsystemIds[0] ?? "",
-        targetType: "artifact" as const,
-        targetId: artifact.id,
-      }];
-    }),
-  );
-  return [...taskTargets, ...evidenceTargets];
+      if (task) links.push(taskTargetLink(task, "artifact", artifact.id));
+    }
+  }
+  return links;
 }
 
-function matchTaskTargetsToMilestoneRequirements(
-  targets: ReturnType<typeof flattenTaskTargets>,
-  requirements: readonly ReadonlyData<MilestoneRequirement>[],
-) {
-  const matchedRequirementIdsByMilestone = new Map<string, Set<string>>();
+export function getTaskTargets() {
+  return taskTargetsWithEvidence(currentSnapshot.tasks);
+}
 
-  for (const target of targets) {
-    for (const requirement of requirements) {
-      if (
-        !matchesMilestoneRequirement({
-          milestoneRequirement: requirement,
-          targetType: target.targetType,
-          targetId: target.targetId,
-        })
-      ) {
-        continue;
-      }
+function milestoneMatches(tasks: Task[], onlyMilestoneId?: string) {
+  type Match = { requirementIds: Set<string>; explicit: boolean };
+  const matches = new Map<string, Map<string, Match>>();
+  function match(taskId: string, milestoneId: string) {
+    const milestones = matches.get(taskId) ?? new Map<string, Match>();
+    const result = milestones.get(milestoneId) ?? { requirementIds: new Set<string>(), explicit: false };
+    milestones.set(milestoneId, result);
+    matches.set(taskId, milestones);
+    return result;
+  }
 
-      const matchedRequirementIds =
-        matchedRequirementIdsByMilestone.get(requirement.milestoneId) ?? new Set<string>();
-      matchedRequirementIds.add(requirement.id);
-      matchedRequirementIdsByMilestone.set(requirement.milestoneId, matchedRequirementIds);
+  const byTarget = new Map<string, ReadonlyData<MilestoneRequirement>[]>();
+  for (const requirement of getMilestoneRequirements()) {
+    if (onlyMilestoneId && requirement.milestoneId !== onlyMilestoneId) continue;
+    for (const ref of requirement.targetRefs) {
+      // A custom target establishes association even when its meaning cannot certify readiness.
+      if (requirement.conditionType !== "custom" && !matchesMilestoneCondition(currentSnapshot, requirement, ref)) continue;
+      const key = `${ref.kind}:${ref.id}`;
+      const bucket = byTarget.get(key) ?? [];
+      bucket.push(requirement);
+      byTarget.set(key, bucket);
     }
   }
 
-  return matchedRequirementIdsByMilestone;
+  for (const { taskId, targetType, targetId } of taskTargetsWithEvidence(tasks)) {
+    if (targetType === "milestone" && (!onlyMilestoneId || targetId === onlyMilestoneId)) {
+      match(taskId, targetId).explicit = true;
+    }
+    for (const requirement of byTarget.get(`${targetType}:${targetId}`) ?? []) {
+      match(taskId, requirement.milestoneId).requirementIds.add(requirement.id);
+    }
+  }
+  return matches;
 }
 
 export function getMilestonesForTask(taskId: string): MilestoneMatch[] {
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === taskId);
-  if (!task) {
-    return [];
-  }
-
-  const taskTargets = flattenTaskTargets(task);
-  const matchedMilestoneIds = matchTaskTargetsToMilestoneRequirements(
-    taskTargets,
-    getMilestoneRequirements(),
-  );
-  const explicitScheduleMilestoneIds = new Set(
-    taskTargets
-      .filter((target) => target.targetType === "milestone")
-      .map((target) => target.targetId),
-  );
-
-  for (const milestoneId of explicitScheduleMilestoneIds) {
-    if (!matchedMilestoneIds.has(milestoneId)) {
-      matchedMilestoneIds.set(milestoneId, new Set<string>());
-    }
-  }
-
-  const milestoneOrder = new Map(
-    currentSnapshot.milestones.map((milestone, index) => [milestone.id, index] as const),
-  );
-
-  return Array.from(matchedMilestoneIds.entries())
-    .sort(([left], [right]) => {
-      return (milestoneOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
-        (milestoneOrder.get(right) ?? Number.MAX_SAFE_INTEGER);
-    })
-    .map(([milestoneId, requirementIds]) => ({
-      milestoneId,
-      matchedRequirementIds: Array.from(requirementIds),
-      isExplicitScheduleRef: explicitScheduleMilestoneIds.has(milestoneId),
+  const task = currentSnapshot.tasks.find(candidate => candidate.id === taskId);
+  if (!task) return [];
+  const matches = milestoneMatches([task]).get(taskId);
+  if (!matches) return [];
+  const order = new Map(currentSnapshot.milestones.map((item, index) => [item.id, index]));
+  return [...matches]
+    .sort(([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+    .map(([milestoneId, match]) => ({
+      milestoneId, matchedRequirementIds: [...match.requirementIds], isExplicitScheduleRef: match.explicit,
     }));
 }
 
 export function getTasksForMilestone(milestoneId: string): TaskMilestoneMatch[] {
-  const requirements = getMilestoneRequirements().filter(
-    (requirement) => requirement.milestoneId === milestoneId,
-  );
-
-  return currentSnapshot.tasks
-    .map((task) => {
-      const taskTargets = flattenTaskTargets(task);
-      const matchedRequirementIds =
-        matchTaskTargetsToMilestoneRequirements(taskTargets, requirements).get(milestoneId) ??
-        new Set<string>();
-      const isExplicitScheduleRef = taskTargets.some(
-        (target) => target.targetType === "milestone" && target.targetId === milestoneId,
-      );
-
-      if (matchedRequirementIds.size > 0 || isExplicitScheduleRef) {
-        return {
-          taskId: task.id,
-          matchedRequirementIds: Array.from(matchedRequirementIds),
-          isExplicitScheduleRef,
-        };
-      }
-
-      return null;
-    })
-    .filter((match): match is TaskMilestoneMatch => match !== null);
+  const matches = milestoneMatches(currentSnapshot.tasks, milestoneId);
+  return currentSnapshot.tasks.flatMap(task => {
+    const match = matches.get(task.id)?.get(milestoneId);
+    return match ? [{
+      taskId: task.id, matchedRequirementIds: [...match.requirementIds], isExplicitScheduleRef: match.explicit,
+    }] : [];
+  });
 }
 
 export function getRisks(): SnapshotView["risks"] {
@@ -3020,40 +2813,33 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: taskIdsToRemove, "part-instance": partInstanceIdsToRemove });
   assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
-  const risksToRemove = currentSnapshot.risks.filter((risk) =>
-    ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
-    (risk.mitigationTaskId !== null && taskIdsToRemove.has(risk.mitigationTaskId)) ||
-    risk.relatedTargets.some((target) => (target.kind === "mechanism" && mechanismIdsToRemove.has(target.id)) || (target.kind === "part-instance" && partInstanceIdsToRemove.has(target.id))),
-  );
-  const riskIdsToRemove = new Set(risksToRemove.map((risk) => risk.id));
-  assertRisksHaveNoCorrectiveFindingLinks(riskIdsToRemove);
-
+  const detached = detachTargets({
+    subsystem: subsystemIdsToRemove,
+    mechanism: mechanismIdsToRemove,
+    "part-instance": partInstanceIdsToRemove,
+    task: taskIdsToRemove,
+  });
   replaceCurrentSnapshot({
-    ...currentSnapshot,
+    ...detached,
     subsystems: currentSnapshot.subsystems.filter(
       (candidate) => !subsystemIdsToRemove.has(candidate.id),
     ),
     mechanisms: currentSnapshot.mechanisms.filter(
       (mechanism) => !mechanismIdsToRemove.has(mechanism.id),
     ),
-    partInstances: currentSnapshot.partInstances.filter(
-      (partInstance) => !partInstanceIdsToRemove.has(partInstance.id),
-    ),
+    partInstances: currentSnapshot.partInstances
+      .filter(part => !partInstanceIdsToRemove.has(part.id))
+      .map(part => part.intendedSubsystemId && subsystemIdsToRemove.has(part.intendedSubsystemId)
+        ? { ...part, intendedSubsystemId: null, intendedMechanismId: null }
+        : part),
     tasks: currentSnapshot.tasks.filter((task) => !taskIdsToRemove.has(task.id)),
     taskDependencies: currentSnapshot.taskDependencies.filter((dependency) => !taskIdsToRemove.has(dependency.taskId)),
     workLogs: currentSnapshot.workLogs.filter(
       (workLog) => !taskIdsToRemove.has(workLog.taskId),
     ),
-    milestones: currentSnapshot.milestones.map((milestone) => milestone),
-    qaReports: currentSnapshot.qaReports.filter(
-      (report) => !report.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
-    ),
-    qaRequests: getQaRequests().map((request) => ({ ...request, targetRefs: request.targetRefs.map((ref) => ({ ...ref })) })).filter(
-      (request) => !request.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
-    ),
-    risks: currentSnapshot.risks.filter((risk) => !riskIdsToRemove.has(risk.id)),
   });
 
   recordAuditAction({
@@ -3072,7 +2858,6 @@ export function removeSubsystem(subsystemId: string) {
 
 function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
   assertNoActiveShopAppointments(taskIds);
-
   if (currentSnapshot.fabricationReleases?.some(entry => taskIds.has(entry.taskId))) {
     throw Object.assign(new Error("Tasks with signed external fabrication releases retain their drawing and inspection history."), { statusCode: 409 });
   }
@@ -3089,12 +2874,7 @@ function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
 }
 
 function assertTasksHaveNoCorrectiveLinks(taskIds: ReadonlySet<string>) {
-  const reportIdsToRemove = new Set(currentSnapshot.qaReports
-    .filter((report) => report.targetRefs.some((ref) => ref.kind === "task" && taskIds.has(ref.id)))
-    .map((report) => report.id));
-  const reportDeletionLosesCorrectiveHistory = currentSnapshot.qaReports.some((report) => reportIdsToRemove.has(report.id) && (report.followUpTaskId != null || report.followUpRiskId != null)) ||
-    [...currentSnapshot.qaFindings, ...currentSnapshot.testFindings].some((finding) => finding.reportId != null && reportIdsToRemove.has(finding.reportId));
-  const referenced = reportDeletionLosesCorrectiveHistory ||
+  const referenced =
     currentSnapshot.qaReports.some((report) => report.followUpTaskId != null && taskIds.has(report.followUpTaskId)) ||
     [...currentSnapshot.qaFindings, ...currentSnapshot.testFindings].some((finding) => finding.correctiveTaskId != null && taskIds.has(finding.correctiveTaskId)) ||
     currentSnapshot.risks.some((risk) => risk.mitigationTaskId != null && taskIds.has(risk.mitigationTaskId));
@@ -3375,10 +3155,11 @@ export function removePartDefinition(partDefinitionId: string) {
       .filter((partInstance) => partInstance.partDefinitionId === partDefinitionId)
       .map((partInstance) => partInstance.id),
   );
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { "part-instance": removedPartInstanceIds });
   assertPartInstancesHaveNoReceiptHistory(removedPartInstanceIds);
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets({ "part-definition": new Set([partDefinitionId]), "part-instance": removedPartInstanceIds }),
     partDefinitions: currentSnapshot.partDefinitions.filter(
       (candidate) => candidate.id !== partDefinitionId,
     ),
@@ -3400,14 +3181,6 @@ export function removePartDefinition(partDefinitionId: string) {
         partInstanceIds,
       });
     }),
-    purchaseItems: currentSnapshot.purchaseItems.map((item) =>
-      item.partDefinitionId === partDefinitionId
-        ? {
-            ...item,
-            partDefinitionId: null,
-          }
-        : item,
-    ),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 
@@ -3484,7 +3257,7 @@ export function createPartInstance(input: PartInstanceInput): ReadonlyData<PartI
     photoUrl: input.photoUrl ?? "",
   };
   replaceCurrentSnapshot({ ...currentSnapshot, partInstances: [...currentSnapshot.partInstances, partInstance] });
-  const subsystemId = input.location.kind === "installed" ? input.location.subsystemId : input.intendedSubsystemId;
+  const subsystemId = partInstanceSubsystemId(input);
   recordAuditAction({ operation: "create", entityType: "part-instance", entityId: id,
     entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === input.partDefinitionId)?.name ?? input.partDefinitionId,
     projectId: getSubsystemProjectId(subsystemId), subsystemId: subsystemId ?? undefined });
@@ -3508,40 +3281,37 @@ export function updatePartInstance(
     ...normalizePmCadProvenance({ ...currentPartInstance, ...input,
       cadEditedAfterImport: markPmCadEditedAfterImport(currentPartInstance, input) }),
   };
-  if (currentPartInstance.partDefinitionId !== updatedPartInstance.partDefinitionId) {
-    assertPartInstanceDefinitionHasNoReceiptHistory(partInstanceId);
+  const definitionChanged = currentPartInstance.partDefinitionId !== updatedPartInstance.partDefinitionId;
+  if (definitionChanged) assertPartInstanceDefinitionHasNoReceiptHistory(partInstanceId);
+
+  const previousSubsystemId = partInstanceSubsystemId(currentPartInstance);
+  const subsystemId = partInstanceSubsystemId(updatedPartInstance);
+  const placementChanged = previousSubsystemId !== subsystemId ||
+    partInstanceMechanismId(currentPartInstance) !== partInstanceMechanismId(updatedPartInstance);
+  const taskIds = new Set<string>();
+  if (definitionChanged || placementChanged) {
+    for (const task of currentSnapshot.tasks) {
+      if (!task.partInstanceIds.includes(partInstanceId)) continue;
+      if (placementChanged && taskPartPlacementError(updatedPartInstance, task.subsystemIds, task.mechanismIds)) {
+        throw Object.assign(new Error("Retarget linked tasks before changing this part placement."), { statusCode: 409 });
+      }
+      if (definitionChanged) taskIds.add(task.id);
+    }
   }
   const nextSnapshot = {
     ...currentSnapshot,
     partInstances: currentSnapshot.partInstances.map((part) => part.id === partInstanceId ? updatedPartInstance : part),
   };
-  const taskIds = currentPartInstance.partDefinitionId === updatedPartInstance.partDefinitionId
-    ? new Set<string>()
-    : new Set(currentSnapshot.tasks.filter((task) => task.partInstanceIds.includes(partInstanceId)).map((task) => task.id));
-  replaceCurrentSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds));
-  const savedPartInstance = updatedPartInstance;
-  {
-    const subsystemId = savedPartInstance.location.kind === "installed" ? savedPartInstance.location.subsystemId : savedPartInstance.intendedSubsystemId;
-    recordAuditAction({
-      operation: "update",
-      entityType: "part-instance",
-      entityId: savedPartInstance.id,
-      entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === savedPartInstance.partDefinitionId)?.name ?? savedPartInstance.partDefinitionId,
-      projectIds: uniqueIds([
-        getSubsystemProjectId(currentPartInstance.intendedSubsystemId),
-        getSubsystemProjectId(subsystemId),
-      ]),
-      subsystemId: subsystemId ?? undefined,
-      changedFields: updatedPartInstance
-        ? collectChangedFields(
-            currentPartInstance,
-            updatedPartInstance,
-          )
-        : collectProvidedFields(input),
-    });
-  }
-
-  return savedPartInstance;
+  publishAuditedSnapshot(markTaskCompletionScopeChanged(nextSnapshot, taskIds), {
+    operation: "update",
+    entityType: "part-instance",
+    entityId: partInstanceId,
+    entityLabel: currentSnapshot.partDefinitions.find((part) => part.id === updatedPartInstance.partDefinitionId)?.name ?? updatedPartInstance.partDefinitionId,
+    projectIds: uniqueIds([getSubsystemProjectId(previousSubsystemId), getSubsystemProjectId(subsystemId)]),
+    subsystemId: subsystemId ?? undefined,
+    changedFields: collectChangedFields(currentPartInstance, updatedPartInstance),
+  });
+  return updatedPartInstance;
 }
 
 export function removePartInstance(partInstanceId: string) {
@@ -3551,10 +3321,12 @@ export function removePartInstance(partInstanceId: string) {
   if (!partInstance) {
     return null;
   }
-  assertPartInstancesHaveNoReceiptHistory(new Set([partInstanceId]));
+  const removed = new Set([partInstanceId]);
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { "part-instance": removed });
+  assertPartInstancesHaveNoReceiptHistory(removed);
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets({ "part-instance": removed }),
     partInstances: currentSnapshot.partInstances.filter(
       (candidate) => candidate.id !== partInstanceId,
     ),
@@ -3642,15 +3414,7 @@ export function updateMechanism(mechanismId: string, input: Partial<MechanismInp
         ]),
       });
     }),
-    partInstances: currentSnapshot.partInstances.map((partInstance) =>
-      partInstanceMechanismId(partInstance) === mechanismId
-        ? {
-            ...partInstance,
-            intendedSubsystemId: nextSubsystemId,
-            ...(partInstance.location.kind === "installed" ? { location: { ...partInstance.location, subsystemId: nextSubsystemId } } : {}),
-          }
-        : partInstance,
-    ),
+    partInstances: currentSnapshot.partInstances.map(part => applyMechanismPlacement(part, mechanismId, nextSubsystemId)),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 
@@ -3682,7 +3446,7 @@ export function removeMechanism(mechanismId: string) {
   }
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets({ mechanism: new Set([mechanismId]) }),
     mechanisms: currentSnapshot.mechanisms.filter(
       (candidate) => candidate.id !== mechanismId,
     ),
@@ -3699,15 +3463,7 @@ export function removeMechanism(mechanismId: string) {
         mechanismIds,
       });
     }),
-    partInstances: currentSnapshot.partInstances.map((partInstance) =>
-      partInstanceMechanismId(partInstance) === mechanismId
-        ? {
-            ...partInstance,
-            intendedMechanismId: null,
-            ...(partInstance.location.kind === "installed" ? { location: { ...partInstance.location, mechanismId: null } } : {}),
-          }
-        : partInstance,
-    ),
+    partInstances: currentSnapshot.partInstances.map(part => applyMechanismPlacement(part, mechanismId, null)),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 
@@ -3728,7 +3484,24 @@ function assertTaskLinks(task: ReadonlyData<Task>, allowArchivedResponsibleGroup
   if (message) throw Object.assign(new Error(message), { statusCode: 400 });
 }
 
-export function createTask(input: TaskInput, auditContext: AuditMutationContext = {}): ReadonlyData<Task> {
+type TaskSubmission = NonNullable<PlatformSnapshot["taskSubmissions"]>[number];
+
+// Compare the parsed command before resolving inferred targets, which may have changed since the first save.
+export function prepareTaskSubmission(accountId: string | null, operationId: string, fields: object) {
+  const id = createHash("sha256").update(JSON.stringify([accountId, operationId])).digest("hex");
+  const payloadHash = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  const previous = currentSnapshot.taskSubmissions?.find(row => row.id === id);
+  if (previous && previous.payloadHash !== payloadHash) {
+    throw Object.assign(new Error("This operation ID was already used for a different task payload."), { statusCode: 409 });
+  }
+  return { id, payloadHash, taskId: previous?.taskId };
+}
+
+export function createTask(
+  input: TaskInput,
+  auditContext: AuditMutationContext = {},
+  submission?: Omit<TaskSubmission, "taskId">,
+): ReadonlyData<Task> {
   if (input.status === "complete") throw Object.assign(new Error("A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence."), { statusCode: 409 });
   const nextSerialNumber =
     currentSnapshot.tasks.reduce((max, task) => {
@@ -3776,6 +3549,9 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
   const nextSnapshot = normalizeSnapshotTaskSerials({
     ...currentSnapshot,
     tasks: [...currentSnapshot.tasks, normalizedTask],
+    ...(submission && {
+      taskSubmissions: [...(currentSnapshot.taskSubmissions ?? []), { ...submission, taskId: normalizedTask.id }],
+    }),
   });
 
   const savedTask = nextSnapshot.tasks.find((task) => task.id === normalizedTask.id) ?? normalizedTask;
@@ -3796,40 +3572,29 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
   return activeSnapshotState().current.tasks.find((record) => record.id === savedTask.id)!;
 }
 
-function buildScopeRequirementsForMilestone(input: {
-  milestoneId: string;
-  projectIds: string[];
-}) {
-  const requirements: MilestoneRequirement[] = [];
-  let sortOrder = 1;
+function milestoneScope(ids: string[], previousSeasonId?: string) {
+  const projectIds = uniqueIds(ids);
+  const seasonId = projectIds.map(id => findProject(id)?.seasonId).find(Boolean)
+    ?? previousSeasonId ?? currentSnapshot.seasons[0]?.id ?? "default-season";
+  return { projectIds, seasonId };
+}
 
-  for (const projectId of uniqueIds(input.projectIds)) {
-    requirements.push({
-      id: `${input.milestoneId}:scope:project:${projectId}`,
-      milestoneId: input.milestoneId,
-      targetRefs: [{ kind: "project", id: projectId }],
-      conditionType: "custom",
-      conditionValue: "in_scope",
-      required: true,
-      sortOrder: sortOrder++,
-      notes: "",
-    });
-  }
-
-  return requirements;
+function milestoneRequirementsFor(milestone: Milestone) {
+  const prefix = `${milestone.id}:scope:project:`;
+  const existing = currentSnapshot.milestoneRequirements ?? [];
+  const retained = existing.filter(item => item.milestoneId !== milestone.id || !item.id.startsWith(prefix));
+  const scopes = milestone.projectIds.map<MilestoneRequirement>((projectId, index) => ({
+    id: prefix + projectId, milestoneId: milestone.id, targetRefs: [{ kind: "project", id: projectId }],
+    conditionType: "custom", conditionValue: "in_scope", required: true, sortOrder: index + 1, notes: "",
+  }));
+  return [...retained, ...scopes];
 }
 
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const seasonId =
-    input.projectIds
-      .map((projectId) => findProject(projectId)?.seasonId ?? null)
-      .find((candidate): candidate is string => Boolean(candidate)) ??
-    fallbackSeasonId;
   const milestone: Milestone = {
     id: randomUUID(),
-    seasonId,
+    ...milestoneScope(input.projectIds),
     title: input.title,
     type: input.type,
     date: input.date ?? null,
@@ -3838,24 +3603,15 @@ export function createMilestone(input: MilestoneInput) {
     endAt: input.endAt,
     isExternal: input.isExternal,
     description: input.description,
-    projectIds: input.projectIds,
     status: input.status ?? "planned",
     photoUrl: input.photoUrl ?? "",
   };
 
-  replaceCurrentSnapshot({
+  publishAuditedSnapshot({
     ...currentSnapshot,
     milestones: [...currentSnapshot.milestones, milestone],
-    milestoneRequirements: [
-      ...(currentSnapshot.milestoneRequirements ?? []),
-      ...buildScopeRequirementsForMilestone({
-        milestoneId: milestone.id,
-        projectIds: milestone.projectIds ?? [],
-      }),
-    ],
-  });
-
-  recordAuditAction({
+    milestoneRequirements: milestoneRequirementsFor(milestone),
+  }, {
     operation: "create",
     entityType: "milestone",
     entityId: milestone.id,
@@ -4375,228 +4131,94 @@ export function retestQaFinding(input: { findingId: string; sourceType?: "qa" | 
   };
 }
 
-export function createTaskDependency(
-  input: TaskDependencyInput,
-  auditContext: AuditMutationContext = {},
+export function applyEditedTaskDependencies(
+  taskId: string,
+  edit: { before: TaskDependencyInput[]; after: TaskDependencyInput[] },
+  audit: AuditMutationContext,
 ) {
-  const dependencyIds = new Set(currentSnapshot.taskDependencies.map((dependency) => dependency.id));
-  const dependency: TaskDependency = {
-    ...input,
-    id: uniqueId(`${input.taskId}-dependency`, dependencyIds),
-    createdAt: new Date().toISOString(),
-  };
-
-  const nextSnapshot = { ...currentSnapshot, taskDependencies: [...currentSnapshot.taskDependencies, dependency] };
-  assertCompletedTaskDependencyIsSatisfied(dependency, nextSnapshot);
-
-  replaceCurrentSnapshot(nextSnapshot);
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  recordAuditAction({
-    operation: "create",
-    entityType: "task-dependency",
-    entityId: dependency.id,
-    entityLabel: `${dependency.kind}:${dependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: dependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-  });
-
-  return dependency;
-}
-
-export function updateTaskDependency(
-  dependencyId: string,
-  input: Partial<TaskDependencyInput>,
-  auditContext: AuditMutationContext = {},
-) {
-  const originalDependency = currentSnapshot.taskDependencies.find(
-    (dependency) => dependency.id === dependencyId,
-  );
-  if (!originalDependency) {
-    return null;
-  }
-  const savedDependency = {
-    ...originalDependency,
-    ...input,
-  } as TaskDependency;
-
-  const nextSnapshot = {
+  const plan = planTaskDependencyEdit(currentSnapshot, taskId, edit);
+  if (!plan) return;
+  const task = currentSnapshot.tasks.find(row => row.id === taskId)!;
+  const removedIds = new Set(plan.removed.map(edge => edge.id));
+  const changes = plan.changes.map(({ edge, previous }) => ({
+    previous,
+    saved: { ...edge, id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? new Date().toISOString() },
+  }));
+  const changedIds = new Set(changes.map(({ saved }) => saved.id));
+  const candidate = {
     ...currentSnapshot,
-    taskDependencies: currentSnapshot.taskDependencies.map((dependency) =>
-      dependency.id === dependencyId ? savedDependency : dependency,
-    ),
+    taskDependencies: [
+      ...currentSnapshot.taskDependencies.filter(edge => !removedIds.has(edge.id) && !changedIds.has(edge.id)),
+      ...changes.map(change => change.saved),
+    ],
   };
-  assertCompletedTaskDependencyIsSatisfied(savedDependency, nextSnapshot);
-
-  replaceCurrentSnapshot(nextSnapshot);
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === savedDependency.taskId);
-  recordAuditAction({
-    operation: "update",
-    entityType: "task-dependency",
-    entityId: savedDependency.id,
-    entityLabel: `${savedDependency.kind}:${savedDependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: savedDependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-    changedFields: collectChangedFields(
-      originalDependency,
-      savedDependency,
-    ),
-  });
-
-  return savedDependency;
-}
-
-export function removeTaskDependency(
-  dependencyId: string,
-  auditContext: AuditMutationContext = {},
-) {
-  const dependency = currentSnapshot.taskDependencies.find(
-    (candidate) => candidate.id === dependencyId,
-  );
-  if (!dependency) {
-    return null;
-  }
-
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
-    taskDependencies: currentSnapshot.taskDependencies.filter(
-      (candidate) => candidate.id !== dependencyId,
-    ),
-  });
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  recordAuditAction({
-    operation: "delete",
-    entityType: "task-dependency",
-    entityId: dependency.id,
-    entityLabel: `${dependency.kind}:${dependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: dependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-  });
-
-  return dependency;
-}
-
-function assertCompletedTaskDependencyIsSatisfied(dependency: ReadonlyData<TaskDependency>, snapshot: SnapshotView) {
-  const task = snapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  if (task?.status === "complete" && getTaskWaitingOnDependencyRecords(task.id, snapshot).some((waiting) => waiting.id === dependency.id)) {
+  if (task.status === "complete" && getTaskWaitingOnDependencyRecords(taskId, candidate).some(edge => changedIds.has(edge.id))) {
     throw Object.assign(new Error("A completed task cannot receive an unresolved hard dependency."), { statusCode: 409 });
+  }
+
+  const action = (operation: AuditActionOperation, edge: TaskDependency) => ({
+    operation, entityType: "task-dependency", entityId: edge.id, entityLabel: `${edge.kind}:${edge.refId}`,
+    projectId: task.projectId, taskId, subsystemId: task.subsystemIds[0] ?? null, ...audit,
+  });
+  publishAuditedSnapshot(candidate,
+    ...plan.removed.map(edge => action("delete", edge)),
+    ...changes.map(({ previous, saved }) => previous
+      ? { ...action("update", saved), changedFields: collectChangedFields(previous, saved) }
+      : action("create", saved)),
+  );
+}
+
+function assertMilestoneRecordsRemainValid(updated: Milestone, milestones: Milestone[]) {
+  const { id } = updated;
+  const published = currentSnapshot.scoutingForms?.find(form => form.eventId === id);
+  if (published) {
+    const scope = formScope({ ...getSnapshot(), milestones }, id);
+    if (scope.teamId !== published.teamId || scope.seasonId !== published.seasonId) {
+      throw Object.assign(new Error("A published scouting form must remain in its original competition team and season."), { statusCode: 409 });
+    }
+  }
+  if (!isRobotCompetition(getSnapshot(), updated)) {
+    if (currentSnapshot.matchBriefs?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("A signed match brief must remain in its robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.allianceSelections?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.pitInterviews?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.pitAssistance?.some(row => row.eventId === id) ||
+        currentSnapshot.matchTurnarounds?.some(row => row.id === id && row.rounds.length) ||
+        currentSnapshot.scoutingSheets?.some(row => row.eventId === id && row.entries.length)) {
+      throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
+    }
+  }
+  if (!isPackingMilestone(updated.type) && currentSnapshot.packingManifests?.some(row => row.id === id && row.lines.length)) {
+    throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
   }
 }
 
 export function updateMilestone(milestoneId: string, input: Partial<MilestoneInput>) {
-  const currentMilestone = currentSnapshot.milestones.find((milestone) => milestone.id === milestoneId);
-  if (!currentMilestone) {
-    return null;
-  }
+  const previous = currentSnapshot.milestones.find(item => item.id === milestoneId);
+  if (!previous) return null;
 
-  const publishedForm = currentSnapshot.scoutingForms?.find(f => f.eventId === milestoneId);
-  if (publishedForm) {
-    const scope=formScope({...getSnapshot(),milestones:currentSnapshot.milestones.map(m=>m.id===milestoneId?{...m,...input}:m)},milestoneId);
-    if (scope.teamId!==publishedForm.teamId || scope.seasonId!==publishedForm.seasonId) throw Object.assign(new Error("A published scouting form must remain in its original competition team and season."),{statusCode:409});
-  }
-  if (currentSnapshot.matchBriefs?.some(row=>row.eventId===milestoneId) && !isRobotCompetition(getSnapshot(),{...currentMilestone,...input})) {
-    throw Object.assign(new Error("A signed match brief must remain in its robot competition."),{statusCode:409});
-  }
-  if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
-  }
-  if (currentSnapshot.pitInterviews?.some(visit => visit.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
-  }
-  if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
-    !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
-  }
-  if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
-    throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
-  }
-  assertCalendarInterval(input.startAt === undefined ? currentMilestone.startAt : input.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
-  let updatedMilestone: Milestone | null = null;
-  const desiredProjectIds = input.projectIds === undefined ? undefined : uniqueIds(input.projectIds);
-  const nextProjectIds = desiredProjectIds ?? (currentMilestone.projectIds ?? []);
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const nextSeasonId =
-    nextProjectIds
-      .map((projectId) => findProject(projectId)?.seasonId ?? null)
-      .find((candidate): candidate is string => Boolean(candidate)) ??
-    currentMilestone.seasonId ??
-    fallbackSeasonId;
-
-  updatedMilestone = {
-    ...currentMilestone,
-    ...input,
-    seasonId: nextSeasonId,
-    projectIds: nextProjectIds,
-    status: input.status ?? currentMilestone.status,
-    photoUrl: input.photoUrl === undefined ? currentMilestone.photoUrl : input.photoUrl,
+  const updated = {
+    ...previous, ...input,
+    ...milestoneScope(input.projectIds ?? previous.projectIds, previous.seasonId),
   };
+  const milestones = currentSnapshot.milestones.map(item => item.id === milestoneId ? updated : item);
+  assertMilestoneRecordsRemainValid(updated, milestones);
+  assertCalendarInterval(updated.startAt, updated.endAt);
 
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
-    milestones: currentSnapshot.milestones.map((milestone) =>
-      milestone.id === milestoneId ? updatedMilestone! : milestone,
-    ),
+  publishAuditedSnapshot({
+    ...currentSnapshot, milestones, milestoneRequirements: milestoneRequirementsFor(updated),
+  }, {
+    operation: "update", entityType: "milestone", entityId: milestoneId,
+    entityLabel: updated.title, projectIds: updated.projectIds,
+    detailsJson: getSeasonAuditDetails(previous, updated),
+    changedFields: collectChangedFields(previous, updated),
   });
-
-  if (updatedMilestone) {
-    const desiredScopeRequirementIds = new Set(
-      buildScopeRequirementsForMilestone({
-        milestoneId: updatedMilestone.id,
-        projectIds: updatedMilestone.projectIds ?? [],
-      }).map((req) => req.id),
-    );
-
-    const existing = currentSnapshot.milestoneRequirements ?? [];
-    const retained = existing.filter((req) => {
-      if (req.milestoneId !== updatedMilestone!.id) {
-        return true;
-      }
-
-      // Keep non-scope requirements untouched. Scope requirements track milestone project membership.
-      if (!req.id.startsWith(`${updatedMilestone!.id}:scope:`)) {
-        return true;
-      }
-
-      return desiredScopeRequirementIds.has(req.id);
-    });
-
-    const retainedIds = new Set(retained.map((req) => req.id));
-    const additions = buildScopeRequirementsForMilestone({
-      milestoneId: updatedMilestone.id,
-      projectIds: updatedMilestone.projectIds ?? [],
-    }).filter((req) => !retainedIds.has(req.id));
-
-    replaceCurrentSnapshot({
-      ...currentSnapshot,
-      milestoneRequirements: [...retained, ...additions],
-    });
-
-    recordAuditAction({
-      operation: "update",
-      entityType: "milestone",
-      entityId: updatedMilestone.id,
-      entityLabel: updatedMilestone.title,
-      projectIds: updatedMilestone.projectIds,
-      detailsJson: getSeasonAuditDetails(currentMilestone, updatedMilestone),
-      changedFields: collectChangedFields(
-        currentMilestone,
-        updatedMilestone,
-      ),
-    });
-  }
-
-  return updatedMilestone;
+  return updated;
 }
 
 export function readSponsorDesk(projectId: string, actorId: string) {
@@ -4791,6 +4413,7 @@ export function removeMilestone(milestoneId: string) {
     return null;
   }
 
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { milestone: new Set([milestoneId]) });
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
@@ -5422,30 +5045,16 @@ export function removeTask(taskId: string, auditContext: AuditMutationContext = 
   if (!task) {
     return null;
   }
-  assertTasksHaveNoRetainedReferences(new Set([taskId]));
-  assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
-  const riskIdsToRemove = new Set(currentSnapshot.risks
-    .filter((risk) => risk.mitigationTaskId === taskId || (
-      (risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && risk.source.id === taskId
-    ))
-    .map((risk) => risk.id));
-  assertRisksHaveNoCorrectiveFindingLinks(riskIdsToRemove);
-
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
+  const removed = new Set([taskId]);
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: removed });
+  assertTasksHaveNoRetainedReferences(removed);
+  assertTasksHaveNoCorrectiveLinks(removed);
+  replaceCurrentSnapshot(normalizeSnapshotTaskSerials({
+    ...detachTargets({ task: removed }),
     tasks: currentSnapshot.tasks.filter((candidate) => candidate.id !== taskId),
     workLogs: currentSnapshot.workLogs.filter((workLog) => workLog.taskId !== taskId),
-    qaReports: currentSnapshot.qaReports.filter((report) => !report.targetRefs.some((ref) => ref.kind === "task" && ref.id === taskId)),
-    qaRequests: getQaRequests().map((request) => ({ ...request, targetRefs: request.targetRefs.map((ref) => ({ ...ref })) })).filter(
-      (request) => !request.targetRefs.some((ref) => ref.kind === "task" && ref.id === taskId),
-    ),
-    taskDependencies: currentSnapshot.taskDependencies.filter(
-      (dependency) => dependency.taskId !== taskId,
-    ),
-    risks: currentSnapshot.risks.filter((risk) => !riskIdsToRemove.has(risk.id)).map((risk) => ({ ...risk, relatedTargets: risk.relatedTargets.filter((target) => !((target.kind === "task" || target.kind === "manufacturing-details") && target.id === taskId)) })),
-  });
-
-  replaceCurrentSnapshot(normalizeSnapshotTaskSerials(currentSnapshot));
+    taskDependencies: currentSnapshot.taskDependencies.filter(dependency => dependency.taskId !== taskId),
+  }));
 
   recordAuditAction({
     operation: "delete",
@@ -5665,32 +5274,24 @@ export function removePurchaseItem(
   return item;
 }
 
-export function createMember(input: MemberInput) {
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const seasonId = input.seasonId ?? fallbackSeasonId;
-  const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
-  const member: Member = {
-    id: randomUUID(),
-    name: input.name,
+function memberForWrite(id: string, input: MemberInput): Member {
+  const seasonId = input.seasonId ?? currentSnapshot.seasons[0]?.id ?? "default-season";
+  return normalizeMemberSchedule({
+    ...input,
+    id,
+    seasonId,
     email: (input.email ?? "").trim(),
     photoUrl: (input.photoUrl ?? "").trim(),
-    role: input.role,
     elevated: isElevatedMemberRole(input.role),
-    seasonId,
-    activeSeasonIds: activeSeasonIds.length > 0 ? activeSeasonIds : [seasonId],
-    plannedWeeklyAttendanceHours: normalizePlannedWeeklyAttendanceHours(
-      input.plannedWeeklyAttendanceHours,
-    ),
-    plannedAttendanceDays: normalizePlannedAttendanceDays(input.plannedAttendanceDays),
-    plannedAttendanceNotes: (input.plannedAttendanceNotes ?? "").trim(),
-  };
+  }, seasonId);
+}
 
-  replaceCurrentSnapshot({
+export function createMember(input: MemberInput) {
+  const member = memberForWrite(randomUUID(), input);
+  publishAuditedSnapshot({
     ...currentSnapshot,
     members: [...currentSnapshot.members, member],
-  });
-
-  recordAuditAction({
+  }, {
     operation: "create",
     entityType: "member",
     entityId: member.id,
@@ -5703,7 +5304,7 @@ export function createMember(input: MemberInput) {
   return member;
 }
 
-function assertMemberTaskPeople(memberId: string, candidate: SnapshotView, operation: "changing this person's role" | "removing this person") {
+function assertMemberTaskPeople(memberId: string, candidate: SnapshotView, operation: "changing this person's role or seasons" | "removing this person") {
   const tasksById = new Map(candidate.tasks.map((task) => [task.id, task]));
   const invalid = currentSnapshot.tasks.filter((task) => {
     if (task.ownerId !== memberId && task.mentorId !== memberId && !task.assigneeIds.includes(memberId)) return false;
@@ -5724,48 +5325,26 @@ export function updateMember(
     return null;
   }
 
-  const nextRole = input.role ?? previousMember.role;
-  const nextEmail = input.email === undefined ? previousMember.email : input.email.trim();
-  const nextPhotoUrl =
-    input.photoUrl === undefined ? previousMember.photoUrl : input.photoUrl.trim();
-  const nextSeasonId = input.seasonId ?? previousMember.seasonId;
-  const nextActiveSeasonIds = uniqueIds([
-    ...(input.activeSeasonIds ?? previousMember.activeSeasonIds ?? [previousMember.seasonId]),
-    nextSeasonId,
-  ]);
-  const nextPlannedWeeklyAttendanceHours =
-    input.plannedWeeklyAttendanceHours === undefined
-      ? normalizePlannedWeeklyAttendanceHours(previousMember.plannedWeeklyAttendanceHours)
-      : normalizePlannedWeeklyAttendanceHours(input.plannedWeeklyAttendanceHours);
-  const nextPlannedAttendanceDays =
-    input.plannedAttendanceDays === undefined
-      ? normalizePlannedAttendanceDays(previousMember.plannedAttendanceDays)
-      : normalizePlannedAttendanceDays(input.plannedAttendanceDays);
-  const nextPlannedAttendanceNotes =
-    input.plannedAttendanceNotes === undefined
-      ? previousMember.plannedAttendanceNotes ?? ""
-      : input.plannedAttendanceNotes.trim();
-  const updatedMember: Member = {
-    ...previousMember,
-    ...input,
-    role: nextRole,
-    email: nextEmail,
-    photoUrl: nextPhotoUrl,
-    seasonId: nextSeasonId,
-    activeSeasonIds:
-      nextActiveSeasonIds.length > 0 ? nextActiveSeasonIds : [nextSeasonId],
-    elevated: isElevatedMemberRole(nextRole),
-    plannedWeeklyAttendanceHours: nextPlannedWeeklyAttendanceHours,
-    plannedAttendanceDays: nextPlannedAttendanceDays,
-    plannedAttendanceNotes: nextPlannedAttendanceNotes,
-  };
+  const updatedMember = memberForWrite(memberId, { ...previousMember, ...input });
+  if (currentSnapshot.responsibleGroups.some(group =>
+    group.memberIds.includes(memberId) && !isActiveInSeason(updatedMember, group.seasonId)
+  )) {
+    throw Object.assign(new Error("Remove the member from teams in other seasons before changing their season membership."), { statusCode: 409 });
+  }
 
   const candidate = {
     ...currentSnapshot,
     members: currentSnapshot.members.map((member) => member.id === memberId ? updatedMember : member),
   };
-  if (nextRole !== previousMember.role) assertMemberTaskPeople(memberId, candidate, "changing this person's role");
-  publishAuditedSnapshot(candidate, {
+  if (updatedMember.role !== previousMember.role || input.seasonId !== undefined || input.activeSeasonIds !== undefined) {
+    assertMemberTaskPeople(memberId, candidate, "changing this person's role or seasons");
+  }
+  const teamAudits: ReturnType<typeof primaryTeamAudits> = [];
+  if (eligibleForPrimaryTeam(previousMember.role) !== eligibleForPrimaryTeam(updatedMember.role)) {
+    candidate.responsibleGroups = assignPrimaryTeams(candidate.responsibleGroups, candidate.members);
+    teamAudits.push(...primaryTeamAudits(candidate.responsibleGroups, auditContext));
+  }
+  publishAuditedSnapshot(candidate, ...teamAudits, {
     operation: "update",
     entityType: "member",
     entityId: updatedMember.id,

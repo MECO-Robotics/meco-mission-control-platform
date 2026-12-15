@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withWorkflowAuthApp, createWorkflowAuthHeaders } from "./helpers/workflowAuth";
-import { createQaReport, createQaRequest, createReportFinding, createRisk, createTaskDependency, createWorkLog, getSnapshot, resetStore, updateTask, updateTaskDependency } from "../src/data/store";
+import { createQaReport, createQaRequest, createReportFinding, createRisk, createWorkLog, getSnapshot, resetStore, updateTask } from "../src/data/store";
 
 const env = { API_RATE_LIMIT_MAX_REQUESTS: "100" };
 
@@ -85,14 +85,26 @@ test("authenticated completion rejects unresolved hard dependencies on the candi
 
     const reopenedAgain = await app.inject({ method: "PATCH", url: `/api/tasks/${task.id}`, headers: mentor, payload: { status: "in-progress" } });
     assert.equal(reopenedAgain.statusCode, 200, reopenedAgain.body);
-    const dependency = createTaskDependency({ taskId: task.id, kind: "task", refId: prerequisite.id, requiredState: "in-progress", dependencyType: "hard" });
+    const existing = initial.taskDependencies.filter(edge => edge.taskId === task.id)
+      .map(({ id, createdAt, ...fields }) => fields);
+    const dependency = { taskId: task.id, kind: "task", refId: prerequisite.id, requiredState: "in-progress", dependencyType: "hard" };
+    const blocked = [...existing, dependency];
+    const added = await app.inject({
+      method: "PATCH", url: `/api/tasks/${task.id}`, headers: mentor,
+      payload: { dependencyEdit: { before: existing, after: blocked } },
+    });
+    assert.equal(added.statusCode, 200, added.body);
     const beforeRejectedCompletion = getSnapshot();
     const rejected = await app.inject({ method: "PATCH", url: `/api/tasks/${task.id}`, headers: mentor, payload: { status: "complete" } });
     assert.equal(rejected.statusCode, 409, rejected.body);
     assert.deepEqual(getSnapshot(), beforeRejectedCompletion, "unresolved hard dependency rejection publishes no task or audit changes");
 
-    updateTaskDependency(dependency.id, { requiredState: "complete" });
-    const accepted = await app.inject({ method: "PATCH", url: `/api/tasks/${task.id}`, headers: mentor, payload: { status: "complete" } });
+    const accepted = await app.inject({
+      method: "PATCH", url: `/api/tasks/${task.id}`, headers: mentor,
+      payload: { status: "complete", dependencyEdit: {
+        before: blocked, after: [...existing, { ...dependency, requiredState: "complete" }],
+      } },
+    });
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.equal(getSnapshot().tasks.find((item) => item.id === task.id)?.status, "complete", "completion succeeds after the prerequisite condition is satisfied");
   }, { env });

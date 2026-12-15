@@ -18,7 +18,6 @@ import type {
   Season,
   Subsystem,
   Task,
-  TaskDependency,
   TestResult,
   WorkLog,
   Workstream,
@@ -133,13 +132,6 @@ export type ReportFindingInput = Pick<
   | "spawnedIterationId"
   | "spawnedRiskId"
 >;
-
-export type TaskDependencyInput = TaskDependency extends infer Dependency
-  ? Dependency extends TaskDependency
-    ? Omit<Dependency, "id" | "createdAt">
-    : never
-  : never;
-
 
 export type RiskInput = Omit<Risk, "id" | "createdAt" | "updatedAt" | "resolvedAt" | "ownerMemberId" | "mitigationDueDate"> & {
   resolvedAt?: string | null;

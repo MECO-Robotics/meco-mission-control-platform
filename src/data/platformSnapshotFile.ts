@@ -45,7 +45,7 @@ const snapshotCollectionKeys = [
   "observationReviews",
   "fabricationReleases", "revisionChanges", "shopAppointments", "eventSpares", "machineQualifications", "machinePairings", "seasons", "projects", "workTypes", "responsibleGroups", "workstreams", "vendors", "members", "subsystems", "mechanisms",
   "robotConfigurations",
-  "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "milestones",
+  "materials", "materialTransactions", "pitLoans", "physicalCounts", "artifacts", "partDefinitions", "partInstances", "tasks", "taskSubmissions", "milestones",
   "retrospectiveActions",
   "stockCuts",
   "pitAssistance",
@@ -73,7 +73,7 @@ const optionalSnapshotCollectionKeys = new Set<keyof PlatformSnapshot>([
   "matchBriefs",
   "scoutingForms",
   "outreachEvidence", "awardPackets",
-  "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions",
+  "fabricationReleases", "revisionChanges", "shopAppointments", "scoutCoverage", "scoutingSheets", "batteryPacks", "eventSpares", "machineQualifications", "machinePairings", "pitLoans", "physicalCounts", "matchTurnarounds", "packingManifests", "milestoneRequirements", "qaRequests", "actions", "workLogSubmissions", "taskSubmissions",
   "robotConfigurations",
   "observationReviews",
   "allianceSelections",
@@ -111,6 +111,9 @@ const rowSchemas: Partial<Record<keyof PlatformSnapshot, z.ZodType>> = {
   packingManifests: packingRecord,
   pitLoans: pitLoanRecord,
   stockCuts: linearStockRecord,
+  taskSubmissions: z.object({
+    id: z.string().regex(/^[a-f0-9]{64}$/), payloadHash: z.string().regex(/^[a-f0-9]{64}$/), taskId: z.string().min(1),
+  }).strict(),
   workLogSubmissions: z.object({ id: z.string().min(1), actorId: z.string().min(1), payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   machineQualifications: qualificationRecord, machinePairings: pairingRecord,
   members: z.object({

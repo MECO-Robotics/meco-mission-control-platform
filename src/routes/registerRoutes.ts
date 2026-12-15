@@ -1,3 +1,4 @@
+import { validateTeamSelection } from "../domain/responsibleGroups";
 import { registerStudentSuccessionRoutes } from "./studentSuccessionRoutes";
 import { registerSponsorRoutes } from "./sponsorRoutes";
 import { registerGrantRoutes } from "./grantRoutes";
@@ -19,7 +20,7 @@ import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
-import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
+import { pendingTaskFields } from "./helpers/taskEdit";
 import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
 import { recordBatchMovement } from "../data/store";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
@@ -55,9 +56,10 @@ import {
   createSubsystem,
   createRisk,
   createTask,
-  createTaskDependency,
+  applyEditedTaskDependencies,
   createTestResult,
   createWorkLog,
+  prepareTaskSubmission,
   replayWorkLogSubmission,
   reconstructMissingWorkLogCoverage,
   createWorkstream,
@@ -93,7 +95,6 @@ import {
   getTaskTargets,
   getMilestonesForTask,
   getTasks,
-  getTaskDependencies,
   getTasksForMilestone,
   getTestResults,
   getTutorialBaselineState,
@@ -110,7 +111,6 @@ import {
   removeRisk,
   removeSubsystem,
   removeTask,
-  removeTaskDependency,
   removeWorkLog,
   resetInteractiveTutorialSession,
   resetTutorialBaseline,
@@ -129,7 +129,6 @@ import {
   updateRisk,
   startInteractiveTutorialSession,
   updateTask,
-  updateTaskDependency,
   updateWorkLog,
   updateWorkstream,
 } from "../data/store";
@@ -139,10 +138,7 @@ import {
   evaluateTaskCompletion,
   formatTaskStatus,
 } from "../domain/workflows";
-import {
-  isTaskWaitingOnDependencies,
-  wouldCreateHardTaskDependencyCycle,
-} from "../domain/taskDependencyState";
+import { isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import {
   filterTasksForPerson,
   paginateItems,
@@ -159,6 +155,7 @@ import { reportFromQaReport } from "../data/store/reportDerivations";
 
 import {
   validateArtifactLinks,
+  validateMemberSeasons,
   validateMilestoneProjectLinks,
   validatePartDefinitionMaterialId,
   validatePartInstanceLinks,
@@ -167,7 +164,8 @@ import {
   validateRiskLinks,
   validateSubsystemPeople,
   validateTaskPeople,
-  validateTestResultLinks,
+  validateEvidenceLinks,
+  validateProjectTargetLinks,
   validateWorkLogLinks,
   wouldCreateSubsystemCycle,
 } from "./helpers/linkValidation";
@@ -179,8 +177,8 @@ import {
   bootstrapPayloadSchema,
 } from "../contracts/bootstrap";
 import { buildRosterInsights } from "./helpers/rosterInsights";
-import { parseDateValue } from "./helpers/rosterInsightsMemberMetrics";
-import { filterAuditActions, formatAuditActionsCsv } from "./helpers/auditExport";
+import { filterAuditActions } from "./helpers/auditExport";
+import { formatAuditActionsCsv } from "./helpers/auditExportCsv";
 import {
   auditExportQuerySchema,
   artifactPatchSchema,
@@ -222,8 +220,6 @@ import {
   taskPatchSchema,
   taskReassignSchema,
   taskSchema,
-  taskDependencyPatchSchema,
-  taskDependencySchema,
   testResultSchema,
   tutorialSessionResetSchema,
   workLogPatchSchema,
@@ -501,25 +497,6 @@ export async function registerRoutes(
       !task.isBlocked &&
       !isTaskWaitingOnDependencies(task, getSnapshot())
     );
-  };
-
-  const isValidTaskDependencyTarget = (
-    kind: "task" | "milestone" | "part-instance",
-    refId: string,
-  ) => {
-    if (kind === "task") {
-      return getTasks().some((task) => task.id === refId);
-    }
-
-    if (kind === "milestone") {
-      return getMilestones().some((milestone) => milestone.id === refId);
-    }
-
-    if (kind === "part-instance") {
-      return getPartInstances().some((partInstance) => partInstance.id === refId);
-    }
-
-    return false;
   };
 
   const getWorkspaceUserKey = (
@@ -1005,10 +982,9 @@ export async function registerRoutes(
       return reply.code(400).send({ message: "QA approval must use POST /api/qa-reports/submit as a reviewed transition." });
     }
 
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
     const validationError = parsed.data.reportType === "qa"
-      ? taskId ? validateQaReportLinks({ taskId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds }) : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+      ? validateQaReportLinks(parsed.data)
+      : validateProjectTargetLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
@@ -1112,10 +1088,7 @@ export async function registerRoutes(
       return reply.code(400).send({ message: "QA approval must use POST /api/qa-reports/submit as a reviewed transition." });
     }
 
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
-    const validationError = taskId
-      ? validateQaReportLinks({ taskId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+    const validationError = validateQaReportLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
@@ -1144,10 +1117,7 @@ export async function registerRoutes(
     if (new Set(parsed.data.targetRefs.filter((ref) => ref.kind === "task").map((ref) => ref.id)).size > 1) {
       return reply.code(400).send({ message: "Submit QA for one task at a time." });
     }
-    const taskId = parsed.data.targetRefs.find((ref) => ref.kind === "task")?.id;
-    const validationError = taskId
-      ? validateQaReportLinks({ taskId, projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs, participantIds: parsed.data.participantIds })
-      : validateTestResultLinks({ projectId: parsed.data.projectId, targetRefs: parsed.data.targetRefs });
+    const validationError = validateQaReportLinks(parsed.data);
     if (validationError) return reply.code(400).send({ message: validationError });
     const approvalMember = parsed.data.status === "reviewed" && isAuthEnabled() ? getWorkflowApprovalMember(request) : null;
     if (parsed.data.status === "reviewed" && isAuthEnabled() && !approvalMember) return reply.code(403).send({ message: "A roster-linked mentor or admin reviewer is required." });
@@ -1243,7 +1213,7 @@ export async function registerRoutes(
       return reply;
     }
 
-    const validationError = validateTestResultLinks(parsed.data);
+    const validationError = validateEvidenceLinks(parsed.data);
     if (validationError) {
       return reply.code(400).send({
         message: validationError,
@@ -1715,22 +1685,14 @@ export async function registerRoutes(
       return reply;
     }
 
-    const projectIds = Array.from(new Set(parsed.data.projectIds));
-    const milestoneProjectValidation = validateMilestoneProjectLinks(projectIds);
+    const milestoneProjectValidation = validateMilestoneProjectLinks(parsed.data.projectIds);
     if (milestoneProjectValidation) {
       return reply.code(400).send({
         message: milestoneProjectValidation,
       });
     }
 
-    const milestone = createMilestone({
-      ...parsed.data,
-      endAt: parsed.data.endAt ?? null,
-      description: parsed.data.description ?? "",
-      projectIds,
-      photoUrl: parsed.data.photoUrl ?? "",
-    });
-
+    const milestone = createMilestone(parsed.data);
     return reply.code(201).send({
       item: milestone,
     });
@@ -1755,37 +1717,14 @@ export async function registerRoutes(
         });
       }
 
-      const nextProjectIds =
-        parsed.data.projectIds === undefined
-          ? currentMilestone.projectIds ?? []
-          : Array.from(new Set(parsed.data.projectIds));
-      const milestoneProjectValidation = validateMilestoneProjectLinks(nextProjectIds);
+      const milestoneProjectValidation = validateMilestoneProjectLinks(parsed.data.projectIds ?? currentMilestone.projectIds);
       if (milestoneProjectValidation) {
         return reply.code(400).send({
           message: milestoneProjectValidation,
         });
       }
 
-      const milestone = updateMilestone(request.params.milestoneId, {
-        ...parsed.data,
-        endAt:
-          parsed.data.endAt === undefined
-            ? currentMilestone.endAt
-            : parsed.data.endAt,
-        description:
-          parsed.data.description === undefined
-            ? currentMilestone.description
-            : parsed.data.description,
-        projectIds: [...nextProjectIds],
-        photoUrl:
-          parsed.data.photoUrl === undefined
-            ? currentMilestone.photoUrl
-            : parsed.data.photoUrl,
-      });
-
-      return {
-        item: milestone,
-      };
+      return { item: updateMilestone(request.params.milestoneId, parsed.data) };
     },
   );
 
@@ -2125,9 +2064,19 @@ export async function registerRoutes(
       return reply;
     }
 
-    const targetIds = normalizeTaskTargets(parsed.data);
+    const { operationId, ...fields } = parsed.data;
+    const submission = operationId
+      ? prepareTaskSubmission(getSessionFromRequest(request)?.accountId ?? null, operationId, fields)
+      : undefined;
+    if (submission?.taskId) {
+      const item = buildTaskActionItem(submission.taskId);
+      if (!item) return reply.code(409).send({ message: "The task created by this operation has been deleted." });
+      return reply.code(201).send({ item });
+    }
+
+    const targetIds = normalizeTaskTargets(fields);
     const projectId = resolveProjectId({
-      projectId: parsed.data.projectId,
+      projectId: fields.projectId,
       subsystemId: targetIds.subsystemIds[0],
     });
     if (!projectId) {
@@ -2137,24 +2086,16 @@ export async function registerRoutes(
     }
 
     const taskInput = {
-      ...parsed.data,
+      ...fields,
       projectId,
       ...targetIds,
-      assigneeIds: uniqueIds(parsed.data.assigneeIds ?? []),
-      startDate: parsed.data.startDate === undefined ? parsed.data.dueDate : parsed.data.startDate,
-      requiresDocumentation: parsed.data.requiresDocumentation ?? false,
+      assigneeIds: uniqueIds(fields.assigneeIds ?? []),
+      startDate: fields.startDate === undefined ? fields.dueDate : fields.startDate,
+      requiresDocumentation: fields.requiresDocumentation ?? false,
     };
 
-    if (taskInput.status === "complete") return reply.code(409).send({ message: "A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence." });
-
-    const createdTask = createTask(taskInput);
-    return reply.code(201).send({
-      item: {
-        ...createdTask,
-        isBlocked: Boolean(createdTask.isBlocked),
-        isWaitingOnDependency: isTaskWaitingOnDependencies(createdTask, getSnapshot()),
-      },
-    });
+    const created = createTask(taskInput, buildTaskAuditContext(request), submission);
+    return reply.code(201).send({ item: buildTaskActionItem(created.id) });
   });
 
   app.post<{ Body: unknown; Params: { taskId: string } }>(
@@ -2238,6 +2179,7 @@ export async function registerRoutes(
         (assigneeId) => assigneeId !== currentTask.ownerId,
       );
       const assignmentError = validateTaskPeople({
+        projectId: currentTask.projectId,
         ownerId: null,
         assigneeIds: nextAssigneeIds,
         mentorId: currentTask.mentorId,
@@ -2300,6 +2242,7 @@ export async function registerRoutes(
         ? uniqueIds([...assigneeIdsWithoutPreviousOwner, parsed.data.ownerId])
         : assigneeIdsWithoutPreviousOwner;
       const assignmentError = validateTaskPeople({
+        projectId: currentTask.projectId,
         ownerId: parsed.data.ownerId,
         assigneeIds: nextAssigneeIds,
         mentorId: currentTask.mentorId,
@@ -2347,7 +2290,7 @@ export async function registerRoutes(
       const audit = buildTaskAuditContext(request);
       // Remove obsolete blockers before completing a task; reopen an already complete task before adding blockers.
       if (dependencyEdit && currentTask.status !== "complete") {
-        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, audit);
       }
       if (Object.keys(patch).length) {
         const targets = normalizeTaskTargets(patch, currentTask);
@@ -2355,7 +2298,7 @@ export async function registerRoutes(
         updateTask(currentTask.id, { ...patch, projectId: projectId ?? currentTask.projectId, ...targets }, audit);
       }
       if (dependencyEdit && currentTask.status === "complete") {
-        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, audit);
       }
       return { item: buildTaskActionItem(currentTask.id) };
     },
@@ -2405,169 +2348,6 @@ export async function registerRoutes(
     };
   });
 
-  app.post<{ Body: unknown }>("/api/task-dependencies", { config: { snapshotMutation: true } }, async (request, reply) => {
-    if (!requireApiSessionIfEnabled(request, reply)) {
-      return;
-    }
-    if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-      return;
-    }
-
-    const parsed = parseRouteInput(taskDependencySchema, request.body, reply, "Task dependency payload is invalid.");
-    if (!parsed) {
-      return reply;
-    }
-
-    if (!getTasks().some((task) => task.id === parsed.data.taskId)) {
-      return reply.code(400).send({
-        message: "The selected dependency task does not exist.",
-      });
-    }
-
-    if (parsed.data.kind === "task" && parsed.data.taskId === parsed.data.refId) {
-      return reply.code(400).send({
-        message: "A task cannot depend on itself.",
-      });
-    }
-
-    if (!isValidTaskDependencyTarget(parsed.data.kind, parsed.data.refId)) {
-      return reply.code(400).send({
-        message: "The selected dependency target does not exist.",
-      });
-    }
-
-    if (
-      parsed.data.kind === "task" &&
-      parsed.data.dependencyType === "hard" &&
-      wouldCreateHardTaskDependencyCycle(getTaskDependencies(), parsed.data.taskId, parsed.data.refId)
-    ) {
-      return reply.code(400).send({
-        message: "Hard task dependencies cannot create a cycle.",
-      });
-    }
-
-    const dependency = createTaskDependency(parsed.data, buildTaskAuditContext(request));
-    return reply.code(201).send({
-      item: dependency,
-    });
-  });
-
-  app.patch<{ Body: unknown; Params: { dependencyId: string } }>(
-    "/api/task-dependencies/:dependencyId",
-    { config: { snapshotMutation: true } }, async (request, reply) => {
-      if (!requireApiSessionIfEnabled(request, reply)) {
-        return;
-      }
-      if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-        return;
-      }
-
-      const parsed = parseRouteInput(
-        taskDependencyPatchSchema, request.body, reply,
-        "Task dependency update payload is invalid.",
-      );
-      if (!parsed) {
-        return reply;
-      }
-
-      const currentDependency = getTaskDependencies().find(
-        (dependency) => dependency.id === request.params.dependencyId,
-      );
-      if (!currentDependency) {
-        return reply.code(404).send({
-          message: "Task dependency not found.",
-        });
-      }
-
-      const nextTaskId = parsed.data.taskId ?? currentDependency.taskId;
-      const nextKind = parsed.data.kind ?? currentDependency.kind;
-      const nextRefId = parsed.data.refId ?? currentDependency.refId;
-      if (!getTasks().some((task) => task.id === nextTaskId)) {
-        return reply.code(400).send({
-          message: "The selected dependency task does not exist.",
-        });
-      }
-
-      if (nextKind === "task" && nextTaskId === nextRefId) {
-        return reply.code(400).send({
-          message: "A task cannot depend on itself.",
-        });
-      }
-
-      if (!isValidTaskDependencyTarget(nextKind, nextRefId)) {
-        return reply.code(400).send({
-          message: "The selected dependency target does not exist.",
-        });
-      }
-
-      const nextDependencyType = parsed.data.dependencyType ?? currentDependency.dependencyType;
-      if (
-        nextKind === "task" &&
-        nextDependencyType === "hard" &&
-        wouldCreateHardTaskDependencyCycle(
-          getTaskDependencies(),
-          nextTaskId,
-          nextRefId,
-          currentDependency.id,
-        )
-      ) {
-        return reply.code(400).send({
-          message: "Hard task dependencies cannot create a cycle.",
-        });
-      }
-
-      const mergedPayload = {
-        taskId: nextTaskId,
-        kind: nextKind,
-        refId: nextRefId,
-        dependencyType: nextDependencyType,
-        ...(nextKind === "part-instance"
-          ? { requiredCondition: parsed.data.requiredCondition ?? (currentDependency.kind === "part-instance" ? currentDependency.requiredCondition : undefined) }
-          : { requiredState: parsed.data.requiredState ?? (currentDependency.kind !== "part-instance" ? currentDependency.requiredState : undefined) }),
-      };
-      const merged = taskDependencySchema.safeParse(mergedPayload);
-      if (!merged.success) {
-        return reply.code(400).send({
-          message: "Task dependency update payload is invalid.",
-          issues: merged.error.flatten(),
-        });
-      }
-      const dependency = updateTaskDependency(
-        request.params.dependencyId,
-        merged.data,
-        buildTaskAuditContext(request),
-      );
-      return {
-        item: dependency,
-      };
-    },
-  );
-
-  app.delete<{ Params: { dependencyId: string } }>(
-    "/api/task-dependencies/:dependencyId", { config: { snapshotMutation: true } }, async (request, reply) => {
-      if (!requireApiSessionIfEnabled(request, reply)) {
-        return;
-      }
-      if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-        return;
-      }
-
-      const dependency = removeTaskDependency(
-        request.params.dependencyId,
-        buildTaskAuditContext(request),
-      );
-      if (!dependency) {
-        return reply.code(404).send({
-          message: "Task dependency not found.",
-        });
-      }
-
-      return {
-        item: dependency,
-      };
-    },
-  );
-
   app.get("/api/responsible-groups", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) return;
     const paginated = paginateItems(getResponsibleGroups(), request.query);
@@ -2579,15 +2359,10 @@ export async function registerRoutes(
     if (!requireMentorPermission(request, reply, "Only mentors can manage teams.")) return;
     const parsed = parseRouteInput(responsibleGroupSchema, request.body, reply, "Team payload is invalid.");
     if (!parsed) return reply;
-    const { seasonId, projectIds, memberIds, primaryMemberIds } = parsed.data;
-    const snapshot = getSnapshot();
-    if (!snapshot.seasons.some((season) => season.id === seasonId) || projectIds.some((id) => !snapshot.projects.some((project) => project.id === id && project.seasonId === seasonId)) || memberIds.some((id) => !snapshot.members.some((member) => member.id === id && (member.activeSeasonIds ?? [member.seasonId]).includes(seasonId)))) {
-      return reply.code(400).send({ message: "Teams must reference projects and members in the selected season." });
-    }
-    if (primaryMemberIds.some((id) => !memberIds.includes(id) || !snapshot.members.some((member) => member.id === id && (member.role === "student" || member.role === "lead")))) {
-      return reply.code(400).send({ message: "Primary team membership must be selected members who are students or student leads." });
-    }
-    return reply.code(201).send({ item: createResponsibleGroup({ ...parsed.data, isArchived: false }) });
+    const issue = validateTeamSelection(getSnapshot(), parsed.data);
+    if (issue) return reply.code(issue.status).send({ message: issue.message });
+    const item = createResponsibleGroup({ ...parsed.data, isArchived: false }, buildTaskAuditContext(request));
+    return reply.code(201).send({ item });
   });
 
   app.patch<{ Body: unknown; Params: { groupId: string } }>("/api/responsible-groups/:groupId", { config: { snapshotMutation: true } }, async (request, reply) => {
@@ -2597,17 +2372,11 @@ export async function registerRoutes(
     if (!parsed) return reply;
     const current = getResponsibleGroups().find((group) => group.id === request.params.groupId);
     if (!current) return reply.code(404).send({ message: "Team not found." });
-    const next = { ...current, ...parsed.data };
-    const snapshot = getSnapshot();
-    if (!snapshot.seasons.some((season) => season.id === next.seasonId) || next.projectIds.some((id) => !snapshot.projects.some((project) => project.id === id && project.seasonId === next.seasonId)) || next.memberIds.some((id) => !snapshot.members.some((member) => member.id === id && (member.activeSeasonIds ?? [member.seasonId]).includes(next.seasonId)))) {
-      return reply.code(400).send({ message: "Teams must reference projects and members in the selected season." });
-    }
-    if (next.primaryMemberIds.some((id) => !next.memberIds.includes(id) || !snapshot.members.some((member) => member.id === id && (member.role === "student" || member.role === "lead")))) {
-      return reply.code(400).send({ message: "Primary team membership must be selected members who are students or student leads." });
-    }
-    if (snapshot.tasks.some((task) => task.responsibleGroupId === current.id && (snapshot.projects.find((project) => project.id === task.projectId)?.seasonId !== next.seasonId || (next.projectIds.length > 0 && !next.projectIds.includes(task.projectId))))) {
-      return reply.code(409).send({ message: "Team changes cannot invalidate existing task ownership." });
-    }
+    // Only explicit primary assignments are commands. The store recomputes primaries after membership changes.
+    const issue = validateTeamSelection(getSnapshot(), {
+      ...current, ...parsed.data, primaryMemberIds: parsed.data.primaryMemberIds ?? [],
+    });
+    if (issue) return reply.code(issue.status).send({ message: issue.message });
     return { item: updateResponsibleGroup(current.id, parsed.data, buildTaskAuditContext(request)) };
   });
 
@@ -2681,24 +2450,8 @@ export async function registerRoutes(
     ) {
       return;
     }
-    if (
-      parsed.data.seasonId !== undefined &&
-      !getSeasons().some((season) => season.id === parsed.data.seasonId)
-    ) {
-      return reply.code(400).send({
-        message: "Roster payload references an unknown season.",
-      });
-    }
-    if (
-      parsed.data.activeSeasonIds !== undefined &&
-      parsed.data.activeSeasonIds.some(
-        (seasonId) => !getSeasons().some((season) => season.id === seasonId),
-      )
-    ) {
-      return reply.code(400).send({
-        message: "Roster payload references an unknown active season.",
-      });
-    }
+    const seasonError = validateMemberSeasons(parsed.data);
+    if (seasonError) return reply.code(400).send({ message: seasonError });
 
     const member = createMember(parsed.data);
     return reply.code(201).send({
@@ -2753,29 +2506,8 @@ export async function registerRoutes(
           message: "The final administrator cannot be demoted.",
         });
       }
-      if (
-        parsed.data.seasonId !== undefined &&
-        !getSeasons().some((season) => season.id === parsed.data.seasonId)
-      ) {
-        return reply.code(400).send({
-          message: "Roster update payload references an unknown season.",
-        });
-      }
-      if (
-        parsed.data.activeSeasonIds !== undefined &&
-        parsed.data.activeSeasonIds.some(
-          (seasonId) => !getSeasons().some((season) => season.id === seasonId),
-        )
-      ) {
-        return reply.code(400).send({
-          message: "Roster update payload references an unknown active season.",
-        });
-      }
-      const nextActiveSeasons = parsed.data.activeSeasonIds ?? currentMember.activeSeasonIds ?? [parsed.data.seasonId ?? currentMember.seasonId];
-      const nextSeasonId = parsed.data.seasonId ?? currentMember.seasonId;
-      if (getResponsibleGroups().some((group) => group.memberIds.includes(currentMember.id) && group.seasonId !== nextSeasonId && !nextActiveSeasons.includes(group.seasonId))) {
-        return reply.code(409).send({ message: "Remove the member from teams in other seasons before changing their season membership." });
-      }
+      const seasonError = validateMemberSeasons(parsed.data);
+      if (seasonError) return reply.code(400).send({ message: seasonError });
 
       const member = updateMember(
         request.params.memberId,
@@ -3237,31 +2969,9 @@ export async function registerRoutes(
         });
       }
 
-      const nextPartInstanceShape = {
-        location: parsed.data.location ?? currentPartInstance.location,
-        intendedSubsystemId: parsed.data.intendedSubsystemId ?? currentPartInstance.intendedSubsystemId,
-        intendedMechanismId: parsed.data.intendedMechanismId ?? currentPartInstance.intendedMechanismId,
-        partDefinitionId:
-          parsed.data.partDefinitionId === undefined
-            ? currentPartInstance.partDefinitionId
-            : parsed.data.partDefinitionId,
-      };
-
-      const validationError = validatePartInstanceLinks(nextPartInstanceShape);
-      if (validationError) {
-        return reply.code(400).send({
-          message: validationError,
-        });
-      }
-
-      const partInstance = updatePartInstance(request.params.partInstanceId, {
-        ...parsed.data,
-        partDefinitionId: nextPartInstanceShape.partDefinitionId,
-      });
-
-      return {
-        item: partInstance,
-      };
+      const validationError = validatePartInstanceLinks({ ...currentPartInstance, ...parsed.data });
+      if (validationError) return reply.code(400).send({ message: validationError });
+      return { item: updatePartInstance(request.params.partInstanceId, parsed.data) };
     },
   );
 
@@ -3293,38 +3003,7 @@ export async function registerRoutes(
 
     const selection = readBootstrapSelection(request.query);
     const snapshot = buildBootstrapResponse(getSnapshot(), selection);
-    const scopedMemberIds = new Set(snapshot.members.map((member) => member.id));
-    const season = selection.seasonId
-      ? snapshot.seasons.find((candidate) => candidate.id === selection.seasonId) ?? null
-      : null;
-    const seasonStart = season ? parseDateValue(season.startDate) : null;
-    const seasonEnd = season ? parseDateValue(season.endDate) : null;
-    const scopedAttendance = snapshot.attendanceRecords.filter((record) => {
-      if (!scopedMemberIds.has(record.memberId)) {
-        return false;
-      }
-
-      if (!seasonStart || !seasonEnd) {
-        return true;
-      }
-
-      const attendanceDate = parseDateValue(record.date);
-      if (!attendanceDate) {
-        return false;
-      }
-
-      return (
-        attendanceDate.getTime() >= seasonStart.getTime() &&
-        attendanceDate.getTime() <= seasonEnd.getTime()
-      );
-    });
-
-    return buildRosterInsights({
-      attendanceRecords: scopedAttendance,
-      members: snapshot.members,
-      projects: snapshot.projects,
-            tasks: snapshot.tasks,
-    });
+    return buildRosterInsights(snapshot);
   });
 
   app.get("/api/manufacturing/processes", async (request, reply) => {
