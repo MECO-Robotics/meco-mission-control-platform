@@ -1,3 +1,4 @@
+import { assignPrimaryTeams, eligibleForPrimaryTeam } from "../domain/responsibleGroups";
 import { applySuccession, type SuccessionCommand } from "../domain/studentSuccession";
 import { applySponsorCommand, sponsorDesk } from "../domain/sponsorAgreement";
 import { grantDesk, recordGrantCommand } from "../domain/grantApplications";
@@ -1772,87 +1773,67 @@ export function getResponsibleGroups(): SnapshotView["responsibleGroups"] {
   return currentSnapshot.responsibleGroups;
 }
 
-function normalizeResponsibleGroupPrimaries(
-  groups: ResponsibleGroup[],
-  preferredGroupId: string,
-  preferredMemberIds: string[],
-) {
-  const membersById = new Map(currentSnapshot.members.map((member) => [member.id, member]));
-  const preferred = new Set(preferredMemberIds);
-  const primaryBySeasonAndMember = new Map<string, string>();
-  for (const member of currentSnapshot.members) {
-    if (member.role !== "student" && member.role !== "lead") continue;
-    const seasons = new Set(groups.filter((group) => group.memberIds.includes(member.id)).map((group) => group.seasonId));
-    for (const seasonId of seasons) {
-      const key = `${seasonId}\u0000${member.id}`;
-      const eligibleGroups = groups.filter((group) => !group.isArchived && group.seasonId === seasonId && group.memberIds.includes(member.id) && (member.activeSeasonIds ?? [member.seasonId]).includes(seasonId));
-      const preferredGroup = preferred.has(member.id) ? eligibleGroups.find((group) => group.id === preferredGroupId) : undefined;
-      const existingPrimary = eligibleGroups.find((group) => (group.primaryMemberIds ?? []).includes(member.id));
-      const primary = preferredGroup ?? existingPrimary ?? eligibleGroups[0];
-      if (primary) primaryBySeasonAndMember.set(key, primary.id);
-    }
-  }
-  return groups.map((group) => ({
-    ...group,
-    primaryMemberIds: group.memberIds.filter((memberId) => {
-      const member = membersById.get(memberId);
-      return (member?.role === "student" || member?.role === "lead") && primaryBySeasonAndMember.get(`${group.seasonId}\u0000${memberId}`) === group.id;
-    }),
-  }));
+function primaryTeamAudits(groups: ResponsibleGroup[], auditContext: AuditMutationContext, editedId?: string) {
+  const previous = new Map(currentSnapshot.responsibleGroups.map(group => [group.id, group.primaryMemberIds]));
+  return groups.flatMap(group => {
+    const before = previous.get(group.id);
+    if (group.id === editedId || !before || isDeepStrictEqual(before, group.primaryMemberIds)) return [];
+    return [{
+      operation: "update" as const, entityType: "responsible-group" as const,
+      entityId: group.id, entityLabel: group.name, memberIds: group.memberIds,
+      changedFields: ["primaryMemberIds"], detailsJson: getSeasonAuditDetails(group), ...auditContext,
+    }];
+  });
 }
 
-export function createResponsibleGroup(input: ResponsibleGroupInput) {
-  const previousGroups = currentSnapshot.responsibleGroups;
-  const ids = new Set(currentSnapshot.responsibleGroups.map((group) => group.id));
+export function createResponsibleGroup(input: ResponsibleGroupInput, auditContext: AuditMutationContext = {}) {
+  const ids = new Set(currentSnapshot.responsibleGroups.map(group => group.id));
   const id = uniqueId(toSlug(input.name) || "team", ids);
-  const groups = normalizeResponsibleGroupPrimaries([
-    ...currentSnapshot.responsibleGroups,
-    { ...input, workTypeIds: input.workTypeIds ?? [], projectIds: uniqueIds(input.projectIds), memberIds: uniqueIds(input.memberIds), primaryMemberIds: uniqueIds(input.primaryMemberIds), id, isArchived: input.isArchived ?? false },
-  ], id, input.primaryMemberIds);
-  const created = groups.find((group) => group.id === id)!;
-  replaceCurrentSnapshot({ ...currentSnapshot, responsibleGroups: groups });
-  for (const group of groups) {
-    const previous = previousGroups.find((candidate) => candidate.id === group.id);
-    if (previous && previous.primaryMemberIds.join("\u0000") !== group.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: group.id, entityLabel: group.name, memberIds: group.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({ operation: "create", entityType: "responsible-group", entityId: created.id, entityLabel: created.name, memberIds: created.memberIds });
+  const team: ResponsibleGroup = {
+    ...input, id, isArchived: input.isArchived ?? false, workTypeIds: uniqueIds(input.workTypeIds ?? []),
+    projectIds: uniqueIds(input.projectIds), memberIds: uniqueIds(input.memberIds), primaryMemberIds: uniqueIds(input.primaryMemberIds),
+  };
+  const groups = assignPrimaryTeams([...currentSnapshot.responsibleGroups, team], currentSnapshot.members, team);
+  const created = groups.find(group => group.id === id)!;
+  publishAuditedSnapshot({ ...currentSnapshot, responsibleGroups: groups }, ...primaryTeamAudits(groups, auditContext), {
+    operation: "create", entityType: "responsible-group", entityId: id, entityLabel: created.name,
+    memberIds: created.memberIds, detailsJson: getSeasonAuditDetails(created), ...auditContext,
+  });
   return created;
 }
 
 export function updateResponsibleGroup(groupId: string, input: Partial<ResponsibleGroupInput>, auditContext: AuditMutationContext = {}) {
-  const previousGroups = currentSnapshot.responsibleGroups;
-  const previous = previousGroups.find((group) => group.id === groupId);
+  const previous = currentSnapshot.responsibleGroups.find(group => group.id === groupId);
   if (!previous) return null;
-  const name = input.name ?? previous.name;
-  const projectIds = input.projectIds === undefined ? previous.projectIds : uniqueIds(input.projectIds);
-  const updated = { ...previous, ...input, name, workTypeIds: input.workTypeIds === undefined ? previous.workTypeIds : uniqueIds(input.workTypeIds), projectIds, memberIds: input.memberIds === undefined ? previous.memberIds : uniqueIds(input.memberIds), primaryMemberIds: input.primaryMemberIds === undefined ? previous.primaryMemberIds : uniqueIds(input.primaryMemberIds) };
-  const groups = normalizeResponsibleGroupPrimaries(currentSnapshot.responsibleGroups.map((group) => group.id === groupId ? updated : group), groupId, input.primaryMemberIds ?? []);
-  const normalizedUpdated = groups.find((group) => group.id === groupId)!;
-  replaceCurrentSnapshot({ ...currentSnapshot, responsibleGroups: groups });
-  for (const group of groups) {
-    if (group.id === groupId) continue;
-    const previousGroup = previousGroups.find((candidate) => candidate.id === group.id);
-    if (previousGroup && previousGroup.primaryMemberIds.join("\u0000") !== group.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: group.id, entityLabel: group.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: group.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: normalizedUpdated.id, entityLabel: normalizedUpdated.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: normalizedUpdated.memberIds, changedFields: collectChangedFields(previous, normalizedUpdated) });
-  return normalizedUpdated;
+  const updated = {
+    ...previous, ...input,
+    workTypeIds: uniqueIds(input.workTypeIds ?? previous.workTypeIds),
+    projectIds: uniqueIds(input.projectIds ?? previous.projectIds),
+    memberIds: uniqueIds(input.memberIds ?? previous.memberIds),
+    primaryMemberIds: uniqueIds(input.primaryMemberIds ?? previous.primaryMemberIds),
+  };
+  const groups = assignPrimaryTeams(
+    currentSnapshot.responsibleGroups.map(group => group.id === groupId ? updated : group),
+    currentSnapshot.members, { id: groupId, primaryMemberIds: input.primaryMemberIds ?? [] },
+  );
+  const item = groups.find(group => group.id === groupId)!;
+  publishAuditedSnapshot({ ...currentSnapshot, responsibleGroups: groups }, ...primaryTeamAudits(groups, auditContext, groupId), {
+    operation: "update", entityType: "responsible-group", entityId: groupId, entityLabel: item.name,
+    memberIds: item.memberIds, changedFields: collectChangedFields(previous, item),
+    detailsJson: getSeasonAuditDetails(previous, item), ...auditContext,
+  });
+  return item;
 }
 
 export function removeResponsibleGroup(groupId: string, auditContext: AuditMutationContext = {}) {
   const group = currentSnapshot.responsibleGroups.find((candidate) => candidate.id === groupId);
   if (!group) return null;
-  const previousGroups = currentSnapshot.responsibleGroups;
   const unassignedTaskCount = currentSnapshot.tasks.filter((task) => task.responsibleGroupId === groupId).length;
-  const remainingGroups = normalizeResponsibleGroupPrimaries(
+  const remainingGroups = assignPrimaryTeams(
     currentSnapshot.responsibleGroups.filter((candidate) => candidate.id !== groupId),
-    "",
-    [],
+    currentSnapshot.members,
   );
-  replaceCurrentSnapshot({
+  publishAuditedSnapshot({
     ...currentSnapshot,
     responsibleGroups: remainingGroups,
     tasks: currentSnapshot.tasks.map((task) => task.responsibleGroupId === groupId ? { ...task, responsibleGroupId: null } : task),
@@ -1870,14 +1851,7 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
       ownerGroupId: risk.ownerGroupId === groupId ? null : risk.ownerGroupId,
       relatedTargets: withoutResponsibleGroupRef(risk.relatedTargets, groupId),
     })),
-  });
-  for (const remaining of remainingGroups) {
-    const previous = previousGroups.find((candidate) => candidate.id === remaining.id);
-    if (previous && previous.primaryMemberIds.join("\u0000") !== remaining.primaryMemberIds.join("\u0000")) {
-      recordAuditAction({ operation: "update", entityType: "responsible-group", entityId: remaining.id, entityLabel: remaining.name, actorMemberId: auditContext.actorMemberId ?? null, requestId: auditContext.requestId ?? null, memberIds: remaining.memberIds, changedFields: ["primaryMemberIds"] });
-    }
-  }
-  recordAuditAction({
+  }, ...primaryTeamAudits(remainingGroups, auditContext), {
     operation: "delete",
     entityType: "responsible-group",
     entityId: group.id,
@@ -1886,7 +1860,7 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
     requestId: auditContext.requestId ?? null,
     projectIds: group.projectIds,
     memberIds: group.memberIds,
-    detailsJson: { unassignedTaskCount },
+    detailsJson: { ...getSeasonAuditDetails(group), unassignedTaskCount },
   });
   return group;
 }
@@ -5765,7 +5739,12 @@ export function updateMember(
     members: currentSnapshot.members.map((member) => member.id === memberId ? updatedMember : member),
   };
   if (nextRole !== previousMember.role) assertMemberTaskPeople(memberId, candidate, "changing this person's role");
-  publishAuditedSnapshot(candidate, {
+  const teamAudits: ReturnType<typeof primaryTeamAudits> = [];
+  if (eligibleForPrimaryTeam(previousMember.role) !== eligibleForPrimaryTeam(nextRole)) {
+    candidate.responsibleGroups = assignPrimaryTeams(candidate.responsibleGroups, candidate.members);
+    teamAudits.push(...primaryTeamAudits(candidate.responsibleGroups, auditContext));
+  }
+  publishAuditedSnapshot(candidate, ...teamAudits, {
     operation: "update",
     entityType: "member",
     entityId: updatedMember.id,

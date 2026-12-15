@@ -1,3 +1,5 @@
+import { validateTeamSelection } from "../domain/responsibleGroups";
+import { isActiveInSeason } from "../domain/seasonMembership";
 import { registerStudentSuccessionRoutes } from "./studentSuccessionRoutes";
 import { registerSponsorRoutes } from "./sponsorRoutes";
 import { registerGrantRoutes } from "./grantRoutes";
@@ -2579,15 +2581,10 @@ export async function registerRoutes(
     if (!requireMentorPermission(request, reply, "Only mentors can manage teams.")) return;
     const parsed = parseRouteInput(responsibleGroupSchema, request.body, reply, "Team payload is invalid.");
     if (!parsed) return reply;
-    const { seasonId, projectIds, memberIds, primaryMemberIds } = parsed.data;
-    const snapshot = getSnapshot();
-    if (!snapshot.seasons.some((season) => season.id === seasonId) || projectIds.some((id) => !snapshot.projects.some((project) => project.id === id && project.seasonId === seasonId)) || memberIds.some((id) => !snapshot.members.some((member) => member.id === id && (member.activeSeasonIds ?? [member.seasonId]).includes(seasonId)))) {
-      return reply.code(400).send({ message: "Teams must reference projects and members in the selected season." });
-    }
-    if (primaryMemberIds.some((id) => !memberIds.includes(id) || !snapshot.members.some((member) => member.id === id && (member.role === "student" || member.role === "lead")))) {
-      return reply.code(400).send({ message: "Primary team membership must be selected members who are students or student leads." });
-    }
-    return reply.code(201).send({ item: createResponsibleGroup({ ...parsed.data, isArchived: false }) });
+    const issue = validateTeamSelection(getSnapshot(), parsed.data);
+    if (issue) return reply.code(issue.status).send({ message: issue.message });
+    const item = createResponsibleGroup({ ...parsed.data, isArchived: false }, buildTaskAuditContext(request));
+    return reply.code(201).send({ item });
   });
 
   app.patch<{ Body: unknown; Params: { groupId: string } }>("/api/responsible-groups/:groupId", { config: { snapshotMutation: true } }, async (request, reply) => {
@@ -2597,17 +2594,8 @@ export async function registerRoutes(
     if (!parsed) return reply;
     const current = getResponsibleGroups().find((group) => group.id === request.params.groupId);
     if (!current) return reply.code(404).send({ message: "Team not found." });
-    const next = { ...current, ...parsed.data };
-    const snapshot = getSnapshot();
-    if (!snapshot.seasons.some((season) => season.id === next.seasonId) || next.projectIds.some((id) => !snapshot.projects.some((project) => project.id === id && project.seasonId === next.seasonId)) || next.memberIds.some((id) => !snapshot.members.some((member) => member.id === id && (member.activeSeasonIds ?? [member.seasonId]).includes(next.seasonId)))) {
-      return reply.code(400).send({ message: "Teams must reference projects and members in the selected season." });
-    }
-    if (next.primaryMemberIds.some((id) => !next.memberIds.includes(id) || !snapshot.members.some((member) => member.id === id && (member.role === "student" || member.role === "lead")))) {
-      return reply.code(400).send({ message: "Primary team membership must be selected members who are students or student leads." });
-    }
-    if (snapshot.tasks.some((task) => task.responsibleGroupId === current.id && (snapshot.projects.find((project) => project.id === task.projectId)?.seasonId !== next.seasonId || (next.projectIds.length > 0 && !next.projectIds.includes(task.projectId))))) {
-      return reply.code(409).send({ message: "Team changes cannot invalidate existing task ownership." });
-    }
+    const issue = validateTeamSelection(getSnapshot(), { ...current, ...parsed.data });
+    if (issue) return reply.code(issue.status).send({ message: issue.message });
     return { item: updateResponsibleGroup(current.id, parsed.data, buildTaskAuditContext(request)) };
   });
 
@@ -2771,9 +2759,10 @@ export async function registerRoutes(
           message: "Roster update payload references an unknown active season.",
         });
       }
-      const nextActiveSeasons = parsed.data.activeSeasonIds ?? currentMember.activeSeasonIds ?? [parsed.data.seasonId ?? currentMember.seasonId];
-      const nextSeasonId = parsed.data.seasonId ?? currentMember.seasonId;
-      if (getResponsibleGroups().some((group) => group.memberIds.includes(currentMember.id) && group.seasonId !== nextSeasonId && !nextActiveSeasons.includes(group.seasonId))) {
+      const nextMember = { ...currentMember, ...parsed.data };
+      if (getResponsibleGroups().some(group =>
+        group.memberIds.includes(currentMember.id) && !isActiveInSeason(nextMember, group.seasonId)
+      )) {
         return reply.code(409).send({ message: "Remove the member from teams in other seasons before changing their season membership." });
       }
 
