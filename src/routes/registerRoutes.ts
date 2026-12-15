@@ -1,5 +1,4 @@
 import { validateTeamSelection } from "../domain/responsibleGroups";
-import { isActiveInSeason } from "../domain/seasonMembership";
 import { registerStudentSuccessionRoutes } from "./studentSuccessionRoutes";
 import { registerSponsorRoutes } from "./sponsorRoutes";
 import { registerGrantRoutes } from "./grantRoutes";
@@ -162,6 +161,7 @@ import { reportFromQaReport } from "../data/store/reportDerivations";
 
 import {
   validateArtifactLinks,
+  validateMemberSeasons,
   validateMilestoneProjectLinks,
   validatePartDefinitionMaterialId,
   validatePartInstanceLinks,
@@ -2641,24 +2641,8 @@ export async function registerRoutes(
     ) {
       return;
     }
-    if (
-      parsed.data.seasonId !== undefined &&
-      !getSeasons().some((season) => season.id === parsed.data.seasonId)
-    ) {
-      return reply.code(400).send({
-        message: "Roster payload references an unknown season.",
-      });
-    }
-    if (
-      parsed.data.activeSeasonIds !== undefined &&
-      parsed.data.activeSeasonIds.some(
-        (seasonId) => !getSeasons().some((season) => season.id === seasonId),
-      )
-    ) {
-      return reply.code(400).send({
-        message: "Roster payload references an unknown active season.",
-      });
-    }
+    const seasonError = validateMemberSeasons(parsed.data);
+    if (seasonError) return reply.code(400).send({ message: seasonError });
 
     const member = createMember(parsed.data);
     return reply.code(201).send({
@@ -2713,30 +2697,8 @@ export async function registerRoutes(
           message: "The final administrator cannot be demoted.",
         });
       }
-      if (
-        parsed.data.seasonId !== undefined &&
-        !getSeasons().some((season) => season.id === parsed.data.seasonId)
-      ) {
-        return reply.code(400).send({
-          message: "Roster update payload references an unknown season.",
-        });
-      }
-      if (
-        parsed.data.activeSeasonIds !== undefined &&
-        parsed.data.activeSeasonIds.some(
-          (seasonId) => !getSeasons().some((season) => season.id === seasonId),
-        )
-      ) {
-        return reply.code(400).send({
-          message: "Roster update payload references an unknown active season.",
-        });
-      }
-      const nextMember = { ...currentMember, ...parsed.data };
-      if (getResponsibleGroups().some(group =>
-        group.memberIds.includes(currentMember.id) && !isActiveInSeason(nextMember, group.seasonId)
-      )) {
-        return reply.code(409).send({ message: "Remove the member from teams in other seasons before changing their season membership." });
-      }
+      const seasonError = validateMemberSeasons(parsed.data);
+      if (seasonError) return reply.code(400).send({ message: seasonError });
 
       const member = updateMember(
         request.params.memberId,

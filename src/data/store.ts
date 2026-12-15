@@ -170,7 +170,7 @@ const REDACTED_AUDIT_VALUE = "[redacted]";
 const SENSITIVE_AUDIT_FIELD_PATTERN =
   /(password|passcode|secret|token|credential|authorization|authHeader|cookie|session|privateKey|apiKey)/i;
 
-function normalizeMemberSeasonMembership(
+function normalizeMemberSchedule(
   member: Member,
   fallbackSeasonId: string,
 ): Member {
@@ -427,7 +427,7 @@ function canonicalizeSnapshot(snapshot: SnapshotView): PlatformSnapshot {
       ...normalizePmCadProvenance(subsystem),
     })),
     members: clonedSnapshot.members.map((member) =>
-      normalizeMemberSeasonMembership(member, fallbackSeasonId),
+      normalizeMemberSchedule(member, fallbackSeasonId),
     ),
     mechanisms: clonedSnapshot.mechanisms.map((mechanism) => ({
       ...mechanism,
@@ -5403,32 +5403,24 @@ export function removePurchaseItem(
   return item;
 }
 
-export function createMember(input: MemberInput) {
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const seasonId = input.seasonId ?? fallbackSeasonId;
-  const activeSeasonIds = uniqueIds([...(input.activeSeasonIds ?? []), seasonId]);
-  const member: Member = {
-    id: randomUUID(),
-    name: input.name,
+function memberForWrite(id: string, input: MemberInput): Member {
+  const seasonId = input.seasonId ?? currentSnapshot.seasons[0]?.id ?? "default-season";
+  return normalizeMemberSchedule({
+    ...input,
+    id,
+    seasonId,
     email: (input.email ?? "").trim(),
     photoUrl: (input.photoUrl ?? "").trim(),
-    role: input.role,
     elevated: isElevatedMemberRole(input.role),
-    seasonId,
-    activeSeasonIds: activeSeasonIds.length > 0 ? activeSeasonIds : [seasonId],
-    plannedWeeklyAttendanceHours: normalizePlannedWeeklyAttendanceHours(
-      input.plannedWeeklyAttendanceHours,
-    ),
-    plannedAttendanceDays: normalizePlannedAttendanceDays(input.plannedAttendanceDays),
-    plannedAttendanceNotes: (input.plannedAttendanceNotes ?? "").trim(),
-  };
+  }, seasonId);
+}
 
-  replaceCurrentSnapshot({
+export function createMember(input: MemberInput) {
+  const member = memberForWrite(randomUUID(), input);
+  publishAuditedSnapshot({
     ...currentSnapshot,
     members: [...currentSnapshot.members, member],
-  });
-
-  recordAuditAction({
+  }, {
     operation: "create",
     entityType: "member",
     entityId: member.id,
@@ -5462,49 +5454,20 @@ export function updateMember(
     return null;
   }
 
-  const nextRole = input.role ?? previousMember.role;
-  const nextEmail = input.email === undefined ? previousMember.email : input.email.trim();
-  const nextPhotoUrl =
-    input.photoUrl === undefined ? previousMember.photoUrl : input.photoUrl.trim();
-  const nextSeasonId = input.seasonId ?? previousMember.seasonId;
-  const nextActiveSeasonIds = uniqueIds([
-    ...(input.activeSeasonIds ?? previousMember.activeSeasonIds ?? [previousMember.seasonId]),
-    nextSeasonId,
-  ]);
-  const nextPlannedWeeklyAttendanceHours =
-    input.plannedWeeklyAttendanceHours === undefined
-      ? normalizePlannedWeeklyAttendanceHours(previousMember.plannedWeeklyAttendanceHours)
-      : normalizePlannedWeeklyAttendanceHours(input.plannedWeeklyAttendanceHours);
-  const nextPlannedAttendanceDays =
-    input.plannedAttendanceDays === undefined
-      ? normalizePlannedAttendanceDays(previousMember.plannedAttendanceDays)
-      : normalizePlannedAttendanceDays(input.plannedAttendanceDays);
-  const nextPlannedAttendanceNotes =
-    input.plannedAttendanceNotes === undefined
-      ? previousMember.plannedAttendanceNotes ?? ""
-      : input.plannedAttendanceNotes.trim();
-  const updatedMember: Member = {
-    ...previousMember,
-    ...input,
-    role: nextRole,
-    email: nextEmail,
-    photoUrl: nextPhotoUrl,
-    seasonId: nextSeasonId,
-    activeSeasonIds:
-      nextActiveSeasonIds.length > 0 ? nextActiveSeasonIds : [nextSeasonId],
-    elevated: isElevatedMemberRole(nextRole),
-    plannedWeeklyAttendanceHours: nextPlannedWeeklyAttendanceHours,
-    plannedAttendanceDays: nextPlannedAttendanceDays,
-    plannedAttendanceNotes: nextPlannedAttendanceNotes,
-  };
+  const updatedMember = memberForWrite(memberId, { ...previousMember, ...input });
+  if (currentSnapshot.responsibleGroups.some(group =>
+    group.memberIds.includes(memberId) && !isActiveInSeason(updatedMember, group.seasonId)
+  )) {
+    throw Object.assign(new Error("Remove the member from teams in other seasons before changing their season membership."), { statusCode: 409 });
+  }
 
   const candidate = {
     ...currentSnapshot,
     members: currentSnapshot.members.map((member) => member.id === memberId ? updatedMember : member),
   };
-  if (nextRole !== previousMember.role) assertMemberTaskPeople(memberId, candidate, "changing this person's role");
+  if (updatedMember.role !== previousMember.role) assertMemberTaskPeople(memberId, candidate, "changing this person's role");
   const teamAudits: ReturnType<typeof primaryTeamAudits> = [];
-  if (eligibleForPrimaryTeam(previousMember.role) !== eligibleForPrimaryTeam(nextRole)) {
+  if (eligibleForPrimaryTeam(previousMember.role) !== eligibleForPrimaryTeam(updatedMember.role)) {
     candidate.responsibleGroups = assignPrimaryTeams(candidate.responsibleGroups, candidate.members);
     teamAudits.push(...primaryTeamAudits(candidate.responsibleGroups, auditContext));
   }

@@ -328,6 +328,13 @@ export function wouldCreateSubsystemCycle(
   return false;
 }
 
+export function validateMemberSeasons(input: { seasonId?: string; activeSeasonIds?: readonly string[] }) {
+  const known = new Set(getSnapshot().seasons.map(season => season.id));
+  if (input.seasonId && !known.has(input.seasonId)) return "Roster payload references an unknown season.";
+  if (input.activeSeasonIds?.some(id => !known.has(id))) return "Roster payload references an unknown active season.";
+  return null;
+}
+
 export function validateMilestoneProjectLinks(projectIds: readonly string[]) {
   const unknownProjectId = projectIds.find((projectId) => !findProject(projectId));
 

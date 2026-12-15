@@ -111,6 +111,18 @@ test("leads cannot elevate roster roles while admins can perform legitimate role
       const roleChangeMember = getSnapshot().members.find((member) => member.email === "role-change-student@mecorobotics.org");
       assert.ok(roleChangeMember);
       const headers = { authorization: `Bearer ${adminToken}` };
+      const invalidSeason = await app.inject({
+        method: "POST", url: "/api/members", headers,
+        payload: { name: "Unknown Season", role: "student", seasonId: "unknown-season" },
+      });
+      assert.equal(invalidSeason.statusCode, 400, invalidSeason.body);
+      resetLimits();
+      const invalidActive = await app.inject({
+        method: "PATCH", url: `/api/members/${roleChangeMember.id}`, headers,
+        payload: { activeSeasonIds: ["unknown-season"] },
+      });
+      assert.equal(invalidActive.statusCode, 400, invalidActive.body);
+      resetLimits();
       const team = await app.inject({
         method: "POST", url: "/api/responsible-groups", headers,
         payload: {
