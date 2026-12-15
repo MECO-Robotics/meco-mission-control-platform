@@ -7,12 +7,8 @@ on:
     paths:
       - ".github/workflows/deploy-vps.yml"
       - ".github/scripts/require-main-ci.sh"
-      - "src/**"
-      - "prisma/**"
-      - "package.json"
-      - "package-lock.json"
-      - "tsconfig.json"
-      - "prisma.config.ts"
+      - "backend/**"
+      - "contracts/platform/**"
       - "Dockerfile"
       - "docker-compose.prod.yml"
       - ".dockerignore"
@@ -24,7 +20,7 @@ permissions:
 
 concurrency:
   group: vps-server-production
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   REMOTE_PATH: /opt/pm-server
@@ -137,8 +133,7 @@ jobs:
             backup_file="$backup_root/pm-server-files-${timestamp}.tgz"
             tar \
               --exclude='.git' \
-              --exclude='node_modules' \
-              --exclude='dist' \
+              --exclude='target' \
               --exclude='.env*' \
               --exclude='pm-server/.env*' \
               -czf "$backup_file" -C /opt pm-server
@@ -154,47 +149,10 @@ jobs:
           fi
 
           if [ -f /opt/pm-server/.env.production ] && [ -f /opt/pm-server/docker-compose.prod.yml ]; then
-            if docker compose --env-file /opt/pm-server/.env.production -f /opt/pm-server/docker-compose.prod.yml ps --status running --services app 2>/dev/null | grep -qx 'app'; then
-              snapshot_backup="$backup_root/pm-server-app-data-${timestamp}.tgz"
-              app_exec=(docker compose --env-file /opt/pm-server/.env.production -f /opt/pm-server/docker-compose.prod.yml exec -T app)
-              data_state=$("${app_exec[@]}" sh -ec '
-                cd /app
-                if [ -d data ]; then echo present
-                elif [ ! -e data ] && [ ! -L data ]; then echo absent
-                else exit 1
-                fi')
-              case "$data_state" in
-                present) archive=("${app_exec[@]}" tar -czf - -C /app data) ;;
-                absent) archive=(tar -czf - --files-from /dev/null) ;;
-                *) echo "Unexpected application data state; aborting deployment." >&2; exit 1 ;;
-              esac
-              if ! "${archive[@]}" > "$snapshot_backup"; then
-                rm -f "$snapshot_backup"
-                echo "Application data backup failed; aborting deployment." >&2
-                exit 1
-              fi
-              chmod 600 "$snapshot_backup"
-              echo "Created application data backup (empty when legacy /app/data is absent): $snapshot_backup"
-            else
-              echo "Existing app service is not running; aborting deployment." >&2
-              exit 1
-            fi
-
-            if docker compose --env-file /opt/pm-server/.env.production -f /opt/pm-server/docker-compose.prod.yml ps --status running --services postgres 2>/dev/null | grep -qx 'postgres'; then
-              if docker compose --env-file /opt/pm-server/.env.production -f /opt/pm-server/docker-compose.prod.yml exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup_root/pm-server-db-${timestamp}.sql"; then
-                chmod 600 "$backup_root/pm-server-db-${timestamp}.sql"
-                echo "Created database backup: $backup_root/pm-server-db-${timestamp}.sql"
-              else
-                rm -f "$backup_root/pm-server-db-${timestamp}.sql"
-                echo "Database backup failed; aborting deployment." >&2
-                exit 1
-              fi
-            else
-              echo "Existing Postgres service is not running; aborting deployment." >&2
-              exit 1
-            fi
+            cd /opt/pm-server
+            bash deploy/workspace.sh backup "$backup_root/pm-server-workspace-${timestamp}.tgz"
           else
-            echo "No existing env/compose deployment files found; skipping database backup."
+            echo "No existing deployment to back up."
           fi
 
           ls -1t "$backup_root" 2>/dev/null | tail -n +21 | while read -r file; do
@@ -214,8 +172,7 @@ jobs:
           set -euo pipefail
           rsync -az --delete \
             --exclude '.git' \
-            --exclude 'node_modules' \
-            --exclude 'dist' \
+            --exclude 'target' \
             --exclude '.env*' \
             ./ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_PATH}/"
 
@@ -257,96 +214,18 @@ jobs:
           } > .env.production.partial
           scp .env.production.partial "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_PATH}/.env.production.partial"
 
-      - name: Merge production env file on VPS
-        shell: bash
-        run: |
-          ssh "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" <<'EOF'
-          set -euo pipefail
-          cd /opt/pm-server
-          python3 - <<'PY'
-          from pathlib import Path
-
-          existing_path = Path('.env.production')
-          incoming_path = Path('.env.production.partial')
-
-          def parse_env(text: str):
-              values = {}
-              for raw_line in text.splitlines():
-                  line = raw_line.strip()
-                  if not line or line.startswith('#') or '=' not in line:
-                      continue
-                  key, value = line.split('=', 1)
-                  values[key] = value
-              return values
-
-          existing = parse_env(existing_path.read_text() if existing_path.exists() else '')
-          incoming = parse_env(incoming_path.read_text() if incoming_path.exists() else '')
-          merged = {**existing, **incoming}
-
-          ordered_keys = [
-              'NODE_ENV',
-              'PORT',
-              'PUBLIC_PORT',
-              'POSTGRES_DB',
-              'POSTGRES_USER',
-              'POSTGRES_PASSWORD',
-              'DATABASE_URL',
-              'CORS_ORIGIN',
-              'GOOGLE_ALLOWED_HOSTED_DOMAIN',
-              'GOOGLE_CLIENT_ID',
-              'RESEND_API_KEY',
-              'AUTH_EMAIL_SMTP_HOST',
-              'AUTH_EMAIL_SMTP_PORT',
-              'AUTH_EMAIL_SMTP_USER',
-              'AUTH_EMAIL_SMTP_PASS',
-              'AUTH_EMAIL_FROM',
-              'AUTH_EMAIL_CODE_TTL_MINUTES',
-              'AUTH_EMAIL_CODE_LENGTH',
-              'AUTH_EMAIL_CODE_RESEND_COOLDOWN_SECONDS',
-              'AUTH_EMAIL_MAX_VERIFY_ATTEMPTS',
-          ]
-
-          lines = []
-          seen = set()
-          for key in ordered_keys:
-              if key in merged:
-                  lines.append(f'{key}={merged[key]}')
-                  seen.add(key)
-
-          for key, value in merged.items():
-              if key not in seen:
-                  lines.append(f'{key}={value}')
-
-          existing_path.write_text('\n'.join(lines) + '\n')
-          existing_path.chmod(0o600)
-          incoming_path.chmod(0o600)
-          incoming_path.unlink(missing_ok=True)
-          PY
-          EOF
-
       - name: Deploy containers on VPS
         shell: bash
         run: |
           ssh "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" <<'EOF'
           set -euo pipefail
           cd /opt/pm-server
-          docker --version
-          docker compose version
-          docker compose --env-file .env.production -f docker-compose.prod.yml up -d postgres
-          docker compose --env-file .env.production -f docker-compose.prod.yml build app
-          docker compose --env-file .env.production -f docker-compose.prod.yml run --rm app npm run prisma:deploy
-          docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build --remove-orphans
-          docker image prune -f
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8080/health > /dev/null; then
-              echo "Health check passed."
-              exit 0
-            fi
-            echo "Waiting for app health check (${attempt}/30)..."
-            sleep 5
-          done
-          echo "Application never became healthy."
-          docker compose --env-file .env.production -f docker-compose.prod.yml logs app --tail=200 || true
-          docker compose --env-file .env.production -f docker-compose.prod.yml ps
-          exit 1
+          chmod 600 .env.production.partial
+          mv .env.production.partial .env.production
+          compose=(docker compose --env-file .env.production -f docker-compose.prod.yml)
+          if ! "${compose[@]}" up --build --wait --wait-timeout 120 --remove-orphans; then
+            "${compose[@]}" logs --tail=100 app
+            "${compose[@]}" ps
+            exit 1
+          fi
           EOF

@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "kind": {
+          "type": "string",
+          "const": "align"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "videoRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "logRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "syncEvent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "videoAnchorMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "logAnchorMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        }
+      },
+      "required": [
+        "operationId",
+        "kind",
+        "label",
+        "videoRef",
+        "logRef",
+        "syncEvent",
+        "videoAnchorMs",
+        "logAnchorMs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "previousId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "kind": {
+          "type": "string",
+          "const": "mark"
+        },
+        "videoMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "logMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "videoObservation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "logEvent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        }
+      },
+      "required": [
+        "operationId",
+        "reviewId",
+        "previousId",
+        "kind",
+        "videoMs",
+        "logMs",
+        "videoObservation",
+        "logEvent"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "previousId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "kind": {
+          "type": "string",
+          "const": "decision"
+        },
+        "markerIds": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          }
+        },
+        "change": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "criterion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        }
+      },
+      "required": [
+        "operationId",
+        "reviewId",
+        "previousId",
+        "kind",
+        "markerIds",
+        "change",
+        "criterion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "previousId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "kind": {
+          "type": "string",
+          "const": "check"
+        },
+        "trialReportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "trialIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 199
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "supported",
+            "not-supported",
+            "inconclusive"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        }
+      },
+      "required": [
+        "operationId",
+        "reviewId",
+        "previousId",
+        "kind",
+        "trialReportId",
+        "trialIndex",
+        "outcome",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

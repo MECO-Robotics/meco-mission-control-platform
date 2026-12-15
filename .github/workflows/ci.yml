@@ -24,9 +24,6 @@ concurrency:
   group: meco-mission-control-platform-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/meco_platform?schema=public
-
 jobs:
   branch-model:
     name: branch-model
@@ -78,73 +75,47 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run verification suite
+      - name: Verify Rust backend
+        working-directory: backend
         env:
-          PLATFORM_BOOTSTRAP_CONTRACT_BRANCH: development
-        run: npm run verify
+          CARGO_TARGET_DIR: ${{ runner.temp }}/mission-control-api
+        run: |
+          cargo fmt --check
+          cargo test --locked
 
-      - name: Validate Prisma schema
-        run: npx prisma validate
-
-      - name: Render production compose config
+      - name: Build the locked release and exercise production backup and recovery
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p snapshot
           cp .env.production.example .env.production
-          docker compose --env-file .env.production.example -f docker-compose.prod.yml config > snapshot/docker-compose.rendered.yml
+          compose=(docker compose --env-file .env.production -f docker-compose.prod.yml)
+          "${compose[@]}" config > snapshot/docker-compose.rendered.yml
+          trap '"${compose[@]}" logs --tail=100 app' ERR
+          "${compose[@]}" up --build --wait --wait-timeout 90
+          "${compose[@]}" exec -T app sh -ec 'echo restored > /app/data/probe'
+          deploy/workspace.sh backup "$RUNNER_TEMP/workspace.tgz"
+          "${compose[@]}" down --volumes
+          deploy/workspace.sh restore "$RUNNER_TEMP/workspace.tgz"
+          "${compose[@]}" up --no-build --wait --wait-timeout 90
+          "${compose[@]}" exec -T app grep -qx restored /app/data/probe
+          curl --fail --silent http://127.0.0.1:8080/health | jq -e '.status == "ok"'
+          "${compose[@]}" down --volumes
 
-      - name: Verify the production app reaches its health check
+      - name: Bundle sanitized production build inputs
         shell: bash
         run: |
           set -euo pipefail
-          compose=(docker compose --env-file .env.production.example -f docker-compose.prod.yml)
-          if ! "${compose[@]}" up --build --wait --wait-timeout 90; then
-            "${compose[@]}" logs app
-            exit 1
-          fi
-
-      - name: Build sanitized production-like snapshot
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const fs = require('node:fs');
-
-          const payload = {
-            repository: process.env.GITHUB_REPOSITORY,
-            commit: process.env.GITHUB_SHA,
-            ref: process.env.GITHUB_REF,
-            generatedAtUtc: new Date().toISOString(),
-            validations: [
-              'npm run verify',
-              'npx prisma validate',
-              'docker compose --env-file .env.production.example -f docker-compose.prod.yml config',
-              'production app and PostgreSQL health checks',
-            ],
-            artifacts: [
-              'dist/**',
-              'docker-compose.prod.yml',
-              'Dockerfile',
-              '.env.production.example',
-              'prisma/**',
-              'deploy/**',
-            ],
-            deployTarget: 'production-vps',
-          };
-
-          fs.writeFileSync('snapshot/manifest.json', `${JSON.stringify(payload, null, 2)}\n`);
-          NODE
-          tar -czf snapshot/server-production-snapshot.tgz dist docker-compose.prod.yml Dockerfile .env.production.example prisma deploy package.json package-lock.json snapshot/manifest.json snapshot/docker-compose.rendered.yml
+          jq -n '{
+            repository: env.GITHUB_REPOSITORY, commit: env.GITHUB_SHA, ref: env.GITHUB_REF,
+            generatedAtUtc: (now | todateiso8601), deployTarget: "production-vps",
+            validations: ["cargo fmt --check", "cargo test --locked", "cargo build --release --locked",
+              "production Compose health, backup and restore"]
+          }' > snapshot/manifest.json
+          git archive --format=tar HEAD backend contracts/platform Dockerfile .dockerignore \
+            docker-compose.prod.yml .env.production.example deploy > snapshot/inputs.tar
+          tar -rf snapshot/inputs.tar snapshot/manifest.json snapshot/docker-compose.rendered.yml
+          gzip -c snapshot/inputs.tar > snapshot/server-production-snapshot.tgz
 
       - name: Upload sanitized snapshot artifact
         id: snapshot
@@ -274,32 +245,11 @@ jobs:
           SNAPSHOT_VALIDATE_RESULT: ${{ needs.snapshot-validate.result }}
           CROSS_REPO_PRODUCTION_GATE_RESULT: ${{ needs.cross-repo-production-gate.result }}
         run: |
-          node <<'NODE'
-          const eventName = process.env.EVENT_NAME;
-          const baseRef = process.env.BASE_REF;
-
-          if (eventName !== 'pull_request') {
-            console.log(`merge-requirements is enforced for pull_request events; current event is ${eventName}.`);
-            process.exit(0);
-          }
-
-          const requiredChecks = [
-            ['branch-model', process.env.BRANCH_MODEL_RESULT],
-            ['ci-validate', process.env.CI_VALIDATE_RESULT],
-            ['snapshot-validate', process.env.SNAPSHOT_VALIDATE_RESULT],
-          ];
-
-          if (baseRef === 'main') {
-            requiredChecks.push(['cross-repo-production-gate', process.env.CROSS_REPO_PRODUCTION_GATE_RESULT]);
-          }
-
-          const failures = requiredChecks.filter(([, result]) => result !== 'success');
-
-          if (failures.length > 0) {
-            const summary = failures.map(([name, result]) => `${name}=${result}`).join(', ');
-            throw new Error(`Required merge checks did not pass: ${summary}`);
-          }
-
-          const enforced = requiredChecks.map(([name]) => name).join(', ');
-          console.log(`Required merge checks passed for ${baseRef}: ${enforced}`);
-          NODE
+          set -euo pipefail
+          [[ "$EVENT_NAME" == pull_request ]] || exit 0
+          for result in BRANCH_MODEL_RESULT CI_VALIDATE_RESULT SNAPSHOT_VALIDATE_RESULT; do
+            [[ "${!result}" == success ]] || { echo "$result=${!result}" >&2; exit 1; }
+          done
+          if [[ "$BASE_REF" == main ]]; then
+            [[ "$CROSS_REPO_PRODUCTION_GATE_RESULT" == success ]]
+          fi
