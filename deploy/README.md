@@ -4,6 +4,15 @@ Run commands from the deployment root. Copy `.env.production.example` to
 `.env.production`, replace example credentials and origins, and restrict the
 file to the deploying user. The VPS workflow replaces this file from the
 `PRODUCTION_ENV_FILE` secret and configured mail overrides on each deployment.
+The VPS workflow sets `CORS_ORIGIN` to the HTTPS origin served by the web
+proxy (`https://meco-pm.duckdns.org`). Set the GitHub Actions variable
+`VPS_WEB_ORIGINS` to override it with a comma-separated list of trusted HTTPS
+origins. Other Compose installations use their own `.env.production`.
+
+If startup stops before authentication initializes, the next rollout archives
+the stopped volume as `pm-server-recovery-*.tgz` for inspection. These
+archives can lack the authentication database and are separate from complete
+workspace backups.
 
 ```sh
 chmod 600 .env.production
