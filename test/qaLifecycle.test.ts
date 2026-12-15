@@ -133,6 +133,17 @@ test("finding retest is authorized, attributed, audited and closes only its link
     const lead = await createWorkflowAuthHeaders("lead");
     assert.equal((await app.inject({ method: "POST", url: route, headers: lead, payload: { sourceType: "qa", result: "pass", notes: "rechecked" } })).statusCode, 403);
     const mentor = await createWorkflowAuthHeaders("mentor");
+    const list = async (url: string) => {
+      const response = await app.inject({ method: "GET", url, headers: mentor });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().items as { id: string }[];
+    };
+    const reports = await list("/api/reports?projectId=" + task.projectId);
+    assert.ok(reports.some(item => item.id === report.id));
+    assert.deepEqual(await list("/api/reports?seasonId=missing"), []);
+    const findings = await list("/api/report-findings?projectId=" + task.projectId);
+    assert.equal(findings.filter(item => item.id === finding.id).length, 2);
+    assert.deepEqual(await list("/api/report-findings?seasonId=missing"), []);
     const ambiguous = await app.inject({ method: "POST", url: route, headers: mentor, payload: { result: "pass", notes: "Verified repair" } });
     assert.equal(ambiguous.statusCode, 409, "same-ID findings still require category disambiguation");
     const response = await app.inject({ method: "POST", url: route, headers: mentor, payload: { sourceType: "qa", result: "pass", notes: "Verified repair", evidenceNotes: "Synthetic continuity pass" } });

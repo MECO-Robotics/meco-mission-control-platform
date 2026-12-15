@@ -1,5 +1,6 @@
+import { tasksByTarget } from "./taskTargets";
 import type { ReadonlyData, SnapshotView, Task, TaskStatus } from "./types";
-import { isTaskWaitingOnDependencies } from "./taskDependencyState";
+import { isTaskDependencySatisfied } from "./taskDependencyState";
 import { partInstanceMechanismId } from "./partInstanceLocation";
 
 export function evaluateTaskCompletion(task: ReadonlyData<Task>, snapshot: SnapshotView) {
@@ -36,6 +37,10 @@ export function evaluateTaskCompletion(task: ReadonlyData<Task>, snapshot: Snaps
 }
 
 export function buildDashboard(snapshot: SnapshotView) {
+  const subsystemTasks = tasksByTarget(snapshot.tasks, "subsystemIds");
+  const waiting = new Set(snapshot.taskDependencies
+    .filter(edge => !isTaskDependencySatisfied(edge, snapshot))
+    .map(edge => edge.taskId));
   const totalHours = snapshot.workLogs.reduce((sum, workLog) => {
     return sum + (workLog.recordType === "reconstructed" ? 0 : workLog.hours ?? 0);
   }, 0);
@@ -45,13 +50,8 @@ export function buildDashboard(snapshot: SnapshotView) {
     (task) => task.status === "waiting-for-qa",
   ).length;
   const blocked = snapshot.tasks.filter((task) => task.isBlocked).length;
-  const nextTasks = snapshot.tasks
-    .filter((task) => {
-      if (task.status === "complete" || task.isBlocked || isTaskWaitingOnDependencies(task, snapshot)) {
-        return false;
-      }
-      return true;
-    })
+  const nextTasks = openTasks
+    .filter(task => !task.isBlocked && !waiting.has(task.id))
     .map((task) => ({
       id: task.id,
       title: task.title,
@@ -68,10 +68,7 @@ export function buildDashboard(snapshot: SnapshotView) {
       nextMeeting: snapshot.meetings[0],
     },
     subsystemCards: snapshot.subsystems.map((subsystem) => {
-      const tasks = snapshot.tasks.filter(
-        (task) =>
-          task.subsystemIds.includes(subsystem.id),
-      );
+      const tasks = subsystemTasks.get(subsystem.id) ?? [];
       const done = tasks.filter((task) => task.status === "complete").length;
 
       return {
@@ -198,15 +195,16 @@ function buildSubsystemMetrics(
   snapshot: SnapshotView,
   workHoursByTaskId: Map<string, number>,
 ) {
+  const subsystemTasks = tasksByTarget(snapshot.tasks, "subsystemIds");
+  const mechanismCounts = new Map<string, number>();
+  for (const { subsystemId } of snapshot.mechanisms) {
+    mechanismCounts.set(subsystemId, (mechanismCounts.get(subsystemId) ?? 0) + 1);
+  }
   return snapshot.subsystems
     .map((subsystem) => {
-      const tasks = snapshot.tasks.filter((task) =>
-        task.subsystemIds.includes(subsystem.id),
-      );
+      const tasks = subsystemTasks.get(subsystem.id) ?? [];
       const taskMetrics = buildTaskMetrics(snapshot, tasks, workHoursByTaskId);
-      const mechanismCount = snapshot.mechanisms.filter((mechanism) => {
-        return mechanism.subsystemId === subsystem.id;
-      }).length;
+      const mechanismCount = mechanismCounts.get(subsystem.id) ?? 0;
 
       return {
         id: subsystem.id,
@@ -250,18 +248,19 @@ function buildMechanismMetrics(
   snapshot: SnapshotView,
   workHoursByTaskId: Map<string, number>,
 ) {
+  const mechanismTasks = tasksByTarget(snapshot.tasks, "mechanismIds");
+  const subsystemNames = new Map(snapshot.subsystems.map(({ id, name }) => [id, name]));
+  const partCounts = new Map<string, number>();
+  for (const part of snapshot.partInstances) {
+    const id = partInstanceMechanismId(part);
+    if (id) partCounts.set(id, (partCounts.get(id) ?? 0) + 1);
+  }
   return snapshot.mechanisms
     .map((mechanism) => {
-      const tasks = snapshot.tasks.filter((task) =>
-        task.mechanismIds.includes(mechanism.id),
-      );
-      const subsystemName = snapshot.subsystems.find(
-        (subsystem) => subsystem.id === mechanism.subsystemId,
-      )?.name ?? "Unknown subsystem";
+      const tasks = mechanismTasks.get(mechanism.id) ?? [];
+      const subsystemName = subsystemNames.get(mechanism.subsystemId) ?? "Unknown subsystem";
       const taskMetrics = buildTaskMetrics(snapshot, tasks, workHoursByTaskId);
-      const partInstanceCount = snapshot.partInstances.filter((partInstance) => {
-        return partInstanceMechanismId(partInstance) === mechanism.id;
-      }).length;
+      const partInstanceCount = partCounts.get(mechanism.id) ?? 0;
 
       return {
         id: mechanism.id,

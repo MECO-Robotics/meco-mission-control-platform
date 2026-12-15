@@ -101,6 +101,14 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     assert.ok(bootstrap.tasks.length > 0);
     assert.equal("taskSubmissions" in bootstrap, false);
     assert.equal(JSON.stringify(bootstrap).includes(payload.operationId), false);
+    const dashboard = (await app.inject("/api/dashboard")).json();
+    const metrics = (await app.inject("/api/metrics")).json();
+    const drive = metrics.subsystemMetrics.find(({ id }: { id: string }) => id === "drive");
+    const driveCard = dashboard.subsystemCards.find(({ id }: { id: string }) => id === "drive");
+    const driveTasks = getSnapshot().tasks.filter(item => item.subsystemIds.includes("drive"));
+    assert.equal(drive.taskCount, driveTasks.length);
+    assert.equal(driveCard.activeTasks, driveTasks.filter(item => item.status !== "complete").length);
+    assert.equal(driveCard.completionRate, drive.completionRate);
     const outreach = await app.inject({
       method: "POST", url: "/api/tasks", payload: {
         ...payload, operationId: "outreach-planning", projectId: "project-outreach-2026",
@@ -118,6 +126,12 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     const saved = scoped.json().tasks.find((item: { id: string }) => item.id === projectTask.id);
     assert.deepEqual(saved.workstreamIds, ["workstream-outreach-content"]);
     assert.ok(saved.serial && saved.serial === projectTask.serial);
+    const query = "?projectId=" + projectTask.projectId;
+    const dependencies = (await app.inject("/api/task-dependencies" + query)).json();
+    assert.deepEqual(dependencies.items, scoped.json().taskDependencies);
+    const rosterInsights = (await app.inject("/api/roster/insights" + query)).json();
+    const openTasks = scoped.json().tasks.filter((item: { status: string }) => item.status !== "complete");
+    assert.equal(rosterInsights.summary.openTaskCount, openTasks.length);
     const removed = await app.inject({ method: "DELETE", url });
     assert.equal(removed.statusCode, 200, removed.body);
     const deleted = await app.inject({ method: "POST", url: "/api/tasks", payload });

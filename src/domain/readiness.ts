@@ -1,3 +1,4 @@
+import { tasksByTarget } from "./taskTargets";
 import type {
   Milestone,
   MilestoneRequirement,
@@ -17,11 +18,20 @@ function hasOpenRisk(risks: SnapshotView["risks"], matches: (ref: ReadonlyData<D
   return risks.some(risk => risk.status !== "resolved" && risk.relatedTargets.some(matches));
 }
 
+export function indexPartReadiness(snapshot: SnapshotView) {
+  return {
+    tasksByInstance: tasksByTarget(snapshot.tasks, "partInstanceIds"),
+    revisions: new Map(snapshot.partDefinitions.map(definition => [definition.id, definition.revision])),
+  };
+}
+
 export function derivePartInstanceReadiness(
   part: ReadonlyData<PartInstance>,
   snapshot: SnapshotView,
-  relatedTasks: SnapshotView["tasks"] = snapshot.tasks.filter((task) => task.partInstanceIds.includes(part.id)),
+  index?: ReturnType<typeof indexPartReadiness>,
 ): ReadinessStatus {
+  const relatedTasks = index ? index.tasksByInstance.get(part.id) ?? []
+    : snapshot.tasks.filter((task) => task.partInstanceIds.includes(part.id));
   const taskIds = new Set(relatedTasks.map((task) => task.id));
   const targetsInstanceOrTask = (ref: ReadonlyData<DomainReference>) =>
     (ref.kind === "part-instance" && ref.id === part.id) ||
@@ -38,7 +48,8 @@ export function derivePartInstanceReadiness(
   const isOpen = (finding: Finding) => finding.status !== "resolved";
   if (qaFindings.some(isOpen) || testFindings.some(isOpen)) return "blocked";
 
-  const revision = snapshot.partDefinitions.find(definition => definition.id === part.partDefinitionId)?.revision;
+  const revision = index ? index.revisions.get(part.partDefinitionId)
+    : snapshot.partDefinitions.find(definition => definition.id === part.partDefinitionId)?.revision;
   const inspectedCurrentPart = (evidence: Pick<ReadonlyData<QaRetest>, "targetRevisions" | "inspectedPartInstanceIds">) =>
     revision !== undefined && evidence.targetRevisions?.[part.partDefinitionId] === revision &&
     evidence.inspectedPartInstanceIds?.includes(part.id) === true;
