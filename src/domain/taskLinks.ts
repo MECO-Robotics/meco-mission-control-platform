@@ -76,7 +76,7 @@ export function validateTaskLinks(snapshot: SnapshotView, input: {
   }
 
   const subsystemIds = input.subsystemIds ?? [];
-  if (subsystemIds.length === 0) {
+  if (project.projectType === "robot" && subsystemIds.length === 0) {
     return "Select at least one subsystem, mechanism, or part instance target.";
   }
   for (const subsystemId of subsystemIds) {

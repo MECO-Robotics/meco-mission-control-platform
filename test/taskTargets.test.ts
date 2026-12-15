@@ -101,6 +101,23 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     assert.ok(bootstrap.tasks.length > 0);
     assert.equal("taskSubmissions" in bootstrap, false);
     assert.equal(JSON.stringify(bootstrap).includes(payload.operationId), false);
+    const outreach = await app.inject({
+      method: "POST", url: "/api/tasks", payload: {
+        ...payload, operationId: "outreach-planning", projectId: "project-outreach-2026",
+        workTypeId: "outreach:engagement", partInstanceIds: [],
+      },
+    });
+    assert.equal(outreach.statusCode, 201, outreach.body);
+    const projectTask = outreach.json().item;
+    assert.deepEqual(projectTask.subsystemIds, []);
+    const taskUrl = `/api/tasks/${projectTask.id}`;
+    const stream = (id: string) => app.inject({ method: "PATCH", url: taskUrl, payload: { workstreamIds: [id] } });
+    assert.equal((await stream("workstream-drive")).statusCode, 400);
+    assert.equal((await stream("workstream-outreach-content")).statusCode, 200);
+    const scoped = await app.inject({ method: "GET", url: `/api/bootstrap?projectId=${projectTask.projectId}` });
+    const saved = scoped.json().tasks.find((item: { id: string }) => item.id === projectTask.id);
+    assert.deepEqual(saved.workstreamIds, ["workstream-outreach-content"]);
+    assert.ok(saved.serial && saved.serial === projectTask.serial);
     const removed = await app.inject({ method: "DELETE", url });
     assert.equal(removed.statusCode, 200, removed.body);
     const deleted = await app.inject({ method: "POST", url: "/api/tasks", payload });

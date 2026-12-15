@@ -203,7 +203,7 @@ export function buildBootstrapResponse(
   const scopedTasks = snapshot.tasks.filter(
     (task) =>
       activeProjectIds.has(task.projectId) &&
-      task.subsystemIds.some((subsystemId) => scopedSubsystemIds.has(subsystemId)),
+      (!task.subsystemIds.length || task.subsystemIds.some((subsystemId) => scopedSubsystemIds.has(subsystemId))),
   );
   const scopedTaskIds = new Set(scopedTasks.map((task) => task.id));
   const scopedTasksById = new Map(scopedTasks.map((task) => [task.id, task] as const));
