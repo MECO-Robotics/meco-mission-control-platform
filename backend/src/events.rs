@@ -136,6 +136,15 @@ pub fn routes() -> Router<Arc<Store>> {
     router
 }
 
+pub(crate) fn competition_projects<'a>(
+    d: &'a Collections,
+    event: &Value,
+) -> impl Iterator<Item = &'a Value> {
+    d["projects"].iter().filter(move |p| {
+        event["type"] == "competition" && p["projectType"] == "robot" && relevant(event, p)
+    })
+}
+
 fn relevant(m: &Value, p: &Value) -> bool {
     if arr(&m["projectIds"]).is_empty() {
         m["seasonId"] == p["seasonId"]
@@ -178,11 +187,8 @@ impl Crew {
     }
     fn event(d: &Collections, a: &Identity, id: &str) -> Result<Self> {
         let event = find(d, "milestones", &json!(id))?;
-        let p = d["projects"]
-            .iter()
-            .find(|p| {
-                event["type"] == "competition" && p["projectType"] == "robot" && relevant(event, p)
-            })
+        let p = competition_projects(d, event)
+            .next()
             .ok_or(Bad("Choose a robot competition."))?;
         Ok(Self::new(
             d,

@@ -20,6 +20,54 @@ fn timestamp(v: &Value) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>>
         .map(Some)
         .map_err(|_| Bad("Invalid calendar timestamp."))
 }
+fn protect_event(d: &Collections, previous: &Value, next: Option<&Value>) -> Result<()> {
+    let event = &previous["id"];
+    let has_rounds = d["matchTurnarounds"]
+        .iter()
+        .any(|v| &v["id"] == event && !arr(&v["rounds"]).is_empty());
+    let competition_history = has_rounds
+        || [
+            "pitAssistance",
+            "pitInterviews",
+            "allianceSelections",
+            "matchBriefs",
+            "scoutingForms",
+            "observationReviews",
+        ]
+        .iter()
+        .any(|table| d[*table].iter().any(|v| &v["eventId"] == event))
+        || d["scoutingSheets"]
+            .iter()
+            .any(|s| &s["eventId"] == event && !arr(&s["entries"]).is_empty());
+    if competition_history {
+        let previous_project = crate::events::competition_projects(d, previous).next();
+        let next_project =
+            next.and_then(|event| crate::events::competition_projects(d, event).next());
+        if next_project.is_none() || next_project != previous_project {
+            return Err(Conflict(
+                "Signed records must remain with their original robot competition.",
+            ));
+        }
+    }
+    if next.is_none_or(|m| !matches!(field(m, "type"), "competition" | "practice" | "demo"))
+        && (d["packingManifests"]
+            .iter()
+            .any(|v| &v["id"] == event && !arr(&v["lines"]).is_empty())
+            || crate::inventory::has_reservations(d, event))
+    {
+        return Err(Conflict(
+            "Clear packing lines and release reserved spares first.",
+        ));
+    }
+    if d["outreachEvidence"].iter().any(|r| {
+        &r["id"] == event && next.is_none_or(|m| !contains(&m["projectIds"], &r["projectId"]))
+    }) {
+        return Err(Conflict(
+            "Keep the project linked to its outreach evidence.",
+        ));
+    }
+    Ok(())
+}
 pub(super) fn edit(
     d: &mut Collections,
     kind: Resource,
@@ -41,24 +89,21 @@ pub(super) fn edit(
         }) || d["taskDependencies"]
             .iter()
             .any(|e| e["kind"] == kind.spec().2 && e["refId"] == r["id"])
-            || [
-                "attendanceRecords",
-                "workLogs",
-                "packingManifests",
-                "pitAssistance",
-                "matchTurnarounds",
-                "scoutingSheets",
-            ]
-            .iter()
-            .any(|table| {
-                d[*table]
-                    .iter()
-                    .any(|v| v[k] == r["id"] || v["eventId"] == r["id"])
-            })
+            || ["attendanceRecords", "workLogs"]
+                .iter()
+                .any(|table| d[*table].iter().any(|v| v[k] == r["id"]))
         {
             return Err(Conflict("Calendar record is in use."));
         }
         if kind == Milestone {
+            protect_event(d, r, None)?;
+            // Discard only empty shells and unsigned scouting assignments.
+            for table in ["matchTurnarounds", "packingManifests"] {
+                rows(d, table).retain(|v| v["id"] != r["id"]);
+            }
+            for table in ["scoutingSheets", "scoutCoverage"] {
+                rows(d, table).retain(|v| v["eventId"] != r["id"]);
+            }
             rows(d, "milestoneRequirements").retain(|v| v[k] != r["id"])
         }
         return detach(d, kind.spec().2, r);
@@ -116,6 +161,9 @@ pub(super) fn edit(
     }
     r["seasonId"] = season;
     if kind == Milestone {
+        if !create {
+            protect_event(d, find(d, "milestones", &r["id"])?, Some(r))?;
+        }
         let prefix = format!("{}:scope:project:", id(r));
         let requirements = rows(d, "milestoneRequirements");
         requirements.retain(|v| !id(v).starts_with(&prefix));
@@ -124,4 +172,74 @@ pub(super) fn edit(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn signed_event_records_survive_deletion_and_scope_changes() {
+        let store = Store::tutorial().unwrap();
+        let actor = Identity::test("mentor", None);
+        let key = "competition-42";
+        store.mutate(|d|{
+ rows(d,"milestones").push(json!({"id":key,"seasonId":"default-season","projectIds":["project-robot-2026"],"type":"competition","title":"Regional","status":"active","startAt":null,"endAt":null,"description":"","readinessStatus":"not-ready","isExternal":false}));
+ Ok(Value::Null)
+ }).unwrap();
+        let edit = |method, body| store.mutate(|d| Milestone.change(d, &actor, key, method, body));
+        for (table, row) in [
+            (
+                "matchTurnarounds",
+                json!({"id":key,"rounds":[{"id":"round-1"}]}),
+            ),
+            ("pitInterviews", json!({"id":"visit","eventId":key})),
+            (
+                "scoutingSheets",
+                json!({"id":"sheet","eventId":key,"entries":[{"id":"match"}]}),
+            ),
+            (
+                "packingManifests",
+                json!({"id":key,"revision":1,"lines":[{"item":"charger"}]}),
+            ),
+            (
+                "eventSpares",
+                json!({"eventId":key,"expiresOn":"2099-12-31","history":[{"command":{"kind":"reserve","quantity":2}}]}),
+            ),
+        ] {
+            store
+                .mutate(|d| {
+                    rows(d, table).push(row);
+                    Ok(Value::Null)
+                })
+                .unwrap();
+            let before = store.read().unwrap();
+            assert!(
+                matches!(edit(Method::DELETE, json!({})), Err(Conflict(_))),
+                "{table}"
+            );
+            assert!(
+                matches!(
+                    edit(Method::PATCH, json!({"type":"deadline"})),
+                    Err(Conflict(_))
+                ),
+                "{table}"
+            );
+            assert!(Arc::ptr_eq(&before, &store.read().unwrap()));
+            edit(Method::PATCH, json!({"title":"Updated event"})).unwrap();
+            store
+                .mutate(|d| {
+                    rows(d, table).pop();
+                    Ok(Value::Null)
+                })
+                .unwrap();
+        }
+        store
+            .mutate(|d| {
+                rows(d, "matchTurnarounds").push(json!({"id":key,"rounds":[]}));
+                Ok(Value::Null)
+            })
+            .unwrap();
+        edit(Method::DELETE, json!({})).unwrap();
+        assert!(store.read().unwrap().data["matchTurnarounds"].is_empty());
+    }
 }

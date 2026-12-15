@@ -44,9 +44,7 @@ pub(super) fn validate(row: &Value, defs: &Value) -> Result<()> {
 }
 pub(super) fn scope<'a>(d: &'a Collections, id: &str) -> Result<&'a Value> {
     let m = find(d, "milestones", &json!(id))?;
-    let mut projects = d["projects"]
-        .iter()
-        .filter(|p| m["type"] == "competition" && p["projectType"] == "robot" && relevant(m, p));
+    let mut projects = competition_projects(d, m);
     let p = projects
         .next()
         .ok_or(Conflict("Choose a robot competition."))?;

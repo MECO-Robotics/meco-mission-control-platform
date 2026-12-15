@@ -29,6 +29,7 @@ mod materials;
 mod parts;
 mod purchases;
 mod shop;
+pub(crate) use shop::has_reservations;
 
 type Changes = fn(&mut Collections, &Identity, &str, Value) -> Result<Value>;
 type Routes = Router<Arc<Store>>;

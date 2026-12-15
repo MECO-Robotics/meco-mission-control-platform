@@ -11,6 +11,12 @@ pub(super) fn routes() -> Routes {
         .route("/api/pit-loans", get(loans).merge(post(loan)))
         .route("/api/pit-loans/{id}/returns", post(loan))
 }
+pub(crate) fn has_reservations(d: &Collections, event: &Value) -> bool {
+    let today = Utc::now().date_naive().to_string();
+    records(d, SPARES).iter().any(|r| {
+        &r["eventId"] == event && text(&r["expiresOn"]) >= today.as_str() && remaining(r) > 0.
+    })
+}
 fn remaining(row: &Value) -> f64 {
     round(
         list(&row["history"])
