@@ -27,17 +27,8 @@ jobs:
       - name: Check out protected branch revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify checked-in bootstrap contract
-        run: npm run contracts:verify
+      - name: Verify checked-in bootstrap contract against the Rust API
+        run: cargo test --manifest-path backend/Cargo.toml --locked bootstrap_contract
 
       - name: Build contract bundle
         id: bundle
@@ -48,17 +39,13 @@ jobs:
           install -d "${artifact_dir}"
           cp contracts/platform/bootstrap/v1/contract.json "${artifact_dir}/contract.json"
           sha256=$(sha256sum "${artifact_dir}/contract.json" | awk '{print $1}')
-          CHANNEL="${GITHUB_REF_NAME}" SOURCE_REVISION="${GITHUB_SHA}" SHA256="${sha256}" \
-            node <<'NODE' > "${artifact_dir}/manifest.json"
-          const manifest = {
+          jq -e --arg sha256 "$sha256" '{
             artifactFamily: "v1",
-            contractVersion: JSON.parse(require("node:fs").readFileSync("contracts/platform/bootstrap/v1/contract.json", "utf8")).x_contract.contractVersion,
-            channel: process.env.CHANNEL,
-            sourceRevision: process.env.SOURCE_REVISION.toLowerCase(),
-            sha256: process.env.SHA256.toLowerCase(),
-          };
-          process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
-          NODE
+            contractVersion: (.x_contract.contractVersion // error("Missing contract version")),
+            channel: env.GITHUB_REF_NAME,
+            sourceRevision: env.GITHUB_SHA,
+            sha256: $sha256
+          }' "${artifact_dir}/contract.json" > "${artifact_dir}/manifest.json"
           cp deploy/bootstrap-contract.Dockerfile "${artifact_dir}/Dockerfile"
           echo "context=${artifact_dir}" >> "${GITHUB_OUTPUT}"
 

@@ -1,6 +1,6 @@
 # API Reference
 
-This reference describes the current Fastify route surface for the Mission Control backend. All `/api/*` routes return `Cache-Control: no-store` responses, use the shared security headers from `src/app.ts`, and require a Mission Control session when auth is enabled unless noted otherwise.
+The [route inventory](../contracts/platform/routes.txt) lists registered methods. Axum applies response security headers. Authenticated routes return private, non-cacheable responses. Workspace routes require an internal account except for the synthetic public bootstrap.
 
 ## Competition alliance selection
 
@@ -18,7 +18,7 @@ The competition scouting forms endpoint accepts signed publications from an acti
 
 - Collection responses usually use `{ items, pagination? }`.
 - Create responses usually return `201` with `{ item }` or a domain-specific result envelope.
-- Validation failures return `400` with a human message and, for Zod-backed payloads, an `issues` object.
+- Invalid commands return `400`. Malformed HTTP bodies can also produce extractor errors.
 - Missing records return `404`.
 - Protected API requests are rate limited by the `API_RATE_LIMIT_*` environment settings.
 - Auth and email-auth routes use separate `AUTH_RATE_LIMIT_*` and `AUTH_EMAIL_RATE_LIMIT_*` budgets.
@@ -36,7 +36,7 @@ The competition scouting forms endpoint accepts signed publications from an acti
 - `POST /api/auth/web/dev-bypass`: non-production web-session development helper.
 - `GET /api/auth/web/session`: restores the current web session and returns the user, expiry, and in-memory CSRF token.
 - `POST /api/auth/web/logout`: revokes the current web session and clears its cookie.
-- `GET /api/auth/me`: returns the current session user, or `{ enabled: false, user: null }` when auth is disabled.
+- `GET /api/auth/me`: returns the current authenticated user.
 - `POST /api/auth/mobile/email/verify`: verifies an email code for a mobile installation and returns the opaque access/refresh session envelope.
 - `POST /api/auth/mobile/refresh`: rotates a single-use refresh token and returns a replacement session envelope.
 - `POST /api/auth/mobile/logout`: revokes the current device session. Accepts the current bearer credential and optional refresh-token body.
@@ -50,7 +50,7 @@ Mobile access credentials expire after one hour. Device sessions expire after 30
 
 ## Bootstrap And Dashboards
 
-- `GET /api/dashboard`: platform dashboard summary from the current seeded snapshot.
+- `GET /api/dashboard`: platform dashboard summary from the current workspace.
 - `GET /api/home`: Slack-style home summary for the current user.
 - `GET /api/bootstrap`: selected bootstrap payload for initial frontend hydration.
 - `GET /api/metrics`: workflow and delivery metrics.
@@ -97,8 +97,8 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 
 ## Tutorial Session
 
-- `POST /api/tutorial/session/start`: starts an interactive tutorial session from the baseline state.
-- `POST /api/tutorial/session/reset`: resets either the current tutorial session or the baseline tutorial state.
+- `POST /api/tutorial/session/start`: starts an isolated, in-memory tutorial for the signed-in lead, mentor or administrator.
+- `POST /api/tutorial/session/reset`: uses mode `session` to leave the tutorial or `baseline` to restart it.
 
 ## Planning
 
@@ -120,12 +120,12 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Tasks And Blockers
 
 - `GET /api/tasks`: list tasks, with filters and pagination handled by route helpers.
-- `POST /api/tasks` creates a task. Requires mentor, lead, or admin when auth is enabled. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH. Owners, assignees and mentors must be active in the project season. Roster changes that would invalidate assignments return `409` until you reassign those tasks.
+- `POST /api/tasks` creates a task. Requires mentor, lead, or admin. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH. Owners, assignees and mentors must be active in the project season. Roster changes that would invalidate assignments return `409` until you reassign those tasks.
 - `POST /api/tasks/:taskId/claim`: claim a task for the signed-in student or lead. Optional `{ "start": true }` starts eligible unblocked work. Returns `409 task_already_claimed` when another owner claimed first.
 - `POST /api/tasks/:taskId/release`: release a task. Students can release their own task; leads, mentors, and admins can release any task.
-- `POST /api/tasks/:taskId/reassign`: assign or unassign a task owner. Requires lead, mentor, or admin when auth is enabled.
-- `PATCH /api/tasks/:taskId`: update a task. Requires mentor, lead, or admin when auth is enabled. Setting status to `complete` returns `409` until required work-log, documentation and reviewed QA evidence exist, or while blocking risks or unfinished hard dependencies remain.
-- `DELETE /api/tasks/:taskId`: delete a task. Requires mentor, lead, or admin when auth is enabled.
+- `POST /api/tasks/:taskId/reassign`: assign or unassign a task owner. Requires lead, mentor, or admin.
+- `PATCH /api/tasks/:taskId`: update a task. Requires mentor, lead, or admin. Setting status to `complete` returns `409` until required work-log, documentation and reviewed QA evidence exist, or while blocking risks or unfinished hard dependencies remain.
+- `DELETE /api/tasks/:taskId`: delete a task. Requires mentor, lead, or admin.
 - Robot tasks require a subsystem, either selected directly or inferred from a mechanism or part. Other project types can omit all three. Workstreams are optional and must belong to the selected project.
 - Deleting a task, subsystem, mechanism, part definition or part instance detaches its references from editable records. Direct deletion and cascades return `409` if a reviewed report, test result, finding or design iteration cites a removed target, or a risk uses it as its source. Part updates also return `409` if the resulting placement falls outside a linked task’s targets. Retarget that task first.
 - `GET /api/task-targets`: list valid target entities for task linkage.
@@ -138,7 +138,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `PATCH /api/work-logs/:workLogId`: update a work log. Requires mentor or admin; leads are excluded.
 - `DELETE /api/work-logs/:workLogId`: delete a work log. Requires mentor or admin; leads are excluded.
 - `GET /api/meetings`: list meeting-focused workflow data.
-- `POST /api/meetings`: create a meeting. Requires mentor, lead, or admin when auth is enabled. Meeting and milestone timestamps accept ISO local/offset datetimes; create and PATCH validate the complete start/end interval.
+- `POST /api/meetings`: create a meeting. Requires mentor, lead, or admin. Meeting and milestone timestamps accept ISO local/offset datetimes; create and PATCH validate the complete start/end interval.
 
 ### Event retrospectives
 

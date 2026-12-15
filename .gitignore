@@ -29,3 +29,8 @@ coverage/
 
 # Local Graphify queries, indexes and generated diagnostics
 /graphify-out/
+
+# Local Rust API builds and private workspace data
+/backend/target/
+*.sqlite
+*.sqlite-*
