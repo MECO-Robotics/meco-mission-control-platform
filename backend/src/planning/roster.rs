@@ -1,4 +1,44 @@
 use super::*;
+fn retain_history(d: &Collections, key: &Value) -> Result<()> {
+    if d["workLogs"]
+        .iter()
+        .any(|log| &log["createdById"] == key || contains(&log["participantIds"], key))
+    {
+        return Err(Conflict(
+            "Cannot remove a member referenced by work evidence.",
+        ));
+    }
+    if d["physicalCounts"]
+        .iter()
+        .any(|r| &r["counterId"] == key || &r["approval"]["reviewerId"] == key)
+        || d["materialTransactions"]
+            .iter()
+            .any(|r| &r["actorMemberId"] == key)
+        || d["stockCuts"].iter().any(|r| &r["actorId"] == key)
+    {
+        return Err(Conflict(
+            "Cannot remove a member referenced by inventory history.",
+        ));
+    }
+    if d["reports"].iter().chain(d["qaRequests"].iter()).any(|r| {
+        [
+            "requestedById",
+            "createdByMemberId",
+            "mentorId",
+            "reviewedById",
+        ]
+        .iter()
+        .any(|k| &r[*k] == key)
+            || contains(&r["participantIds"], key)
+    }) || d["attendanceRecords"].iter().any(|r| &r["memberId"] == key)
+        || d["purchaseItems"].iter().any(|r| &r["approvedById"] == key)
+    {
+        return Err(Conflict(
+            "Cannot remove a member with retained attendance, reports, or approvals.",
+        ));
+    }
+    Ok(())
+}
 pub(super) fn member(
     d: &mut Collections,
     actor: &Identity,
@@ -81,23 +121,19 @@ pub(super) fn member(
         return Ok(());
     }
     for t in d["tasks"].iter() {
-        let assigned = ["assigneeIds", "participantIds", "memberIds"]
-            .iter()
-            .any(|k| arr(&t[k]).contains(&r["id"]))
-            || ["assigneeId", "mentorId", "leadId", "ownerId"]
-                .iter()
-                .any(|k| t[*k] == r["id"]);
+        let assigned = crate::records::assigned(t, id(r)) || t["mentorId"] == r["id"];
         if assigned {
             let season = &find(d, "projects", &t["projectId"])?["seasonId"];
             if delete
-                || active(&previous, season) && !active(r, season)
-                || t["mentorId"] == r["id"] && !matches!(field(r, "role"), "mentor" | "admin")
+                || crate::tasks::eligible(t, &previous, season)
+                    && !crate::tasks::eligible(t, r, season)
             {
                 return Err(Conflict("Reassign active task responsibilities first."));
             }
         }
     }
     if delete {
+        retain_history(d, &r["id"])?;
         for s in rows(d, "subsystems") {
             if s["responsibleEngineerId"] == r["id"] {
                 s["responsibleEngineerId"] = Value::Null
@@ -107,6 +143,9 @@ pub(super) fn member(
             }
         }
         for risk in rows(d, "risks") {
+            if risk["createdByMemberId"] == r["id"] {
+                risk["createdByMemberId"] = Value::Null
+            }
             if risk["ownerMemberId"] == r["id"] {
                 risk["ownerMemberId"] = Value::Null
             }
@@ -160,6 +199,18 @@ pub(super) fn team(
             return Err(Bad("Project outside team season."));
         }
     }
+    if !create
+        && d["tasks"].iter().any(|t| {
+            t["responsibleGroupId"] == r["id"]
+                && (find(d, "projects", &t["projectId"]).is_ok_and(|p| p["seasonId"] != season)
+                    || !arr(&r["projectIds"]).is_empty()
+                        && !contains(&r["projectIds"], &t["projectId"]))
+        })
+    {
+        return Err(Conflict(
+            "Reassign tasks before removing their project from the team.",
+        ));
+    }
     for key in arr(&r["memberIds"]) {
         if !active(find(d, "members", key)?, &season) {
             return Err(Bad("Inactive team member."));
@@ -211,5 +262,47 @@ pub(super) fn primaries(d: &mut Collections, preferred: &str, requested: &[Value
                     .is_some_and(|(_, team)| team == &g["id"]))
                 .collect::<Vec<_>>()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn removing_a_work_log_participant_would_break_future_log_edits() {
+        let store = Store::tutorial().unwrap();
+        let admin = Identity::test("admin", None);
+        let created = store
+            .mutate(|d| {
+                Member.change(
+                    d,
+                    &admin,
+                    "",
+                    Method::POST,
+                    json!({"name":"Guest contributor","role":"student"}),
+                )
+            })
+            .unwrap();
+        let key = id(&created["item"]);
+        store
+            .mutate(|d| {
+                rows(d,"workLogs").push(json!({"id":"entry","taskId":"manufacture-sensor-bracket","participantIds":["demo-member-1",key],"date":"2026-11-02","hours":1,"notes":"Assembly"}));
+                Ok(Value::Null)
+            })
+            .unwrap();
+        let before = store.read().unwrap();
+        let delete = || store.mutate(|d| Member.change(d, &admin, key, Method::DELETE, json!({})));
+        assert!(matches!(delete(), Err(Conflict(_))));
+        assert!(Arc::ptr_eq(&before, &store.read().unwrap()));
+        store
+            .mutate(|d| {
+                rows(d, "workLogs").last_mut().unwrap()["participantIds"]
+                    .as_array_mut()
+                    .unwrap()
+                    .pop();
+                Ok(Value::Null)
+            })
+            .unwrap();
+        delete().unwrap();
     }
 }

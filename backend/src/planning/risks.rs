@@ -8,8 +8,13 @@ pub(super) fn edit(
     delete: bool,
 ) -> Result<()> {
     if delete {
-        if d["reports"].iter().any(|v| v["followUpRiskId"] == r["id"]) {
-            return Err(Conflict("Risk linked to a report."));
+        if d["reports"].iter().any(|v| v["followUpRiskId"] == r["id"])
+            || d["qaFindings"]
+                .iter()
+                .chain(d["testFindings"].iter())
+                .any(|f| f["riskId"] == r["id"])
+        {
+            return Err(Conflict("Risk linked to a report or corrective finding."));
         }
         return detach(d, "risk", r);
     }

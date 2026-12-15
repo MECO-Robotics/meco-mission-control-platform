@@ -443,19 +443,9 @@ pub(crate) fn detach_targets(
         "testFindings",
         "designIterations",
         "reports",
-    ] {
-        if records(d, table).iter().any(|r| {
-            (table != "reports" || r["status"] == "reviewed")
-                && list(&r["targetRefs"]).iter().any(affected)
-        }) {
-            return Err(Conflict("Part is linked to evidence."));
-        }
-    }
-    for table in [
         "artifacts",
         "milestoneRequirements",
         "qaRequests",
-        "reports",
         "risks",
     ] {
         let key = if table == "risks" {
@@ -463,10 +453,21 @@ pub(crate) fn detach_targets(
         } else {
             "targetRefs"
         };
-        if records(d, table)
-            .iter()
-            .any(|r| list(&r[key]).iter().any(affected))
-        {
+        let mut linked = false;
+        for row in records(d, table) {
+            let evidence = matches!(
+                table,
+                "testResults" | "qaFindings" | "testFindings" | "designIterations"
+            ) || table == "reports" && row["status"] == "reviewed";
+            for target in list(&row[key]).iter().filter(|r| affected(r)) {
+                // Team attribution can change without removing the subject of a review.
+                if evidence && target["kind"] != "responsible-group" {
+                    return Err(Conflict("Record is linked to evidence."));
+                }
+                linked = true;
+            }
+        }
+        if linked {
             for row in rows(d, table) {
                 if let Some(items) = row[key].as_array_mut() {
                     items.retain(|r| !affected(r))

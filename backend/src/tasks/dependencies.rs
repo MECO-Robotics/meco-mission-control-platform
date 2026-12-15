@@ -1,40 +1,104 @@
 use super::*;
-use std::collections::HashSet;
+use crate::scope::{field, id};
+use std::collections::{HashMap, HashSet};
 
 fn readiness(current: &Value, required: &Value) -> bool {
     let levels = ["not-ready", "blocked", "qa", "ready"];
     let index = |s: &Value| levels.iter().position(|name| s == *name);
     matches!((index(current),index(required)),(Some(a),Some(b)) if a>=b)
 }
-pub(super) fn satisfied(d: &Collections, e: &Value) -> bool {
-    if e["dependencyType"] == "soft" {
+const TARGETS: [(&str, &str); 3] = [
+    ("task", "tasks"),
+    ("milestone", "milestones"),
+    ("part-instance", "partInstances"),
+];
+
+fn meets(edge: &Value, target: Option<&Value>) -> bool {
+    if edge["dependencyType"] == "soft" {
         return true;
     }
-    let target = |k: &str| find(d, k, &e["refId"]);
-    match e["kind"].as_str() {
-        Some("task") => target("tasks").is_ok_and(|t| t["status"] == e["requiredState"]),
-        Some("milestone") => target("milestones")
-            .is_ok_and(|m| readiness(&m["readinessStatus"], &e["requiredState"])),
-        Some("part-instance") => target("partInstances").is_ok_and(|p| {
-            let c = &e["requiredCondition"];
-            if c["kind"] == "physical-location" {
-                p["location"]["kind"] == c["value"]
-            } else {
-                readiness(&p["readinessStatus"], &c["value"])
+    let Some(row) = target else { return false };
+    match field(edge, "kind") {
+        "task" => row["status"] == edge["requiredState"],
+        "milestone" => readiness(&row["readinessStatus"], &edge["requiredState"]),
+        "part-instance" => {
+            let condition = &edge["requiredCondition"];
+            match field(condition, "kind") {
+                "physical-location" => row["location"]["kind"] == condition["value"],
+                "derived-readiness" => readiness(&row["readinessStatus"], &condition["value"]),
+                _ => false,
             }
-        }),
+        }
         _ => false,
     }
 }
-pub(super) fn waiting(d: &Collections, t: &Value) -> bool {
-    d["taskDependencies"]
+pub(super) fn satisfied(d: &Collections, edge: &Value) -> bool {
+    let target = TARGETS
         .iter()
-        .any(|e| e["taskId"] == t["id"] && !satisfied(d, e))
+        .find(|(kind, _)| edge["kind"] == *kind)
+        .and_then(|(_, table)| find(d, table, &edge["refId"]).ok());
+    meets(edge, target)
+}
+
+// Batch checks index each target once instead of scanning a collection for every edge.
+fn unresolved(d: &Collections) -> impl Iterator<Item = &Value> {
+    let mut index = HashMap::new();
+    if !d["taskDependencies"].is_empty() {
+        for (kind, table) in TARGETS {
+            index.extend(d[table].iter().map(|v| ((kind, id(v)), v)));
+        }
+    }
+    d["taskDependencies"].iter().filter(move |e| {
+        let target = index.get(&(field(e, "kind"), field(e, "refId"))).copied();
+        !meets(e, target)
+    })
+}
+
+pub(crate) fn protect_completion(before: &Collections, after: &Collections) -> Result<()> {
+    if after["taskDependencies"].is_empty()
+        || (Arc::ptr_eq(&before["taskDependencies"], &after["taskDependencies"])
+            && TARGETS
+                .iter()
+                .all(|(_, table)| Arc::ptr_eq(&before[*table], &after[*table])))
+    {
+        return Ok(());
+    }
+    let completed: HashSet<_> = after["tasks"]
+        .iter()
+        .filter(|t| t["status"] == "complete")
+        .map(id)
+        .collect();
+    let mut blocked: HashSet<_> = unresolved(after)
+        .filter(|e| completed.contains(field(e, "taskId")))
+        .map(|e| (field(e, "taskId"), id(e)))
+        .collect();
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    // An existing unsatisfied edge on a previously completed task must not freeze unrelated edits.
+    let previous: HashSet<_> = before["tasks"]
+        .iter()
+        .filter(|t| t["status"] == "complete")
+        .map(id)
+        .collect();
+    for edge in unresolved(before) {
+        let owner = field(edge, "taskId");
+        if previous.contains(owner) {
+            blocked.remove(&(owner, id(edge)));
+        }
+    }
+    if !blocked.is_empty() {
+        return Err(Conflict(
+            "Reopen the completed task before invalidating its hard dependencies.",
+        ));
+    }
+    Ok(())
+}
+pub(super) fn waiting(d: &Collections, t: &Value) -> bool {
+    unresolved(d).any(|e| e["taskId"] == t["id"])
 }
 pub(crate) fn refresh_waiting(d: &mut Collections) {
-    let waiting: HashSet<String> = d["taskDependencies"]
-        .iter()
-        .filter(|e| !satisfied(d, e))
+    let waiting: HashSet<String> = unresolved(d)
         .filter_map(|e| e["taskId"].as_str().map(str::to_owned))
         .collect();
     let is_waiting = |t: &Value| {
@@ -60,21 +124,26 @@ pub(crate) fn refresh_waiting(d: &mut Collections) {
 }
 
 fn cycle(d: &Collections, task: &str, target: &str) -> bool {
+    let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in d["taskDependencies"]
+        .iter()
+        .filter(|e| e["kind"] == "task" && e["dependencyType"] == "hard")
+    {
+        graph
+            .entry(field(edge, "taskId"))
+            .or_default()
+            .push(field(edge, "refId"));
+    }
     let mut stack = vec![target];
     let mut visited = HashSet::new();
-    while let Some(id) = stack.pop() {
-        if id == task {
+    while let Some(node) = stack.pop() {
+        if node == task {
             return true;
         }
-        if visited.insert(id) {
-            stack.extend(
-                d["taskDependencies"]
-                    .iter()
-                    .filter(|e| {
-                        e["taskId"] == id && e["kind"] == "task" && e["dependencyType"] == "hard"
-                    })
-                    .filter_map(|e| e["refId"].as_str()),
-            )
+        if visited.insert(node)
+            && let Some(next) = graph.get(node)
+        {
+            stack.extend(next.iter().copied());
         }
     }
     false

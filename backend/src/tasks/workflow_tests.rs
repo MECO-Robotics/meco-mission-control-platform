@@ -296,3 +296,101 @@ fn completed_task_retains_evidence_across_log_moves_and_deletions() {
     assert_eq!(task["status"], "complete");
     assert_eq!(logs::evidence(&ws.data, &task["id"]).count(), 1);
 }
+
+fn set_prerequisite(s: &Store, mut edge: Value) {
+    merge(&mut edge, json!({"dependencyType":"hard","taskId":TASK})).unwrap();
+    s.mutate(|d| {
+        edit::edit(
+            d,
+            &mentor_account(),
+            TASK,
+            json!({"dependencyEdit":{"before":[],"after":[edge]}}),
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn reopen_dependent_before_changing_a_required_task_state() {
+    let s = Store::tutorial().unwrap();
+    let target = "pdh-labels";
+    set_prerequisite(
+        &s,
+        json!({"kind":"task","refId":target,"requiredState":"complete"}),
+    );
+    let prior = s.read().unwrap();
+    let reopen = |task| {
+        s.mutate(|d| edit::edit(d, &mentor_account(), task, json!({"status":"in-progress"})))
+    };
+    assert!(matches!(reopen(target), Err(Conflict(_))));
+    assert!(Arc::ptr_eq(&prior, &s.read().unwrap()));
+    reopen(TASK).unwrap();
+    reopen(target).unwrap();
+    let state = s.read().unwrap();
+    assert_eq!(
+        find(&state.data, "tasks", &json!(TASK)).unwrap()["isWaitingOnDependency"],
+        true
+    );
+}
+
+#[test]
+fn completed_task_protects_part_location_and_derived_readiness() {
+    let part = "pi-pdh-label-set";
+    let s = Store::tutorial().unwrap();
+    set_prerequisite(
+        &s,
+        json!({"kind":"part-instance","refId":part,"requiredCondition":{"kind":"physical-location","value":"installed"}}),
+    );
+    let prior = s.read().unwrap();
+    let relocate = s.mutate(|d| {
+        let mut row = find(d, "partInstances", &json!(part))?.clone();
+        row["location"] = json!({"kind":"stock","location":"Shelf"});
+        replace(d, "partInstances", &row)?;
+        Ok(Value::Null)
+    });
+    assert!(matches!(relocate, Err(Conflict(_))));
+    assert!(Arc::ptr_eq(&prior, &s.read().unwrap()));
+
+    let s = Store::tutorial().unwrap();
+    let test = |d: &mut Collections, status: &str| {
+        qa::test_result(
+            d,
+            &mentor_account(),
+            "",
+            json!({
+                "title":"Inspect labels","status":status,"projectId":PROJECT,"targetRefs":[{"kind":"part-instance","id":part}]
+            }),
+        )
+    };
+    s.mutate(|d| test(d, "pass")).unwrap();
+    set_prerequisite(
+        &s,
+        json!({"kind":"part-instance","refId":part,"requiredCondition":{"kind":"derived-readiness","value":"ready"}}),
+    );
+    let prior = s.read().unwrap();
+    assert!(matches!(s.mutate(|d| test(d, "fail")), Err(Conflict(_))));
+    assert!(Arc::ptr_eq(&prior, &s.read().unwrap()));
+}
+
+#[test]
+fn milestone_dependency_is_checked_after_recomputing_requirements() {
+    let s = Store::tutorial().unwrap();
+    let milestone = "week-zero-may-09";
+    let artifact = "artifact-sponsor-recap-apr";
+    s.mutate(|d|{
+        rows(d,"risks").clear();
+        rows(d,"milestoneRequirements").push(json!({
+            "id":"published","milestoneId":milestone,"required":true,"sortOrder":1,"notes":"",
+            "targetRefs":[{"kind":"artifact","id":artifact}],"conditionType":"workflow-state","conditionValue":"state=COMPLETE"
+        }));Ok(Value::Null)
+    }).unwrap();
+    set_prerequisite(
+        &s,
+        json!({"kind":"milestone","refId":milestone,"requiredState":"ready"}),
+    );
+    let prior = s.read().unwrap();
+    let publish =
+        s.mutate(|d| evidence::patch(d, &mentor_account(), artifact, json!({"status":"draft"})));
+    assert!(matches!(publish, Err(Conflict(_))));
+    assert!(Arc::ptr_eq(&prior, &s.read().unwrap()));
+}

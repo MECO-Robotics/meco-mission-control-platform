@@ -91,12 +91,16 @@ fn drop_material(d: &mut Collections, user: &Identity, key: &str, _: Value) -> R
     ]
     .iter()
     .any(|k| records(d, k).iter().any(|r| r["materialId"] == key))
+        || records(d, "machineQualifications")
+            .iter()
+            .any(|q| q["machineId"] == key)
         || records(d, "tasks")
             .iter()
             .any(|r| r["manufacturingDetails"]["material"]["materialId"] == key)
     {
         return Err(Conflict("Catalog item is referenced."));
     }
+    detach_targets(d, &[("material", &HashSet::from([key.to_owned()]))])?;
     remove(d, user, TABLE, "material", key)
 }
 fn history(d: &Collections, _: &Identity, key: &str) -> Result<Value> {

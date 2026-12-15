@@ -54,6 +54,14 @@ fn normalize(d: &Collections, t: &mut Value) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn eligible(task: &Value, member: &Value, season: &Value) -> bool {
+    let role = member["role"].as_str().unwrap_or_default();
+    active(member, season)
+        && matches!(role, "student" | "lead" | "mentor" | "unknown")
+        && (member["id"] != task["ownerId"] || matches!(role, "student" | "lead"))
+        && (member["id"] != task["mentorId"] || role == "mentor")
+}
+
 fn validate(d: &Collections, t: &Value, old: &Value) -> Result<()> {
     let p = reference(d, "projects", &t["projectId"])?;
     let ty = reference(d, "workTypes", &t["workTypeId"])?;
@@ -79,12 +87,7 @@ fn validate(d: &Collections, t: &Value, old: &Value) -> Result<()> {
         .filter(|id| !id.is_null())
     {
         let m = reference(d, "members", id)?;
-        let role = m["role"].as_str().unwrap_or_default();
-        if !active(m, &p["seasonId"])
-            || !matches!(role, "student" | "lead" | "mentor" | "unknown")
-            || (id == &t["ownerId"] && !matches!(role, "student" | "lead"))
-            || (id == &t["mentorId"] && role != "mentor")
-        {
+        if !eligible(t, m, &p["seasonId"]) {
             return Err(Bad("Invalid assignment or season."));
         }
     }

@@ -282,6 +282,7 @@ fn drop_item(d: &mut Collections, user: &Identity, key: &str, _: Value) -> Resul
     if !list(&record(d, TABLE, key)?["receipts"]).is_empty() {
         return Err(Conflict("Purchase has receipt history."));
     }
+    detach_targets(d, &[("purchase-item", &HashSet::from([key.to_owned()]))])?;
     remove(d, user, TABLE, "purchase-item", key)
 }
 fn receive(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> Result<Value> {

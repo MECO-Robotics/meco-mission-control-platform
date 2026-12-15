@@ -15,7 +15,8 @@ use crate::{
 };
 pub use api::routes;
 use axum::Router;
-pub(crate) use dependencies::refresh_waiting;
+pub(crate) use dependencies::{protect_completion, refresh_waiting};
+pub(crate) use edit::eligible;
 pub(crate) use shared::current_order;
 use shared::*;
 use std::sync::Arc;

@@ -322,6 +322,7 @@ impl Store {
         let mut data = old.data.clone();
         let item = change(&mut data)?;
         crate::readiness::refresh(&mut data, &old.data);
+        crate::tasks::protect_completion(&old.data, &data)?;
         let tx = db.transaction()?;
         for (name, items) in &mut data {
             if Arc::ptr_eq(items, &old.data[name]) {

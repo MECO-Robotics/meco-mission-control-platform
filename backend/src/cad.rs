@@ -197,6 +197,20 @@ mod tests {
             200,
         )
         .await;
+        request(&api, &format!("{base}/finalize"), json!({}), 409).await;
+        let review = request(&api, &format!("{base}/hierarchy-review"), Value::Null, 200).await;
+        let issues = array(&review["unresolved"]);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i["code"] == "cad_part_outside_mapped_hierarchy")
+        );
+        assert!(issues.iter().any(|i| i["code"] == "cad_part_match_missing"));
+        let part = &review["partMatchProposals"][0]["cadPartDefinitionSourceId"];
+        request(&api,&format!("{base}/hierarchy-review/apply"),json!({
+            "decisions":[{"nodeId":child,"targetKind":"SUBSYSTEM"}],
+            "partMatchConfirmations":[{"cadPartDefinitionSourceId":part,"targetPartDefinitionId":null}]
+        }),200).await;
         request(&api, &format!("{base}/finalize"), json!({}), 200).await;
         drop(api);
         let reopened = app(dir.path());

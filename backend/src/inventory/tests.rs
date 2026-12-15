@@ -316,6 +316,14 @@ async fn signoff_revocation_invalidates_machine_pairing() {
         signed,
         send(&mentor, "POST", qual, demonstration, 200).await
     );
+    send(
+        &mentor,
+        "DELETE",
+        &format!("/api/materials/{}", text(id)),
+        Value::Null,
+        409,
+    )
+    .await;
     let pair = json!({"operationId":"pair","machineId":id,"previousId":null,"operatorId":"demo-member-1","operatorSignoff":signed["item"]["id"],"supervisorId":null,"supervisorSignoff":null});
     send(&mentor, "POST", pairing, pair, 200).await;
     let valid = send(&student, "GET", pairing, Value::Null, 200).await;
@@ -326,4 +334,43 @@ async fn signoff_revocation_invalidates_machine_pairing() {
     send(&mentor, "POST", qual, revoke, 200).await;
     let invalid = send(&student, "GET", pairing, Value::Null, 200).await;
     assert!(invalid["issue"].is_string());
+}
+
+#[tokio::test]
+async fn deleting_inventory_preserves_evidence_subjects_and_detaches_optional_links() {
+    let store = Arc::new(Store::tutorial().unwrap());
+    let mentor = client(&store, "mentor", "demo-member-5");
+    let material=send(&mentor,"POST","/api/materials",json!({"name":"Test tube","category":"metal","unit":"mm","location":"Shelf","reorderPoint":null,"preferredVendorId":null}),201).await;
+    let key = &material["item"]["id"];
+    let link = json!({"kind":"material","id":key});
+    let group = "team-mechanical";
+    store
+        .mutate(|d| {
+            rows(d, "artifacts")[0]["targetRefs"] = json!([link]);
+            rows(d, "testResults")[0]["targetRefs"] =
+                json!([link,{"kind":"responsible-group","id":group}]);
+            detach_targets(
+                d,
+                &[("responsible-group", &HashSet::from([group.to_owned()]))],
+            )?;
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let url = format!("/api/materials/{}", text(key));
+    send(&mentor, "DELETE", &url, Value::Null, 409).await;
+    let ws = store.read().unwrap();
+    assert_eq!(ws.data["testResults"][0]["targetRefs"], json!([link]));
+    assert_eq!(ws.data["artifacts"][0]["targetRefs"], json!([link]));
+    store
+        .mutate(|d| {
+            rows(d, "testResults")[0]["targetRefs"] =
+                json!([{"kind":"milestone","id":"drive-practice-apr-25"}]);
+            Ok(Value::Null)
+        })
+        .unwrap();
+    send(&mentor, "DELETE", &url, Value::Null, 200).await;
+    assert_eq!(
+        store.read().unwrap().data["artifacts"][0]["targetRefs"],
+        json!([])
+    );
 }

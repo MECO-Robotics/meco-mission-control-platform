@@ -99,22 +99,129 @@ fn valid_target(d: &Collections, m: &Value, project: &Value) -> bool {
             .and_then(|m| find(&d["subsystems"], text(&m["subsystemId"])))
             .is_ok_and(|s| &s["projectId"] == project),
         "PART_DEFINITION" => find(&d["partDefinitions"], key).is_ok(),
-        "PART_INSTANCE" => find(&d["partInstances"], key).is_ok(),
+        "PART_INSTANCE" => find(&d["partInstances"], key).is_ok_and(|part| {
+            let location = &part["location"];
+            let sub = if location["kind"] == "installed" {
+                &location["subsystemId"]
+            } else {
+                &part["intendedSubsystemId"]
+            };
+            project.is_null()
+                || sub.is_null()
+                || find(&d["subsystems"], text(sub)).is_ok_and(|s| s["projectId"] == *project)
+        }),
         _ => false,
     }
 }
-fn unresolved(d: &Collections, r: &Value) -> Vec<Value> {
-    let root_ids: HashSet<_> = array(&r["nodes"])
+fn unresolved(d: &Collections, r: &Value, parts: &[Value]) -> Vec<Value> {
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    let mut issue = |code: &str, kind: &str, id: &Value, message: &str| {
+        if seen.insert((code.to_owned(), text(id).to_owned())) {
+            issues.push(json!({"code":code,"severity":"BLOCKING","sourceKind":kind,"sourceId":id,"message":message}));
+        }
+    };
+    let mut confirmed = HashMap::new();
+    for m in array(&r["mappings"]) {
+        if !valid_target(d, m, &r["item"]["projectId"]) {
+            issue(
+                "cad_mapping_target_missing",
+                text(&m["sourceKind"]),
+                &m["sourceId"],
+                "The CAD target is missing or belongs to another project.",
+            );
+        }
+        if m["status"] == "CONFIRMED" {
+            confirmed.insert(text(&m["sourceId"]), m);
+        }
+    }
+    let nodes: HashMap<_, _> = array(&r["nodes"])
         .iter()
-        .filter(|v| v["depth"] == 0)
-        .map(|v| text(&v["id"]))
+        .map(|v| (text(&v["id"]), v))
         .collect();
-    array(&r["mappings"]).iter().filter_map(|m|{
-        let code=if !valid_target(d,m,&r["item"]["projectId"]){"cad_mapping_target_missing"}
-            else if m["sourceKind"]=="ASSEMBLY_NODE"&&!root_ids.contains(text(&m["sourceId"]))&&(m["status"]!="CONFIRMED"||m["targetKind"]=="UNMAPPED"){"cad_unresolved_assembly"}
-            else{return None};
-        Some(json!({"code":code,"severity":"BLOCKING","sourceKind":m["sourceKind"],"sourceId":m["sourceId"],"message":"Review the CAD target before finalizing."}))
-    }).collect()
+    let has_ancestor = |v: &Value, kind: &str| {
+        let mut parent = nodes.get(text(&v["parentAssemblyNodeId"]));
+        while let Some(node) = parent {
+            if confirmed
+                .get(text(&node["id"]))
+                .is_some_and(|m| m["targetKind"] == kind)
+            {
+                return true;
+            }
+            parent = nodes.get(text(&node["parentAssemblyNodeId"]));
+        }
+        false
+    };
+    for node in array(&r["nodes"]) {
+        let mapping = confirmed
+            .get(text(&node["id"]))
+            .copied()
+            .unwrap_or(&Value::Null);
+        let kind = text(&mapping["targetKind"]);
+        let depth = node["depth"].as_u64().unwrap_or_default();
+        if depth == 1 && !matches!(kind, "SUBSYSTEM" | "REFERENCE_GEOMETRY" | "IGNORE") {
+            issue(
+                "cad_unresolved_subsystem_layer",
+                "ASSEMBLY_NODE",
+                &node["sourceId"],
+                "Review the subsystem layer.",
+            );
+        } else if depth > 1
+            && !matches!(
+                kind,
+                "SUBSYSTEM" | "MECHANISM" | "COMPONENT_ASSEMBLY" | "REFERENCE_GEOMETRY" | "IGNORE"
+            )
+        {
+            issue(
+                "cad_unresolved_mechanism_layer",
+                "ASSEMBLY_NODE",
+                &node["sourceId"],
+                "Review the mechanism layer.",
+            );
+        }
+        if kind == "COMPONENT_ASSEMBLY"
+            && mapping["targetId"].is_null()
+            && !has_ancestor(node, "MECHANISM")
+        {
+            issue(
+                "cad_component_assembly_missing_parent",
+                "ASSEMBLY_NODE",
+                &node["sourceId"],
+                "A component assembly needs a parent mechanism.",
+            );
+        }
+    }
+    for part in parts {
+        let id = &part["cadPartDefinitionId"];
+        if part["status"] != "EXACT"
+            && !confirmed
+                .get(text(id))
+                .is_some_and(|m| matches!(text(&m["targetKind"]), "PART_DEFINITION" | "IGNORE"))
+        {
+            let code = if part["status"] == "AMBIGUOUS" {
+                "cad_part_match_ambiguous"
+            } else {
+                "cad_part_match_missing"
+            };
+            issue(
+                code,
+                "PART_DEFINITION",
+                id,
+                "Review the part definition match.",
+            );
+        }
+    }
+    for instance in array(&r["instances"]) {
+        if !has_ancestor(instance, "SUBSYSTEM") {
+            issue(
+                "cad_part_outside_mapped_hierarchy",
+                "PART_INSTANCE",
+                &instance["partDefinitionId"],
+                "A part is outside a mapped subsystem.",
+            );
+        }
+    }
+    issues
 }
 
 struct Tree<'a> {
@@ -290,7 +397,7 @@ async fn read(
                 let parts=proposals(d,r);
                 let index=parts.iter().map(|p|(text(&p["cadPartDefinitionId"]),p)).collect::<HashMap<_,_>>();
                 let roots=Tree::build(r).visit("",true,Some(&index));
-                json!({"snapshotId":key,"root":roots.first(),"roots":roots,"partMatchProposals":parts,"unresolved":unresolved(d,r),"warnings":r["warnings"]})
+                json!({"snapshotId":key,"root":roots.first(),"roots":roots,"partMatchProposals":parts,"unresolved":unresolved(d,r,&parts),"warnings":r["warnings"]})
             }
             "part-match-proposals"=>json!({"snapshotId":key,"items":proposals(d,r)}),
             "diff"=>diff(d,r),
@@ -417,6 +524,7 @@ async fn update(
         let mut rules=Vec::new();
         if !finalize{
             let sources:HashMap<String,Value>=sources(&record).map(|s|(text(&s["id"]).to_owned(),s.clone())).collect();
+            let has_project=!record["item"]["projectId"].is_null();
             let list=record["mappings"].as_array_mut().ok_or(ApiError::Internal)?;
             let mut positions=HashMap::new();
             for (i,m) in list.iter().enumerate(){
@@ -436,12 +544,14 @@ async fn update(
                             return Err(ApiError::bad("CAD decision and source kind disagree."));
                         }
                         m["targetKind"]=if confirmation{json!("PART_DEFINITION")}else{decision["targetKind"].clone()};
-                        m["targetId"]=decision[if confirmation{"targetPartDefinitionId"}else{"targetId"}].clone();
+                        m["targetId"]=if m["targetKind"]=="COMPONENT_ASSEMBLY"&&!decision["parentMechanismId"].is_null(){
+                            decision["parentMechanismId"].clone()
+                        }else{decision[if confirmation{"targetPartDefinitionId"}else{"targetId"}].clone()};
                         m["status"]=decision.get("status").cloned().unwrap_or_else(||json!("CONFIRMED"));
                         m["confidence"]=decision.get("confidence").cloned().unwrap_or_else(||json!("MANUAL"));
                         if !matches!(text(&m["status"]),"CONFIRMED"|"PROPOSED"|"REJECTED"|"NEEDS_REVIEW")||!matches!(text(&m["confidence"]),"HIGH"|"MEDIUM"|"LOW"|"MANUAL"){return Err(ApiError::bad("Invalid mapping review."))}
                         m["reviewedBy"]=json!(user.email);m["reviewedAt"]=json!(timestamp);m["updatedAt"]=json!(timestamp);
-                        if decision["applyToFuture"]==true{
+                        if decision["applyToFuture"]==true&&has_project{
                             let source=&sources[text(&m["sourceId"])];
                             let rule=json!({"id":id(),"createdAt":timestamp,"createdBy":user.email,"createdFromSnapshotId":key,"sourceKind":m["sourceKind"],
                                 "matchStrategy":"STABLE_SIGNATURE","matchValue":source["stableSignature"],"active":true,
@@ -458,7 +568,7 @@ async fn update(
                 rows(d,"cadRules").insert(0,rule.clone());
             }
         }
-        let issues=unresolved(d,&record);
+        let issues=unresolved(d,&record,&proposals(d,&record));
         if issues.iter().any(|i|i["code"]=="cad_mapping_target_missing")||finalize&&!issues.is_empty()&&body["allowUnresolved"]!=true{return Err(ApiError::Conflict("CAD mapping issues need review."))}
         let snapshot=&mut record["item"];
         let state=if finalize{"finalized"}else if issues.is_empty(){"mapped"}else{"mapping_review"};
@@ -470,4 +580,46 @@ async fn update(
         rows(d,"cadSnapshots")[index]=record;
         Ok(output)
     })).await.map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_targets_follow_installed_or_intended_subsystem_project() {
+        let mut data = Collections::from([
+            ("subsystems".to_owned(), Arc::default()),
+            ("partInstances".to_owned(), Arc::default()),
+        ]);
+        rows(&mut data, "subsystems").extend([
+            json!({"id":"a","projectId":"p1"}),
+            json!({"id":"b","projectId":"p2"}),
+        ]);
+        let part = json!({"id":"part","intendedSubsystemId":"a","location":{"kind":"installed","subsystemId":"b"}});
+        rows(&mut data, "partInstances").push(part);
+        let mapping = json!({"targetKind":"PART_INSTANCE","targetId":"part"});
+        assert!(!valid_target(&data, &mapping, &json!("p1")));
+        assert!(valid_target(&data, &mapping, &json!("p2")));
+        rows(&mut data, "partInstances")[0]["location"] = json!({"kind":"inventory"});
+        assert!(valid_target(&data, &mapping, &json!("p1")));
+        assert!(!valid_target(&data, &mapping, &json!("p2")));
+    }
+
+    #[test]
+    fn confirmed_component_needs_a_mechanism_and_depth_one_requires_a_subsystem() {
+        let mut record = json!({
+            "nodes":[{"id":"sub","sourceId":"1","depth":1},{"id":"component","sourceId":"2","parentAssemblyNodeId":"sub","depth":2}],
+            "mappings":[{"sourceId":"sub","targetKind":"SUBSYSTEM","status":"CONFIRMED"},{"sourceId":"component","targetKind":"COMPONENT_ASSEMBLY","status":"CONFIRMED"}]
+        });
+        let d = Collections::new();
+        assert_eq!(
+            unresolved(&d, &record, &[])[0]["code"],
+            "cad_component_assembly_missing_parent"
+        );
+        record["mappings"][0]["targetKind"] = json!("MECHANISM");
+        let issues = unresolved(&d, &record, &[]);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["code"], "cad_unresolved_subsystem_layer");
+    }
 }
