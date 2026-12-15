@@ -172,6 +172,11 @@ import {
 import {
   buildBootstrapResponse,
   readBootstrapSelection,
+  selectDependencyScope,
+  selectProjects,
+  selectReports,
+  selectRosterSource,
+  selectTaskScope,
 } from "./helpers/bootstrapSelection";
 import {
   bootstrapPayloadSchema,
@@ -955,11 +960,9 @@ export async function registerRoutes(
       return;
     }
 
-    const bootstrap = buildBootstrapResponse(
-      getSnapshot(),
-      readBootstrapSelection(request.query),
-    );
-    const paginated = paginateItems(bootstrap.reports, request.query);
+    const snapshot = getSnapshot();
+    const { activeProjectIds } = selectProjects(snapshot, readBootstrapSelection(request.query));
+    const paginated = paginateItems(selectReports(snapshot, activeProjectIds), request.query);
 
     return {
       items: paginated.items,
@@ -1008,11 +1011,8 @@ export async function registerRoutes(
       return;
     }
 
-    const bootstrap = buildBootstrapResponse(
-      getSnapshot(),
-      readBootstrapSelection(request.query),
-    );
-    const projectIds = new Set(bootstrap.projects.map((project) => project.id));
+    const { seasonScopedProjects } = selectProjects(getSnapshot(), readBootstrapSelection(request.query));
+    const projectIds = new Set(seasonScopedProjects.map((project) => project.id));
     const paginated = paginateItems(getFindings().filter((finding) => projectIds.has(finding.projectId)), request.query);
 
     return {
@@ -1522,7 +1522,8 @@ export async function registerRoutes(
 
     const snapshot = getSnapshot();
     const personId = readPersonFilter(request);
-    const items = filterTasksForPerson(personId).map((task) => ({
+    const page = paginateItems(filterTasksForPerson(personId), request.query);
+    const items = page.items.map((task) => ({
       id: task.id,
       projectId: task.projectId,
       workTypeId: task.workTypeId,
@@ -1549,14 +1550,9 @@ export async function registerRoutes(
       gate: evaluateTaskCompletion(task, snapshot),
       isBlocked: Boolean(task.isBlocked),
       isWaitingOnDependency: isTaskWaitingOnDependencies(task, snapshot),
-                  requiresDocumentation: task.requiresDocumentation,
+      requiresDocumentation: task.requiresDocumentation,
     }));
-    const paginated = paginateItems(items, request.query);
-
-    return {
-      items: paginated.items,
-      pagination: paginated.pagination,
-    };
+    return { items, pagination: page.pagination };
   });
 
   app.get("/api/iterations", async (request, reply) => {
@@ -2336,11 +2332,10 @@ export async function registerRoutes(
       return;
     }
 
-    const bootstrap = buildBootstrapResponse(
-      getSnapshot(),
-      readBootstrapSelection(request.query),
-    );
-    const paginated = paginateItems(bootstrap.taskDependencies, request.query);
+    const snapshot = getSnapshot();
+    const scope = selectTaskScope(snapshot, readBootstrapSelection(request.query));
+    const { scopedTaskDependencies } = selectDependencyScope(snapshot, scope);
+    const paginated = paginateItems(scopedTaskDependencies, request.query);
 
     return {
       items: paginated.items,
@@ -3002,8 +2997,9 @@ export async function registerRoutes(
     }
 
     const selection = readBootstrapSelection(request.query);
-    const snapshot = buildBootstrapResponse(getSnapshot(), selection);
-    return buildRosterInsights(snapshot);
+    const snapshot = getSnapshot();
+    const scope = selectTaskScope(snapshot, selection);
+    return buildRosterInsights(selectRosterSource(snapshot, selection, scope));
   });
 
   app.get("/api/manufacturing/processes", async (request, reply) => {
