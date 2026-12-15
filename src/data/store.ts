@@ -34,7 +34,7 @@ import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
 import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
-import { derivePartInstanceReadiness } from "../domain/readiness";
+import { matchesMilestoneCondition } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
 import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
 import { applyDriveEvidence, type DriveCommand } from "../domain/driveEvidence";
@@ -169,149 +169,6 @@ export interface AuditMutationContext {
 const REDACTED_AUDIT_VALUE = "[redacted]";
 const SENSITIVE_AUDIT_FIELD_PATTERN =
   /(password|passcode|secret|token|credential|authorization|authHeader|cookie|session|privateKey|apiKey)/i;
-
-function parseIterationCondition(conditionValue: string) {
-  const normalized = conditionValue.trim().toLowerCase();
-  const match = normalized.match(/^iteration\s*(?:([<>]=?|==|=)\s*)?(\d+)$/);
-  if (!match) {
-    return null;
-  }
-
-  const [, rawOperator, iterationText] = match;
-  const parsedIteration = Number.parseInt(iterationText, 10);
-  if (!Number.isFinite(parsedIteration)) {
-    return null;
-  }
-
-  return {
-    operator: rawOperator === "==" || rawOperator === "=" || rawOperator === undefined ? "=" : rawOperator,
-    iteration: Math.max(1, Math.trunc(parsedIteration)),
-  };
-}
-
-function normalizeStateValue(value: string) {
-  return value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-}
-
-function extractComparableState(targetRef: MilestoneRequirement["targetRefs"][number]) {
-  if (targetRef.kind === "artifact") {
-    const artifact = currentSnapshot.artifacts.find((candidate) => candidate.id === targetRef.id);
-    if (!artifact) {
-      return null;
-    }
-
-    return normalizeStateValue(artifact.status);
-  }
-
-  if (targetRef.kind === "part-instance") {
-    const partInstance = currentSnapshot.partInstances.find(
-      (candidate) => candidate.id === targetRef.id,
-    );
-    if (!partInstance) {
-      return null;
-    }
-
-    return normalizeStateValue(derivePartInstanceReadiness(partInstance, currentSnapshot));
-  }
-
-  return null;
-}
-
-function extractComparableIteration(targetRef: MilestoneRequirement["targetRefs"][number]) {
-  if (targetRef.kind === "subsystem") {
-    const subsystem = currentSnapshot.subsystems.find((candidate) => candidate.id === targetRef.id);
-    return subsystem?.iteration;
-  }
-
-  if (targetRef.kind === "mechanism") {
-    const mechanism = currentSnapshot.mechanisms.find((candidate) => candidate.id === targetRef.id);
-    return mechanism?.iteration;
-  }
-
-  return undefined;
-}
-
-function isConditionSatisfied({
-  targetRef,
-  conditionType,
-  conditionValue,
-}: { targetRef: MilestoneRequirement["targetRefs"][number] } & Pick<MilestoneRequirement, "conditionType" | "conditionValue">) {
-  if (conditionType === "custom") {
-    return conditionValue.trim().toLowerCase() === "in_scope";
-  }
-
-  if (conditionType === "iteration") {
-    const parsed = parseIterationCondition(conditionValue);
-    if (!parsed) {
-      return false;
-    }
-
-    const actualIteration = extractComparableIteration(targetRef);
-    if (typeof actualIteration !== "number") {
-      return false;
-    }
-
-    if (parsed.operator === "=") {
-      return actualIteration === parsed.iteration;
-    }
-    if (parsed.operator === ">=") {
-      return actualIteration >= parsed.iteration;
-    }
-    if (parsed.operator === ">") {
-      return actualIteration > parsed.iteration;
-    }
-    if (parsed.operator === "<=") {
-      return actualIteration <= parsed.iteration;
-    }
-    if (parsed.operator === "<") {
-      return actualIteration < parsed.iteration;
-    }
-
-    return false;
-  }
-
-  const parsedState = normalizeStateValue(conditionValue.replace(/^state\s*=\s*/i, ""));
-  if (!parsedState.length || parsedState === "STATE") {
-    return false;
-  }
-
-  const actualState = extractComparableState(targetRef);
-  if (!actualState) {
-    return false;
-  }
-
-  const stateAliases: Record<string, string[]> = {
-    COMPLETE: ["COMPLETE", "DONE", "PASS", "PASSED", "OK", "PUBLISHED", "INSTALLED"],
-    IN_REVIEW: ["IN_REVIEW", "REVIEW", "UNDER_REVIEW", "REVIEWING"],
-    QA_PASSED: ["QA_PASSED", "PASSED", "APPROVED", "COMPLETE", "PUBLISHED"],
-  };
-
-  return (
-    actualState === parsedState ||
-    (stateAliases[parsedState] ?? []).includes(actualState)
-  );
-}
-
-function matchesMilestoneRequirement({
-  milestoneRequirement,
-  targetType,
-  targetId,
-}: {
-  milestoneRequirement: ReadonlyData<MilestoneRequirement>;
-  targetType: string;
-  targetId: string;
-}) {
-  const targetRef = milestoneRequirement.targetRefs.find((ref) => ref.kind === targetType && ref.id === targetId);
-  if (!targetRef) {
-    return false;
-  }
-
-  if (milestoneRequirement.conditionType === "custom") {
-    return true;
-  }
-
-  return isConditionSatisfied({ targetRef, conditionType: milestoneRequirement.conditionType, conditionValue: milestoneRequirement.conditionValue });
-}
 
 function normalizeMemberSeasonMembership(
   member: Member,
@@ -981,21 +838,23 @@ export interface TaskTargetLink {
   targetId: string;
 }
 
+function taskTargetLink(task: Task, targetType: TaskTargetType, targetId: string): TaskTargetLink {
+  return {
+    id: `${task.id}:${targetType}:${targetId}`,
+    taskId: task.id,
+    taskTitle: task.title,
+    projectId: task.projectId,
+    workstreamId: task.workstreamIds[0] ?? null,
+    subsystemId: task.subsystemIds[0] ?? "",
+    targetType,
+    targetId,
+  };
+}
+
 function flattenTaskTargets(task: Task): TaskTargetLink[] {
   const links: TaskTargetLink[] = [];
-  const appendTargets = (targetType: TaskTargetType, targetIds: string[]) => {
-    for (const targetId of targetIds) {
-      links.push({
-        id: `${task.id}:${targetType}:${targetId}`,
-        taskId: task.id,
-        taskTitle: task.title,
-        projectId: task.projectId,
-        workstreamId: task.workstreamIds[0] ?? null,
-        subsystemId: task.subsystemIds[0] ?? "",
-        targetType,
-        targetId,
-      });
-    }
+  const appendTargets = (type: TaskTargetType, ids: string[]) => {
+    for (const id of ids) links.push(taskTargetLink(task, type, id));
   };
 
   appendTargets("project", [task.projectId]);
@@ -1941,122 +1800,79 @@ export function getFindings(): FindingListItem[] {
   return buildFindings(currentSnapshot);
 }
 
-export function getTaskTargets() {
-  const taskTargets = currentSnapshot.tasks.flatMap((task) => flattenTaskTargets(task));
-  const taskById = new Map(currentSnapshot.tasks.map((task) => [task.id, task]));
-  const evidenceTargets = currentSnapshot.artifacts.flatMap((artifact) =>
-    artifact.targetRefs.flatMap((ref) => {
-      if (ref.kind !== "task") return [];
+function taskTargetsWithEvidence(tasks: Task[]) {
+  const links = tasks.flatMap(flattenTaskTargets);
+  const taskById = new Map(tasks.map(task => [task.id, task]));
+  for (const artifact of currentSnapshot.artifacts) {
+    for (const ref of artifact.targetRefs) {
+      if (ref.kind !== "task") continue;
       const task = taskById.get(ref.id);
-      if (!task) return [];
-      return [{
-        id: `${task.id}:artifact:${artifact.id}`,
-        taskId: task.id,
-        taskTitle: task.title,
-        projectId: task.projectId,
-        workstreamId: task.workstreamIds[0] ?? null,
-        subsystemId: task.subsystemIds[0] ?? "",
-        targetType: "artifact" as const,
-        targetId: artifact.id,
-      }];
-    }),
-  );
-  return [...taskTargets, ...evidenceTargets];
+      if (task) links.push(taskTargetLink(task, "artifact", artifact.id));
+    }
+  }
+  return links;
 }
 
-function matchTaskTargetsToMilestoneRequirements(
-  targets: ReturnType<typeof flattenTaskTargets>,
-  requirements: readonly ReadonlyData<MilestoneRequirement>[],
-) {
-  const matchedRequirementIdsByMilestone = new Map<string, Set<string>>();
+export function getTaskTargets() {
+  return taskTargetsWithEvidence(currentSnapshot.tasks);
+}
 
-  for (const target of targets) {
-    for (const requirement of requirements) {
-      if (
-        !matchesMilestoneRequirement({
-          milestoneRequirement: requirement,
-          targetType: target.targetType,
-          targetId: target.targetId,
-        })
-      ) {
-        continue;
-      }
+function milestoneMatches(tasks: Task[], onlyMilestoneId?: string) {
+  type Match = { requirementIds: Set<string>; explicit: boolean };
+  const matches = new Map<string, Map<string, Match>>();
+  function match(taskId: string, milestoneId: string) {
+    const milestones = matches.get(taskId) ?? new Map<string, Match>();
+    const result = milestones.get(milestoneId) ?? { requirementIds: new Set<string>(), explicit: false };
+    milestones.set(milestoneId, result);
+    matches.set(taskId, milestones);
+    return result;
+  }
 
-      const matchedRequirementIds =
-        matchedRequirementIdsByMilestone.get(requirement.milestoneId) ?? new Set<string>();
-      matchedRequirementIds.add(requirement.id);
-      matchedRequirementIdsByMilestone.set(requirement.milestoneId, matchedRequirementIds);
+  const byTarget = new Map<string, ReadonlyData<MilestoneRequirement>[]>();
+  for (const requirement of getMilestoneRequirements()) {
+    if (onlyMilestoneId && requirement.milestoneId !== onlyMilestoneId) continue;
+    for (const ref of requirement.targetRefs) {
+      // A custom target establishes association even when its meaning cannot certify readiness.
+      if (requirement.conditionType !== "custom" && !matchesMilestoneCondition(currentSnapshot, requirement, ref)) continue;
+      const key = `${ref.kind}:${ref.id}`;
+      const bucket = byTarget.get(key) ?? [];
+      bucket.push(requirement);
+      byTarget.set(key, bucket);
     }
   }
 
-  return matchedRequirementIdsByMilestone;
+  for (const { taskId, targetType, targetId } of taskTargetsWithEvidence(tasks)) {
+    if (targetType === "milestone" && (!onlyMilestoneId || targetId === onlyMilestoneId)) {
+      match(taskId, targetId).explicit = true;
+    }
+    for (const requirement of byTarget.get(`${targetType}:${targetId}`) ?? []) {
+      match(taskId, requirement.milestoneId).requirementIds.add(requirement.id);
+    }
+  }
+  return matches;
 }
 
 export function getMilestonesForTask(taskId: string): MilestoneMatch[] {
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === taskId);
-  if (!task) {
-    return [];
-  }
-
-  const taskTargets = flattenTaskTargets(task);
-  const matchedMilestoneIds = matchTaskTargetsToMilestoneRequirements(
-    taskTargets,
-    getMilestoneRequirements(),
-  );
-  const explicitScheduleMilestoneIds = new Set(
-    taskTargets
-      .filter((target) => target.targetType === "milestone")
-      .map((target) => target.targetId),
-  );
-
-  for (const milestoneId of explicitScheduleMilestoneIds) {
-    if (!matchedMilestoneIds.has(milestoneId)) {
-      matchedMilestoneIds.set(milestoneId, new Set<string>());
-    }
-  }
-
-  const milestoneOrder = new Map(
-    currentSnapshot.milestones.map((milestone, index) => [milestone.id, index] as const),
-  );
-
-  return Array.from(matchedMilestoneIds.entries())
-    .sort(([left], [right]) => {
-      return (milestoneOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
-        (milestoneOrder.get(right) ?? Number.MAX_SAFE_INTEGER);
-    })
-    .map(([milestoneId, requirementIds]) => ({
-      milestoneId,
-      matchedRequirementIds: Array.from(requirementIds),
-      isExplicitScheduleRef: explicitScheduleMilestoneIds.has(milestoneId),
+  const task = currentSnapshot.tasks.find(candidate => candidate.id === taskId);
+  if (!task) return [];
+  const matches = milestoneMatches([task]).get(taskId);
+  if (!matches) return [];
+  const order = new Map(currentSnapshot.milestones.map((item, index) => [item.id, index]));
+  return [...matches]
+    .sort(([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+    .map(([milestoneId, match]) => ({
+      milestoneId, matchedRequirementIds: [...match.requirementIds], isExplicitScheduleRef: match.explicit,
     }));
 }
 
 export function getTasksForMilestone(milestoneId: string): TaskMilestoneMatch[] {
-  const requirements = getMilestoneRequirements().filter(
-    (requirement) => requirement.milestoneId === milestoneId,
-  );
-
-  return currentSnapshot.tasks
-    .map((task) => {
-      const taskTargets = flattenTaskTargets(task);
-      const matchedRequirementIds =
-        matchTaskTargetsToMilestoneRequirements(taskTargets, requirements).get(milestoneId) ??
-        new Set<string>();
-      const isExplicitScheduleRef = taskTargets.some(
-        (target) => target.targetType === "milestone" && target.targetId === milestoneId,
-      );
-
-      if (matchedRequirementIds.size > 0 || isExplicitScheduleRef) {
-        return {
-          taskId: task.id,
-          matchedRequirementIds: Array.from(matchedRequirementIds),
-          isExplicitScheduleRef,
-        };
-      }
-
-      return null;
-    })
-    .filter((match): match is TaskMilestoneMatch => match !== null);
+  const matches = milestoneMatches(currentSnapshot.tasks, milestoneId);
+  return currentSnapshot.tasks.flatMap(task => {
+    const match = matches.get(task.id)?.get(milestoneId);
+    return match ? [{
+      taskId: task.id, matchedRequirementIds: [...match.requirementIds], isExplicitScheduleRef: match.explicit,
+    }] : [];
+  });
 }
 
 export function getRisks(): SnapshotView["risks"] {
@@ -3770,40 +3586,29 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
   return activeSnapshotState().current.tasks.find((record) => record.id === savedTask.id)!;
 }
 
-function buildScopeRequirementsForMilestone(input: {
-  milestoneId: string;
-  projectIds: string[];
-}) {
-  const requirements: MilestoneRequirement[] = [];
-  let sortOrder = 1;
+function milestoneScope(ids: string[], previousSeasonId?: string) {
+  const projectIds = uniqueIds(ids);
+  const seasonId = projectIds.map(id => findProject(id)?.seasonId).find(Boolean)
+    ?? previousSeasonId ?? currentSnapshot.seasons[0]?.id ?? "default-season";
+  return { projectIds, seasonId };
+}
 
-  for (const projectId of uniqueIds(input.projectIds)) {
-    requirements.push({
-      id: `${input.milestoneId}:scope:project:${projectId}`,
-      milestoneId: input.milestoneId,
-      targetRefs: [{ kind: "project", id: projectId }],
-      conditionType: "custom",
-      conditionValue: "in_scope",
-      required: true,
-      sortOrder: sortOrder++,
-      notes: "",
-    });
-  }
-
-  return requirements;
+function milestoneRequirementsFor(milestone: Milestone) {
+  const prefix = `${milestone.id}:scope:project:`;
+  const existing = currentSnapshot.milestoneRequirements ?? [];
+  const retained = existing.filter(item => item.milestoneId !== milestone.id || !item.id.startsWith(prefix));
+  const scopes = milestone.projectIds.map<MilestoneRequirement>((projectId, index) => ({
+    id: prefix + projectId, milestoneId: milestone.id, targetRefs: [{ kind: "project", id: projectId }],
+    conditionType: "custom", conditionValue: "in_scope", required: true, sortOrder: index + 1, notes: "",
+  }));
+  return [...retained, ...scopes];
 }
 
 export function createMilestone(input: MilestoneInput) {
   assertCalendarInterval(input.startAt, input.endAt);
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const seasonId =
-    input.projectIds
-      .map((projectId) => findProject(projectId)?.seasonId ?? null)
-      .find((candidate): candidate is string => Boolean(candidate)) ??
-    fallbackSeasonId;
   const milestone: Milestone = {
     id: randomUUID(),
-    seasonId,
+    ...milestoneScope(input.projectIds),
     title: input.title,
     type: input.type,
     date: input.date ?? null,
@@ -3812,24 +3617,15 @@ export function createMilestone(input: MilestoneInput) {
     endAt: input.endAt,
     isExternal: input.isExternal,
     description: input.description,
-    projectIds: input.projectIds,
     status: input.status ?? "planned",
     photoUrl: input.photoUrl ?? "",
   };
 
-  replaceCurrentSnapshot({
+  publishAuditedSnapshot({
     ...currentSnapshot,
     milestones: [...currentSnapshot.milestones, milestone],
-    milestoneRequirements: [
-      ...(currentSnapshot.milestoneRequirements ?? []),
-      ...buildScopeRequirementsForMilestone({
-        milestoneId: milestone.id,
-        projectIds: milestone.projectIds ?? [],
-      }),
-    ],
-  });
-
-  recordAuditAction({
+    milestoneRequirements: milestoneRequirementsFor(milestone),
+  }, {
     operation: "create",
     entityType: "milestone",
     entityId: milestone.id,
@@ -4468,109 +4264,57 @@ function assertCompletedTaskDependencyIsSatisfied(dependency: ReadonlyData<TaskD
   }
 }
 
-export function updateMilestone(milestoneId: string, input: Partial<MilestoneInput>) {
-  const currentMilestone = currentSnapshot.milestones.find((milestone) => milestone.id === milestoneId);
-  if (!currentMilestone) {
-    return null;
+function assertMilestoneRecordsRemainValid(updated: Milestone, milestones: Milestone[]) {
+  const { id } = updated;
+  const published = currentSnapshot.scoutingForms?.find(form => form.eventId === id);
+  if (published) {
+    const scope = formScope({ ...getSnapshot(), milestones }, id);
+    if (scope.teamId !== published.teamId || scope.seasonId !== published.seasonId) {
+      throw Object.assign(new Error("A published scouting form must remain in its original competition team and season."), { statusCode: 409 });
+    }
   }
-
-  const publishedForm = currentSnapshot.scoutingForms?.find(f => f.eventId === milestoneId);
-  if (publishedForm) {
-    const scope=formScope({...getSnapshot(),milestones:currentSnapshot.milestones.map(m=>m.id===milestoneId?{...m,...input}:m)},milestoneId);
-    if (scope.teamId!==publishedForm.teamId || scope.seasonId!==publishedForm.seasonId) throw Object.assign(new Error("A published scouting form must remain in its original competition team and season."),{statusCode:409});
+  if (!isRobotCompetition(getSnapshot(), updated)) {
+    if (currentSnapshot.matchBriefs?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("A signed match brief must remain in its robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.allianceSelections?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.pitInterviews?.some(row => row.eventId === id)) {
+      throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
+    }
+    if (currentSnapshot.pitAssistance?.some(row => row.eventId === id) ||
+        currentSnapshot.matchTurnarounds?.some(row => row.id === id && row.rounds.length) ||
+        currentSnapshot.scoutingSheets?.some(row => row.eventId === id && row.entries.length)) {
+      throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
+    }
   }
-  if (currentSnapshot.matchBriefs?.some(row=>row.eventId===milestoneId) && !isRobotCompetition(getSnapshot(),{...currentMilestone,...input})) {
-    throw Object.assign(new Error("A signed match brief must remain in its robot competition."),{statusCode:409});
-  }
-  if (currentSnapshot.allianceSelections?.some(row => row.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("Signed selections must remain in their robot competition."), { statusCode: 409 });
-  }
-  if (currentSnapshot.pitInterviews?.some(visit => visit.eventId === milestoneId) && !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("Recorded pit visits must remain in a robot competition."), { statusCode: 409 });
-  }
-  if ((currentSnapshot.pitAssistance?.some(row => row.eventId === milestoneId) || currentSnapshot.matchTurnarounds?.some(row => row.id === milestoneId && row.rounds.length) || currentSnapshot.scoutingSheets?.some(row => row.eventId === milestoneId && row.entries.length > 0)) &&
-    !isRobotCompetition(getSnapshot(), { ...currentMilestone, ...input })) {
-    throw Object.assign(new Error("An event with signed pit, scouting or inspection records must remain a robot competition."), { statusCode: 409 });
-  }
-  if (input.type && !isPackingMilestone(input.type) && currentSnapshot.packingManifests?.some(row => row.id === milestoneId && row.lines.length)) {
+  if (!isPackingMilestone(updated.type) && currentSnapshot.packingManifests?.some(row => row.id === id && row.lines.length)) {
     throw Object.assign(new Error("An event with a packing manifest must remain a competition, practice or demo."), { statusCode: 409 });
   }
-  assertCalendarInterval(input.startAt === undefined ? currentMilestone.startAt : input.startAt, input.endAt === undefined ? currentMilestone.endAt : input.endAt);
-  let updatedMilestone: Milestone | null = null;
-  const desiredProjectIds = input.projectIds === undefined ? undefined : uniqueIds(input.projectIds);
-  const nextProjectIds = desiredProjectIds ?? (currentMilestone.projectIds ?? []);
-  const fallbackSeasonId = currentSnapshot.seasons[0]?.id ?? "default-season";
-  const nextSeasonId =
-    nextProjectIds
-      .map((projectId) => findProject(projectId)?.seasonId ?? null)
-      .find((candidate): candidate is string => Boolean(candidate)) ??
-    currentMilestone.seasonId ??
-    fallbackSeasonId;
+}
 
-  updatedMilestone = {
-    ...currentMilestone,
-    ...input,
-    seasonId: nextSeasonId,
-    projectIds: nextProjectIds,
-    status: input.status ?? currentMilestone.status,
-    photoUrl: input.photoUrl === undefined ? currentMilestone.photoUrl : input.photoUrl,
+export function updateMilestone(milestoneId: string, input: Partial<MilestoneInput>) {
+  const previous = currentSnapshot.milestones.find(item => item.id === milestoneId);
+  if (!previous) return null;
+
+  const updated = {
+    ...previous, ...input,
+    ...milestoneScope(input.projectIds ?? previous.projectIds, previous.seasonId),
   };
+  const milestones = currentSnapshot.milestones.map(item => item.id === milestoneId ? updated : item);
+  assertMilestoneRecordsRemainValid(updated, milestones);
+  assertCalendarInterval(updated.startAt, updated.endAt);
 
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
-    milestones: currentSnapshot.milestones.map((milestone) =>
-      milestone.id === milestoneId ? updatedMilestone! : milestone,
-    ),
+  publishAuditedSnapshot({
+    ...currentSnapshot, milestones, milestoneRequirements: milestoneRequirementsFor(updated),
+  }, {
+    operation: "update", entityType: "milestone", entityId: milestoneId,
+    entityLabel: updated.title, projectIds: updated.projectIds,
+    detailsJson: getSeasonAuditDetails(previous, updated),
+    changedFields: collectChangedFields(previous, updated),
   });
-
-  if (updatedMilestone) {
-    const desiredScopeRequirementIds = new Set(
-      buildScopeRequirementsForMilestone({
-        milestoneId: updatedMilestone.id,
-        projectIds: updatedMilestone.projectIds ?? [],
-      }).map((req) => req.id),
-    );
-
-    const existing = currentSnapshot.milestoneRequirements ?? [];
-    const retained = existing.filter((req) => {
-      if (req.milestoneId !== updatedMilestone!.id) {
-        return true;
-      }
-
-      // Keep non-scope requirements untouched. Scope requirements track milestone project membership.
-      if (!req.id.startsWith(`${updatedMilestone!.id}:scope:`)) {
-        return true;
-      }
-
-      return desiredScopeRequirementIds.has(req.id);
-    });
-
-    const retainedIds = new Set(retained.map((req) => req.id));
-    const additions = buildScopeRequirementsForMilestone({
-      milestoneId: updatedMilestone.id,
-      projectIds: updatedMilestone.projectIds ?? [],
-    }).filter((req) => !retainedIds.has(req.id));
-
-    replaceCurrentSnapshot({
-      ...currentSnapshot,
-      milestoneRequirements: [...retained, ...additions],
-    });
-
-    recordAuditAction({
-      operation: "update",
-      entityType: "milestone",
-      entityId: updatedMilestone.id,
-      entityLabel: updatedMilestone.title,
-      projectIds: updatedMilestone.projectIds,
-      detailsJson: getSeasonAuditDetails(currentMilestone, updatedMilestone),
-      changedFields: collectChangedFields(
-        currentMilestone,
-        updatedMilestone,
-      ),
-    });
-  }
-
-  return updatedMilestone;
+  return updated;
 }
 
 export function readSponsorDesk(projectId: string, actorId: string) {

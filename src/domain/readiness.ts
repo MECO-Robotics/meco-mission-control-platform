@@ -96,37 +96,53 @@ export function derivePartInstanceReadiness(
   return relatedTasks.some(task => task.status === "waiting-for-qa") ? "qa" : "not-ready";
 }
 
-function requirementSatisfied(requirement: ReadonlyData<MilestoneRequirement>, snapshot: SnapshotView): boolean {
-  if (requirement.conditionType === "custom") return requirement.targetRefs.length > 0 && requirement.conditionValue.trim().toLowerCase() === "in_scope";
-  return requirement.targetRefs.length > 0 && requirement.targetRefs.every((targetRef) => {
-  if (requirement.conditionType === "iteration") {
-    const match = requirement.conditionValue.trim().match(/^iteration\s*(?:([<>]=?|==|=)\s*)?(\d+)$/i);
-    if (!match) return false;
-    const target = targetRef.kind === "subsystem"
-      ? snapshot.subsystems.find((item) => item.id === targetRef.id)
-      : targetRef.kind === "mechanism"
-        ? snapshot.mechanisms.find((item) => item.id === targetRef.id)
-        : undefined;
-    if (!target) return false;
-    const operator = match[1] ?? "=";
-    const expected = Number(match[2]);
-    return operator === ">=" ? target.iteration >= expected
-      : operator === ">" ? target.iteration > expected
-        : operator === "<=" ? target.iteration <= expected
-          : operator === "<" ? target.iteration < expected
-            : target.iteration === expected;
+type Requirement = ReadonlyData<MilestoneRequirement>;
+type Target = ReadonlyData<DomainReference>;
+
+function targetIteration(snapshot: SnapshotView, target: Target) {
+  switch (target.kind) {
+    case "subsystem": return snapshot.subsystems.find(item => item.id === target.id)?.iteration;
+    case "mechanism": return snapshot.mechanisms.find(item => item.id === target.id)?.iteration;
+    case "part-instance": {
+      const part = snapshot.partInstances.find(item => item.id === target.id);
+      return snapshot.partDefinitions.find(item => item.id === part?.partDefinitionId)?.iteration;
+    }
   }
-  const state = requirement.conditionValue.replace(/^state\s*=\s*/i, "").trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-  if (targetRef.kind === "artifact") {
-    const actual = snapshot.artifacts.find((item) => item.id === targetRef.id)?.status;
-    return actual?.toUpperCase().replace(/-/g, "_") === state || (state === "COMPLETE" && actual === "published");
+}
+
+function matchesIteration(actual: number | undefined, condition: string) {
+  const match = condition.trim().match(/^iteration\s*(?:([<>]=?|==|=)\s*)?(\d+)$/i);
+  if (!match || actual === undefined) return false;
+  const expected = Math.max(1, Number(match[2]));
+  if (!Number.isFinite(expected)) return false;
+  switch (match[1]) {
+    case ">=": return actual >= expected;
+    case ">": return actual > expected;
+    case "<=": return actual <= expected;
+    case "<": return actual < expected;
+    default: return actual === expected;
   }
-  if (targetRef.kind === "part-instance") {
-    const part = snapshot.partInstances.find((item) => item.id === targetRef.id);
-    return part ? derivePartInstanceReadiness(part, snapshot).toUpperCase().replace(/-/g, "_") === state : false;
+}
+
+function normalizeState(value: string) {
+  return value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+}
+
+export function matchesMilestoneCondition(snapshot: SnapshotView, requirement: Requirement, target: Target) {
+  const { conditionType, conditionValue } = requirement;
+  if (conditionType === "custom") return conditionValue.trim().toLowerCase() === "in_scope";
+  if (conditionType === "iteration") return matchesIteration(targetIteration(snapshot, target), conditionValue);
+
+  const expected = normalizeState(conditionValue.replace(/^state\s*=\s*/i, ""));
+  if (target.kind === "artifact") {
+    const status = snapshot.artifacts.find(item => item.id === target.id)?.status;
+    if (!status) return false;
+    return normalizeState(status) === expected ||
+      (status === "published" && (expected === "COMPLETE" || expected === "QA_PASSED"));
   }
-  return false;
-  });
+  if (target.kind !== "part-instance") return false;
+  const part = snapshot.partInstances.find(item => item.id === target.id);
+  return Boolean(part && normalizeState(derivePartInstanceReadiness(part, snapshot)) === expected);
 }
 
 export function deriveMilestoneReadiness(milestone: ReadonlyData<Milestone>, snapshot: SnapshotView): ReadinessStatus {
@@ -135,12 +151,21 @@ export function deriveMilestoneReadiness(milestone: ReadonlyData<Milestone>, sna
     (ref.kind === "milestone" && ref.id === milestone.id) ||
     (ref.kind === "project" && projectIds.has(ref.id)),
   )) return "blocked";
-  const required = (snapshot.milestoneRequirements ?? []).filter((item) => item.milestoneId === milestone.id && item.required);
-  const verificationCriteria = required.filter((item) =>
-    !(item.conditionType === "custom" && item.conditionValue.trim().toLowerCase() === "in_scope"),
-  );
-  if (verificationCriteria.length === 0) return "not-ready";
-  if (required.some((item) => !requirementSatisfied(item, snapshot))) return "not-ready";
-  if (required.some((item) => item.targetRefs.some((ref) => ref.kind === "part-instance" && snapshot.partInstances.some((part) => part.id === ref.id && derivePartInstanceReadiness(part, snapshot) === "qa")))) return "qa";
+
+  let hasVerification = false;
+  const partIds = new Set<string>();
+  for (const requirement of snapshot.milestoneRequirements ?? []) {
+    if (requirement.milestoneId !== milestone.id || !requirement.required) continue;
+    if (!requirement.targetRefs.length) return "not-ready";
+    if (requirement.conditionType !== "custom") hasVerification = true;
+    for (const ref of requirement.targetRefs) {
+      if (!matchesMilestoneCondition(snapshot, requirement, ref)) return "not-ready";
+      if (ref.kind === "part-instance") partIds.add(ref.id);
+    }
+  }
+  if (!hasVerification) return "not-ready";
+  if (partIds.size && snapshot.partInstances.some(part =>
+    partIds.has(part.id) && derivePartInstanceReadiness(part, snapshot) === "qa"
+  )) return "qa";
   return "ready";
 }

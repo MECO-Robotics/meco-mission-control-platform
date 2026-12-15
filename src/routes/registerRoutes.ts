@@ -1717,22 +1717,14 @@ export async function registerRoutes(
       return reply;
     }
 
-    const projectIds = Array.from(new Set(parsed.data.projectIds));
-    const milestoneProjectValidation = validateMilestoneProjectLinks(projectIds);
+    const milestoneProjectValidation = validateMilestoneProjectLinks(parsed.data.projectIds);
     if (milestoneProjectValidation) {
       return reply.code(400).send({
         message: milestoneProjectValidation,
       });
     }
 
-    const milestone = createMilestone({
-      ...parsed.data,
-      endAt: parsed.data.endAt ?? null,
-      description: parsed.data.description ?? "",
-      projectIds,
-      photoUrl: parsed.data.photoUrl ?? "",
-    });
-
+    const milestone = createMilestone(parsed.data);
     return reply.code(201).send({
       item: milestone,
     });
@@ -1757,37 +1749,14 @@ export async function registerRoutes(
         });
       }
 
-      const nextProjectIds =
-        parsed.data.projectIds === undefined
-          ? currentMilestone.projectIds ?? []
-          : Array.from(new Set(parsed.data.projectIds));
-      const milestoneProjectValidation = validateMilestoneProjectLinks(nextProjectIds);
+      const milestoneProjectValidation = validateMilestoneProjectLinks(parsed.data.projectIds ?? currentMilestone.projectIds);
       if (milestoneProjectValidation) {
         return reply.code(400).send({
           message: milestoneProjectValidation,
         });
       }
 
-      const milestone = updateMilestone(request.params.milestoneId, {
-        ...parsed.data,
-        endAt:
-          parsed.data.endAt === undefined
-            ? currentMilestone.endAt
-            : parsed.data.endAt,
-        description:
-          parsed.data.description === undefined
-            ? currentMilestone.description
-            : parsed.data.description,
-        projectIds: [...nextProjectIds],
-        photoUrl:
-          parsed.data.photoUrl === undefined
-            ? currentMilestone.photoUrl
-            : parsed.data.photoUrl,
-      });
-
-      return {
-        item: milestone,
-      };
+      return { item: updateMilestone(request.params.milestoneId, parsed.data) };
     },
   );
 

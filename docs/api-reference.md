@@ -114,7 +114,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `POST /api/milestones`: create a milestone.
 - `PATCH /api/milestones/:milestoneId`: update a milestone.
 - `DELETE /api/milestones/:milestoneId`: delete a milestone.
-- `GET /api/tasks/:taskId/milestones`: list milestones matched to a task.
+- `GET /api/tasks/:taskId/milestones`: list milestones matched to a task. Both lookup directions include explicit schedule links and matching requirement targets. Artifacts link through their task references. Part instances use the iteration of their definition. An individual matching target can link a task even when other required targets keep the milestone unready.
 - `GET /api/milestones/:milestoneId/tasks`: list tasks matched to a milestone.
 
 ## Tasks And Blockers

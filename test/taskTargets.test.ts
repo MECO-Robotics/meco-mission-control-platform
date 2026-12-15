@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { taskRecordTargetsSchema } from "../src/domain/taskTargets";
-import { getSnapshot } from "../src/data/store";
+import { getSnapshot, resetStore } from "../src/data/store";
 import { withIntegrationApp } from "./helpers/appIntegrationHarness";
 
 const targetFields = ["workstreamIds", "subsystemIds", "mechanismIds", "partInstanceIds"] as const;
@@ -37,12 +37,36 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     const renamed = await patch({ title: "Renamed array task" });
     assert.equal(renamed.statusCode, 200, renamed.body);
     for (const field of targetFields) assert.deepEqual(renamed.json().item[field], selected.json().item[field]);
+    const snapshot = getSnapshot();
+    const milestone = { ...snapshot.milestones[0], id: "verification", projectIds: [task.projectId] };
+    const artifact = {
+      ...snapshot.artifacts[0], projectId: task.projectId, status: "published" as const,
+      targetRefs: [{ kind: "task" as const, id: task.id }],
+    };
+    const requirement = { milestoneId: milestone.id, required: true, notes: "" };
+    resetStore({
+      ...snapshot,
+      artifacts: [artifact],
+      milestones: [...snapshot.milestones, milestone],
+      milestoneRequirements: [
+        { ...requirement, id: "publication", sortOrder: 1, conditionType: "workflow-state",
+          conditionValue: "state=COMPLETE", targetRefs: [{ kind: "artifact", id: artifact.id }] },
+        { ...requirement, id: "revision", sortOrder: 2, conditionType: "iteration",
+          conditionValue: "iteration>=1", targetRefs: [{ kind: "part-instance", id: task.partInstanceIds[0] }] },
+      ],
+    });
+    const linked = async () => (await app.inject({ method: "GET", url: `${url}/milestones` })).json().items;
+    const reverse = (await app.inject({ method: "GET", url: `/api/milestones/${milestone.id}/tasks` })).json().items;
+    const expected = { matchedRequirementIds: ["revision", "publication"], isExplicitScheduleRef: false };
+    assert.deepEqual(await linked(), [{ milestoneId: milestone.id, ...expected }]);
+    assert.deepEqual(reverse.find((item: { taskId: string }) => item.taskId === task.id), { taskId: task.id, ...expected });
     const cleared = await patch({ workstreamIds: [], mechanismIds: [], partInstanceIds: [] });
     assert.equal(cleared.statusCode, 200, cleared.body);
     assert.deepEqual(cleared.json().item.workstreamIds, []);
     assert.deepEqual(cleared.json().item.mechanismIds, []);
     assert.deepEqual(cleared.json().item.partInstanceIds, []);
     assert.deepEqual(cleared.json().item.subsystemIds, ["drive"]);
+    assert.deepEqual(await linked(), [{ milestoneId: milestone.id, matchedRequirementIds: ["publication"], isExplicitScheduleRef: false }]);
     for (const invalid of [{ subsystemId: "drive" }, { subsystemIds: [] }, { subsystemIds: ["missing"] }, { workstreamIds: null }]) {
       const before = getSnapshot();
       const rejected = await patch(invalid);
