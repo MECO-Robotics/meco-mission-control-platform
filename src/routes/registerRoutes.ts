@@ -2378,7 +2378,10 @@ export async function registerRoutes(
     if (!parsed) return reply;
     const current = getResponsibleGroups().find((group) => group.id === request.params.groupId);
     if (!current) return reply.code(404).send({ message: "Team not found." });
-    const issue = validateTeamSelection(getSnapshot(), { ...current, ...parsed.data });
+    // Only explicit primary assignments are commands. The store recomputes primaries after membership changes.
+    const issue = validateTeamSelection(getSnapshot(), {
+      ...current, ...parsed.data, primaryMemberIds: parsed.data.primaryMemberIds ?? [],
+    });
     if (issue) return reply.code(issue.status).send({ message: issue.message });
     return { item: updateResponsibleGroup(current.id, parsed.data, buildTaskAuditContext(request)) };
   });
