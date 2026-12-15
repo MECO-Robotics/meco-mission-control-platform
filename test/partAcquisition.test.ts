@@ -94,5 +94,31 @@ test("part acquisition rejects inconsistent input and placements track their own
       assert.equal(getSnapshot(), linked);
     }
     assert.equal((await patchPart({ intendedSubsystemId: "drive", location: stock })).statusCode, 200);
+
+    const risk = await app.inject({ method: "POST", url: "/api/risks", headers, payload: {
+      projectId: task.json().item.projectId, title: "Bench issue", detail: "Investigate fit",
+      category: "qa", severity: "medium", source: { kind: "part-instance", id: part.id }, relatedTargets: [],
+    } });
+    assert.equal(risk.statusCode, 201, risk.body);
+    const atRisk = getSnapshot();
+    const blocked = await app.inject({ method: "DELETE", url: `/api/part-instances/${part.id}`, headers });
+    assert.equal(blocked.statusCode, 409, blocked.body);
+    assert.equal(getSnapshot(), atRisk);
+    const retarget = await app.inject({ method: "PATCH", url: `/api/risks/${risk.json().item.id}`, headers,
+      payload: { source: { kind: "manual" } } });
+    assert.equal(retarget.statusCode, 200, retarget.body);
+
+    const evidence = await app.inject({ method: "POST", url: "/api/test-results", headers, payload: {
+      projectId: task.json().item.projectId, title: "Bench check", status: "pass",
+      targetRefs: [{ kind: "part-instance", id: part.id }, { kind: "task", id: task.json().item.id }],
+    } });
+    assert.equal(evidence.statusCode, 201, evidence.body);
+    const tested = getSnapshot();
+    for (const url of [`/api/part-instances/${part.id}`, `/api/tasks/${task.json().item.id}`]) {
+      const response = await app.inject({ method: "DELETE", url, headers });
+      assert.equal(response.statusCode, 409, response.body);
+      assert.match(response.json().message, /evidence/);
+      assert.equal(getSnapshot(), tested);
+    }
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });

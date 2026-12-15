@@ -1684,7 +1684,7 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
     currentSnapshot.responsibleGroups.filter((candidate) => candidate.id !== groupId),
     currentSnapshot.members,
   );
-  const detached = detachTargets("responsible-group", new Set([groupId]));
+  const detached = detachTargets({ "responsible-group": new Set([groupId]) });
   publishAuditedSnapshot({
     ...detached,
     responsibleGroups: remainingGroups,
@@ -1704,17 +1704,20 @@ export function removeResponsibleGroup(groupId: string, auditContext: AuditMutat
   return group;
 }
 
-function detachTargets(kind: "responsible-group" | "mechanism", ids: ReadonlySet<string>): PlatformSnapshot {
-  if (!ids.size) return currentSnapshot;
-  const matches = (ref: DomainReference) => ref.kind === kind && ids.has(ref.id);
+function detachTargets(removed: Partial<Record<DomainReference["kind"], ReadonlySet<string>>>): PlatformSnapshot {
+  const matches = (ref: DomainReference) => removed[ref.kind === "manufacturing-details" ? "task" : ref.kind]?.has(ref.id) ?? false;
+  if (currentSnapshot.risks.some(risk => risk.source.kind !== "manual" && matches(risk.source))) {
+    throw Object.assign(new Error("Retarget the linked risk source before deleting this record."), { statusCode: 409 });
+  }
   const linked = (row: { targetRefs: DomainReference[] }) => row.targetRefs.some(matches);
-  if (kind === "mechanism") {
-    const evidence = [currentSnapshot.testResults, currentSnapshot.qaFindings, currentSnapshot.testFindings, currentSnapshot.designIterations];
-    const reports = [currentSnapshot.qaReports, currentSnapshot.teamReports];
-    if (evidence.some(rows => rows.some(linked)) ||
-        reports.some(rows => rows.some(row => row.status === "reviewed" && linked(row)))) {
-      throw Object.assign(new Error("Archive mechanisms with recorded evidence to preserve their review history."), { statusCode: 409 });
-    }
+  // Team attribution may be cleared without losing the subject of a review.
+  const losesSubject = (row: { targetRefs: DomainReference[] }) =>
+    row.targetRefs.some(ref => ref.kind !== "responsible-group" && matches(ref));
+  const evidence = [currentSnapshot.testResults, currentSnapshot.qaFindings, currentSnapshot.testFindings, currentSnapshot.designIterations];
+  const reports = [currentSnapshot.qaReports, currentSnapshot.teamReports];
+  if (evidence.some(rows => rows.some(losesSubject)) ||
+      reports.some(rows => rows.some(row => row.status === "reviewed" && losesSubject(row)))) {
+    throw Object.assign(new Error("Records linked to evidence cannot be deleted."), { statusCode: 409 });
   }
   const keep = (ref: DomainReference) => !matches(ref);
   function detach<T extends { targetRefs: DomainReference[] }>(rows: T[]) {
@@ -2813,15 +2816,12 @@ export function removeSubsystem(subsystemId: string) {
   assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: taskIdsToRemove, "part-instance": partInstanceIdsToRemove });
   assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
-  const detached = detachTargets("mechanism", mechanismIdsToRemove);
-  const risksToRemove = detached.risks.filter((risk) =>
-    ((risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && taskIdsToRemove.has(risk.source.id)) ||
-    (risk.mitigationTaskId !== null && taskIdsToRemove.has(risk.mitigationTaskId)) ||
-    risk.relatedTargets.some((target) => target.kind === "part-instance" && partInstanceIdsToRemove.has(target.id)),
-  );
-  const riskIdsToRemove = new Set(risksToRemove.map((risk) => risk.id));
-  assertRisksHaveNoCorrectiveFindingLinks(riskIdsToRemove);
-
+  const detached = detachTargets({
+    subsystem: subsystemIdsToRemove,
+    mechanism: mechanismIdsToRemove,
+    "part-instance": partInstanceIdsToRemove,
+    task: taskIdsToRemove,
+  });
   replaceCurrentSnapshot({
     ...detached,
     subsystems: currentSnapshot.subsystems.filter(
@@ -2840,13 +2840,6 @@ export function removeSubsystem(subsystemId: string) {
     workLogs: currentSnapshot.workLogs.filter(
       (workLog) => !taskIdsToRemove.has(workLog.taskId),
     ),
-    qaReports: detached.qaReports.filter(
-      (report) => !report.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
-    ),
-    qaRequests: detached.qaRequests?.filter(
-      (request) => !request.targetRefs.some((ref) => ref.kind === "task" && taskIdsToRemove.has(ref.id)),
-    ),
-    risks: detached.risks.filter((risk) => !riskIdsToRemove.has(risk.id)),
   });
 
   recordAuditAction({
@@ -2881,12 +2874,7 @@ function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
 }
 
 function assertTasksHaveNoCorrectiveLinks(taskIds: ReadonlySet<string>) {
-  const reportIdsToRemove = new Set(currentSnapshot.qaReports
-    .filter((report) => report.targetRefs.some((ref) => ref.kind === "task" && taskIds.has(ref.id)))
-    .map((report) => report.id));
-  const reportDeletionLosesCorrectiveHistory = currentSnapshot.qaReports.some((report) => reportIdsToRemove.has(report.id) && (report.followUpTaskId != null || report.followUpRiskId != null)) ||
-    [...currentSnapshot.qaFindings, ...currentSnapshot.testFindings].some((finding) => finding.reportId != null && reportIdsToRemove.has(finding.reportId));
-  const referenced = reportDeletionLosesCorrectiveHistory ||
+  const referenced =
     currentSnapshot.qaReports.some((report) => report.followUpTaskId != null && taskIds.has(report.followUpTaskId)) ||
     [...currentSnapshot.qaFindings, ...currentSnapshot.testFindings].some((finding) => finding.correctiveTaskId != null && taskIds.has(finding.correctiveTaskId)) ||
     currentSnapshot.risks.some((risk) => risk.mitigationTaskId != null && taskIds.has(risk.mitigationTaskId));
@@ -3171,7 +3159,7 @@ export function removePartDefinition(partDefinitionId: string) {
   assertPartInstancesHaveNoReceiptHistory(removedPartInstanceIds);
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets({ "part-definition": new Set([partDefinitionId]), "part-instance": removedPartInstanceIds }),
     partDefinitions: currentSnapshot.partDefinitions.filter(
       (candidate) => candidate.id !== partDefinitionId,
     ),
@@ -3193,14 +3181,6 @@ export function removePartDefinition(partDefinitionId: string) {
         partInstanceIds,
       });
     }),
-    purchaseItems: currentSnapshot.purchaseItems.map((item) =>
-      item.partDefinitionId === partDefinitionId
-        ? {
-            ...item,
-            partDefinitionId: null,
-          }
-        : item,
-    ),
   };
   replaceCurrentSnapshot(markChangedTaskCompletionScopes(currentSnapshot, nextSnapshot));
 
@@ -3346,7 +3326,7 @@ export function removePartInstance(partInstanceId: string) {
   assertPartInstancesHaveNoReceiptHistory(removed);
 
   const nextSnapshot = {
-    ...currentSnapshot,
+    ...detachTargets({ "part-instance": removed }),
     partInstances: currentSnapshot.partInstances.filter(
       (candidate) => candidate.id !== partInstanceId,
     ),
@@ -3466,7 +3446,7 @@ export function removeMechanism(mechanismId: string) {
   }
 
   const nextSnapshot = {
-    ...detachTargets("mechanism", new Set([mechanismId])),
+    ...detachTargets({ mechanism: new Set([mechanismId]) }),
     mechanisms: currentSnapshot.mechanisms.filter(
       (candidate) => candidate.id !== mechanismId,
     ),
@@ -5069,28 +5049,12 @@ export function removeTask(taskId: string, auditContext: AuditMutationContext = 
   assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: removed });
   assertTasksHaveNoRetainedReferences(removed);
   assertTasksHaveNoCorrectiveLinks(removed);
-  const riskIdsToRemove = new Set(currentSnapshot.risks
-    .filter((risk) => risk.mitigationTaskId === taskId || (
-      (risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && risk.source.id === taskId
-    ))
-    .map((risk) => risk.id));
-  assertRisksHaveNoCorrectiveFindingLinks(riskIdsToRemove);
-
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
+  replaceCurrentSnapshot(normalizeSnapshotTaskSerials({
+    ...detachTargets({ task: removed }),
     tasks: currentSnapshot.tasks.filter((candidate) => candidate.id !== taskId),
     workLogs: currentSnapshot.workLogs.filter((workLog) => workLog.taskId !== taskId),
-    qaReports: currentSnapshot.qaReports.filter((report) => !report.targetRefs.some((ref) => ref.kind === "task" && ref.id === taskId)),
-    qaRequests: getQaRequests().map((request) => ({ ...request, targetRefs: request.targetRefs.map((ref) => ({ ...ref })) })).filter(
-      (request) => !request.targetRefs.some((ref) => ref.kind === "task" && ref.id === taskId),
-    ),
-    taskDependencies: currentSnapshot.taskDependencies.filter(
-      (dependency) => dependency.taskId !== taskId,
-    ),
-    risks: currentSnapshot.risks.filter((risk) => !riskIdsToRemove.has(risk.id)).map((risk) => ({ ...risk, relatedTargets: risk.relatedTargets.filter((target) => !((target.kind === "task" || target.kind === "manufacturing-details") && target.id === taskId)) })),
-  });
-
-  replaceCurrentSnapshot(normalizeSnapshotTaskSerials(currentSnapshot));
+    taskDependencies: currentSnapshot.taskDependencies.filter(dependency => dependency.taskId !== taskId),
+  }));
 
   recordAuditAction({
     operation: "delete",
