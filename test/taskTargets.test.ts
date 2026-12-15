@@ -15,7 +15,7 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     });
     assert.equal(controlsWorkstream.statusCode, 201, controlsWorkstream.body);
     const payload = {
-      title: "Array target task", summary: "Exercise ordered nested targets", workTypeId: "robot:design",
+      operationId: "task-create-retry", title: "Array target task", summary: "Exercise ordered nested targets", workTypeId: "robot:design",
       partInstanceIds: ["pi-swerve-encoder-bracket-front-left", "pi-swerve-encoder-bracket-front-left"],
       scheduleRefs: [], ownerId: "ava", mentorId: "marco", dueDate: "2026-10-01",
       priority: "medium", status: "not-started", estimatedHours: 2,
@@ -37,6 +37,14 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     const renamed = await patch({ title: "Renamed array task" });
     assert.equal(renamed.statusCode, 200, renamed.body);
     for (const field of targetFields) assert.deepEqual(renamed.json().item[field], selected.json().item[field]);
+    const beforeReplay = getSnapshot();
+    const replay = await app.inject({ method: "POST", url: "/api/tasks", payload });
+    assert.equal(replay.statusCode, 201, replay.body);
+    assert.equal(replay.json().item.id, task.id);
+    assert.equal(replay.json().item.title, "Renamed array task");
+    const conflict = await app.inject({ method: "POST", url: "/api/tasks", payload: { ...payload, title: "Different" } });
+    assert.equal(conflict.statusCode, 409, conflict.body);
+    assert.equal(getSnapshot(), beforeReplay);
     const snapshot = getSnapshot();
     const milestone = { ...snapshot.milestones[0], id: "verification", projectIds: [task.projectId] };
     const artifact = {
@@ -67,7 +75,7 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     assert.deepEqual(cleared.json().item.partInstanceIds, []);
     assert.deepEqual(cleared.json().item.subsystemIds, ["drive"]);
     assert.deepEqual(await linked(), [{ milestoneId: milestone.id, matchedRequirementIds: ["publication"], isExplicitScheduleRef: false }]);
-    for (const invalid of [{ subsystemId: "drive" }, { subsystemIds: [] }, { subsystemIds: ["missing"] }, { workstreamIds: null }]) {
+    for (const invalid of [{ operationId: payload.operationId }, { subsystemId: "drive" }, { subsystemIds: [] }, { subsystemIds: ["missing"] }, { workstreamIds: null }]) {
       const before = getSnapshot();
       const rejected = await patch(invalid);
       assert.equal(rejected.statusCode, 400, rejected.body);
@@ -77,6 +85,12 @@ test("task commands infer ordered ancestors, preserve omitted targets, and keep 
     assert.ok(list.items.every((record: unknown) => taskRecordTargetsSchema.safeParse(record).success));
     const bootstrap = (await app.inject({ method: "GET", url: "/api/bootstrap" })).json();
     assert.ok(bootstrap.tasks.length > 0);
+    assert.equal("taskSubmissions" in bootstrap, false);
+    assert.equal(JSON.stringify(bootstrap).includes(payload.operationId), false);
+    const removed = await app.inject({ method: "DELETE", url });
+    assert.equal(removed.statusCode, 200, removed.body);
+    const deleted = await app.inject({ method: "POST", url: "/api/tasks", payload });
+    assert.equal(deleted.statusCode, 409, deleted.body);
     assert.ok(bootstrap.tasks.every((record: unknown) => taskRecordTargetsSchema.safeParse(record).success));
   }, { env: { API_RATE_LIMIT_MAX_REQUESTS: "100" } });
 });

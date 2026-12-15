@@ -848,6 +848,7 @@ export interface PlatformSnapshot {
   risks: Risk[];
   retrospectiveActions?: import("./eventRetrospective").Retro[];
   workLogs: WorkLog[];
+  taskSubmissions?: { id: string; payloadHash: string; taskId: string }[];
   workLogSubmissions?: { id: string; actorId: string; payloadHash: string }[];
   meetings: Meeting[];
   events: ScheduleEvent[];

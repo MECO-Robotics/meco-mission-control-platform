@@ -135,6 +135,7 @@ const taskFieldsSchema = z.object({
 }).strict();
 
 export const taskSchema = taskFieldsSchema.extend({
+  operationId: z.string().trim().min(8).max(128).optional(),
   status: z.enum(["not-started", "in-progress", "waiting-for-qa", "complete", "unrecorded"]),
   responsibleGroupId: taskFieldsSchema.shape.responsibleGroupId.default(null),
   requestedById: taskFieldsSchema.shape.requestedById.default(null),

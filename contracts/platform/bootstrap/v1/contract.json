@@ -4442,6 +4442,11 @@
         "requiresDocumentation": {
           "default": false,
           "type": "boolean"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
         }
       },
       "required": [

@@ -3518,7 +3518,24 @@ function assertTaskLinks(task: ReadonlyData<Task>, allowArchivedResponsibleGroup
   if (message) throw Object.assign(new Error(message), { statusCode: 400 });
 }
 
-export function createTask(input: TaskInput, auditContext: AuditMutationContext = {}): ReadonlyData<Task> {
+type TaskSubmission = NonNullable<PlatformSnapshot["taskSubmissions"]>[number];
+
+// Compare the parsed command before resolving inferred targets, which may have changed since the first save.
+export function prepareTaskSubmission(accountId: string | null, operationId: string, fields: object) {
+  const id = createHash("sha256").update(JSON.stringify([accountId, operationId])).digest("hex");
+  const payloadHash = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  const previous = currentSnapshot.taskSubmissions?.find(row => row.id === id);
+  if (previous && previous.payloadHash !== payloadHash) {
+    throw Object.assign(new Error("This operation ID was already used for a different task payload."), { statusCode: 409 });
+  }
+  return { id, payloadHash, taskId: previous?.taskId };
+}
+
+export function createTask(
+  input: TaskInput,
+  auditContext: AuditMutationContext = {},
+  submission?: Omit<TaskSubmission, "taskId">,
+): ReadonlyData<Task> {
   if (input.status === "complete") throw Object.assign(new Error("A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence."), { statusCode: 409 });
   const nextSerialNumber =
     currentSnapshot.tasks.reduce((max, task) => {
@@ -3566,6 +3583,9 @@ export function createTask(input: TaskInput, auditContext: AuditMutationContext 
   const nextSnapshot = normalizeSnapshotTaskSerials({
     ...currentSnapshot,
     tasks: [...currentSnapshot.tasks, normalizedTask],
+    ...(submission && {
+      taskSubmissions: [...(currentSnapshot.taskSubmissions ?? []), { ...submission, taskId: normalizedTask.id }],
+    }),
   });
 
   const savedTask = nextSnapshot.tasks.find((task) => task.id === normalizedTask.id) ?? normalizedTask;

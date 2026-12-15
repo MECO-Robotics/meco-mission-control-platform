@@ -60,6 +60,7 @@ import {
   createTaskDependency,
   createTestResult,
   createWorkLog,
+  prepareTaskSubmission,
   replayWorkLogSubmission,
   reconstructMissingWorkLogCoverage,
   createWorkstream,
@@ -2096,9 +2097,19 @@ export async function registerRoutes(
       return reply;
     }
 
-    const targetIds = normalizeTaskTargets(parsed.data);
+    const { operationId, ...fields } = parsed.data;
+    const submission = operationId
+      ? prepareTaskSubmission(getSessionFromRequest(request)?.accountId ?? null, operationId, fields)
+      : undefined;
+    if (submission?.taskId) {
+      const item = buildTaskActionItem(submission.taskId);
+      if (!item) return reply.code(409).send({ message: "The task created by this operation has been deleted." });
+      return reply.code(201).send({ item });
+    }
+
+    const targetIds = normalizeTaskTargets(fields);
     const projectId = resolveProjectId({
-      projectId: parsed.data.projectId,
+      projectId: fields.projectId,
       subsystemId: targetIds.subsystemIds[0],
     });
     if (!projectId) {
@@ -2108,24 +2119,16 @@ export async function registerRoutes(
     }
 
     const taskInput = {
-      ...parsed.data,
+      ...fields,
       projectId,
       ...targetIds,
-      assigneeIds: uniqueIds(parsed.data.assigneeIds ?? []),
-      startDate: parsed.data.startDate === undefined ? parsed.data.dueDate : parsed.data.startDate,
-      requiresDocumentation: parsed.data.requiresDocumentation ?? false,
+      assigneeIds: uniqueIds(fields.assigneeIds ?? []),
+      startDate: fields.startDate === undefined ? fields.dueDate : fields.startDate,
+      requiresDocumentation: fields.requiresDocumentation ?? false,
     };
 
-    if (taskInput.status === "complete") return reply.code(409).send({ message: "A task cannot be created complete; completion requires existing work, documentation and reviewed QA evidence." });
-
-    const createdTask = createTask(taskInput);
-    return reply.code(201).send({
-      item: {
-        ...createdTask,
-        isBlocked: Boolean(createdTask.isBlocked),
-        isWaitingOnDependency: isTaskWaitingOnDependencies(createdTask, getSnapshot()),
-      },
-    });
+    const created = createTask(taskInput, buildTaskAuditContext(request), submission);
+    return reply.code(201).send({ item: buildTaskActionItem(created.id) });
   });
 
   app.post<{ Body: unknown; Params: { taskId: string } }>(

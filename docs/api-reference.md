@@ -120,7 +120,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 ## Tasks And Blockers
 
 - `GET /api/tasks`: list tasks, with filters and pagination handled by route helpers.
-- `POST /api/tasks`: create a task. Requires mentor, lead, or admin when auth is enabled.
+- `POST /api/tasks` creates a task. Requires mentor, lead, or admin when auth is enabled. Supply an optional `operationId` (8–128 characters after trimming) to retry the same payload within one account and workspace. An identical retry returns the current task in `201 { item }` without changing it. Reuse with a different payload or after deletion returns `409`. Omit this field on PATCH.
 - `POST /api/tasks/:taskId/claim`: claim a task for the signed-in student or lead. Optional `{ "start": true }` starts eligible unblocked work. Returns `409 task_already_claimed` when another owner claimed first.
 - `POST /api/tasks/:taskId/release`: release a task. Students can release their own task; leads, mentors, and admins can release any task.
 - `POST /api/tasks/:taskId/reassign`: assign or unassign a task owner. Requires lead, mentor, or admin when auth is enabled.
