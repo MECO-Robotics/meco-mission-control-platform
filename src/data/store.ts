@@ -850,19 +850,16 @@ function taskTargetLink(task: Task, targetType: TaskTargetType, targetId: string
   };
 }
 
-function flattenTaskTargets(task: Task): TaskTargetLink[] {
-  const links: TaskTargetLink[] = [];
-  const appendTargets = (type: TaskTargetType, ids: string[]) => {
-    for (const id of ids) links.push(taskTargetLink(task, type, id));
-  };
-
-  appendTargets("project", [task.projectId]);
-  appendTargets("workstream", uniqueIds(task.workstreamIds));
-  appendTargets("subsystem", uniqueIds(task.subsystemIds));
-  appendTargets("mechanism", uniqueIds(task.mechanismIds));
-  appendTargets("part-instance", uniqueIds(task.partInstanceIds));
-  appendTargets("milestone", task.scheduleRefs.filter((ref) => ref.kind === "milestone").map(({ id }) => id));
-
+// Task targets are unique at write and snapshot validation boundaries.
+function flattenTaskTargets(task: Task, links: TaskTargetLink[] = []): TaskTargetLink[] {
+  links.push(taskTargetLink(task, "project", task.projectId));
+  for (const id of task.workstreamIds) links.push(taskTargetLink(task, "workstream", id));
+  for (const id of task.subsystemIds) links.push(taskTargetLink(task, "subsystem", id));
+  for (const id of task.mechanismIds) links.push(taskTargetLink(task, "mechanism", id));
+  for (const id of task.partInstanceIds) links.push(taskTargetLink(task, "part-instance", id));
+  for (const ref of task.scheduleRefs) {
+    if (ref.kind === "milestone") links.push(taskTargetLink(task, "milestone", ref.id));
+  }
   return links;
 }
 
@@ -1804,8 +1801,12 @@ export function getFindings(): FindingListItem[] {
 }
 
 function taskTargetsWithEvidence(tasks: Task[]) {
-  const links = tasks.flatMap(flattenTaskTargets);
-  const taskById = new Map(tasks.map(task => [task.id, task]));
+  const links: TaskTargetLink[] = [];
+  const taskById = new Map<string, Task>();
+  for (const task of tasks) {
+    flattenTaskTargets(task, links);
+    taskById.set(task.id, task);
+  }
   for (const artifact of currentSnapshot.artifacts) {
     for (const ref of artifact.targetRefs) {
       if (ref.kind !== "task") continue;

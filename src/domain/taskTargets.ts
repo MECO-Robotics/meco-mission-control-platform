@@ -1,4 +1,4 @@
-import type { ReadonlyData, SnapshotView } from "./types";
+import type { ReadonlyData, SnapshotView, Task } from "./types";
 import { partInstanceMechanismId, partInstanceSubsystemId } from "./partInstanceLocation";
 import { uniqueIds } from "./ids";
 import { z } from "zod";
@@ -11,6 +11,19 @@ export const taskTargetsSchema = z.object({
 });
 
 export type TaskTargets = z.infer<typeof taskTargetsSchema>;
+
+export function tasksByTarget(tasks: SnapshotView["tasks"], field: keyof TaskTargets) {
+  const grouped = new Map<string, ReadonlyData<Task>[]>();
+  for (const task of tasks) {
+    const ids = task[field];
+    for (const id of ids) {
+      const group = grouped.get(id);
+      if (group) group.push(task);
+      else grouped.set(id, [task]);
+    }
+  }
+  return grouped;
+}
 
 export const taskRecordTargetsSchema = taskTargetsSchema.loose().extend({
   completionScopeReviewOrder: z.number().int().nonnegative().optional(),
