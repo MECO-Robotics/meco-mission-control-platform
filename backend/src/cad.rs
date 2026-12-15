@@ -7,7 +7,7 @@ use crate::{
     ApiError, Result, Store,
     auth::Identity,
     blocking,
-    store::{Collections, audit, rows},
+    store::{Collections, Rows, audit, rows},
 };
 use axum::{
     Extension, Json, Router,
@@ -53,7 +53,7 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
-fn find<'a>(items: &'a [Value], key: &str) -> Result<&'a Value> {
+fn find<'a>(items: &'a Rows, key: &str) -> Result<&'a Value> {
     items
         .iter()
         .find(|item| item["id"] == key)

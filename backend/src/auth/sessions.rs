@@ -11,6 +11,8 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 const WEB: i64 = 12 * 3600;
 const IDLE: i64 = 30 * 86400;
 const ABSOLUTE: i64 = 90 * 86400;
+// Only the device list uses this timestamp. Access and session expiry are checked on every request.
+const LAST_USED_INTERVAL: i64 = 60;
 const COOKIE: &str = "meco_web_session";
 
 pub(super) fn init(db: &Connection) -> crate::Result<()> {
@@ -99,10 +101,15 @@ pub(super) fn resolve(auth: &Auth, db: &Connection, token: &str, mobile: bool) -
         Some(csrf.to_owned())
     };
     let timestamp = now();
-    let (id,profile,expires):(String,String,i64)=db.query_row(
-        "SELECT id,user_json,expires FROM sessions WHERE token=?1 AND access_until>?2 AND expires>?2 AND (device_id IS NOT NULL)=?3",
-        params![hash(token),timestamp,mobile],
-        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(Error::Unauthorized)?;
+    let (id, profile, expires, last_used): (String, String, i64, i64) = db
+        .query_row(
+            "SELECT id,user_json,expires,last_used FROM sessions
+             WHERE token=?1 AND access_until>?2 AND expires>?2 AND (device_id IS NOT NULL)=?3",
+            params![hash(token), timestamp, mobile],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
+        .ok_or(Error::Unauthorized)?;
     let user = match auth.current(db, serde_json::from_str(&profile)?) {
         Ok(user) => user,
         Err(Error::Forbidden(_)) => {
@@ -111,7 +118,7 @@ pub(super) fn resolve(auth: &Auth, db: &Connection, token: &str, mobile: bool) -
         }
         Err(e) => return Err(e),
     };
-    if mobile {
+    if mobile && last_used <= timestamp - LAST_USED_INTERVAL {
         db.execute(
             "UPDATE sessions SET last_used=?1 WHERE id=?2 AND last_used<?1",
             params![timestamp, id],

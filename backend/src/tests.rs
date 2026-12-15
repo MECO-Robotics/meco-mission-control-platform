@@ -163,6 +163,10 @@ async fn invalid_seed_cannot_partially_initialize_the_database() {
     assert!(Store::open(&db, Some(&file)).is_err());
 
     seed["workstreams"] = json!([]);
+    seed["tasks"] = json!([null]);
+    std::fs::write(&file, seed.to_string()).unwrap();
+    assert!(Store::open(&db, Some(&file)).is_err());
+    seed["tasks"] = json!([]);
     seed["seasons"] =
         json!([{"id":"season","name":"Trial","type":"season","startDate":null,"endDate":null}]);
     std::fs::write(&file, seed.to_string()).unwrap();
@@ -570,4 +574,107 @@ fn seeded_readiness_and_task_flags_are_derived_before_first_read_and_persisted()
             assert_eq!(actual[key], expected[key]);
         }
     }
+}
+
+#[test]
+fn task_edits_are_atomic_and_do_not_rewrite_unrelated_rows() {
+    use crate::store::rows;
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite");
+    let file = dir.path().join("seed.json");
+    let seed = Store::tutorial()
+        .unwrap()
+        .read()
+        .unwrap()
+        .bootstrap(Default::default())
+        .unwrap();
+    std::fs::write(&file, &seed).unwrap();
+    drop(Store::open(&db, Some(&file)).unwrap());
+
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_second BEFORE UPDATE ON task_rows WHEN OLD.position=1
+         BEGIN SELECT RAISE(ABORT, 'second task locked'); END;",
+        )
+        .unwrap();
+    let store = Store::open(&db, None).unwrap();
+    store
+        .mutate(|data| {
+            rows(data, "tasks")[0]["title"] = json!("Longer title on just one task");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let committed = store.read().unwrap();
+    assert!(
+        store
+            .mutate(|data| {
+                let tasks = rows(data, "tasks");
+                tasks[0]["title"] = json!("Must roll back");
+                tasks[1]["title"] = json!("Locked");
+                Ok(Value::Null)
+            })
+            .is_err()
+    );
+    assert_eq!(committed.data["tasks"], store.read().unwrap().data["tasks"]);
+    drop(store);
+    let reopened = Store::open(&db, None).unwrap();
+    assert_eq!(
+        committed.data["tasks"],
+        reopened.read().unwrap().data["tasks"]
+    );
+}
+
+#[test]
+fn task_storage_upgrade_preserves_order_and_rejects_invalid_edits() {
+    use crate::store::rows;
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite");
+    let seed = Store::tutorial()
+        .unwrap()
+        .read()
+        .unwrap()
+        .bootstrap(Default::default())
+        .unwrap();
+    let original: Value = serde_json::from_slice(&seed).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE collections (name TEXT PRIMARY KEY, body BLOB NOT NULL)")
+        .unwrap();
+    for (name, body) in original.as_object().unwrap() {
+        conn.execute(
+            "INSERT INTO collections VALUES (?1,?2)",
+            (name, serde_json::to_vec(body).unwrap()),
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let store = Store::open(&db, None).unwrap();
+    let tasks = &store.read().unwrap().data["tasks"];
+    assert_eq!(json!(tasks), original["tasks"]);
+    for (key, bad) in [("id", tasks[1]["id"].clone()), ("title", json!(123))] {
+        assert!(
+            store
+                .mutate(|data| {
+                    rows(data, "tasks")[0][key] = bad;
+                    Ok(Value::Null)
+                })
+                .is_err()
+        );
+    }
+    store
+        .mutate(|data| {
+            let items = rows(data, "tasks");
+            items.swap(0, 1);
+            items.pop();
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let updated = store.read().unwrap();
+    assert_eq!(updated.data["tasks"][0]["id"], tasks[1]["id"]);
+    assert_eq!(updated.data["tasks"].len(), tasks.len() - 1);
+    drop(store);
+    assert_eq!(
+        Store::open(&db, None).unwrap().read().unwrap().data["tasks"],
+        updated.data["tasks"]
+    );
 }

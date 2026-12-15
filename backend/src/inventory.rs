@@ -6,7 +6,7 @@ use crate::{
     auth::Identity,
     blocking,
     scope::Selection,
-    store::{Collections, Store, audit, rows},
+    store::{Collections, Rows, Store, audit, rows},
 };
 use axum::{
     Extension, Json, Router,
@@ -101,8 +101,9 @@ fn uid() -> String {
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
-fn records<'a>(d: &'a Collections, key: &str) -> &'a [Value] {
-    d.get(key).map(|v| v.as_slice()).unwrap_or_default()
+fn records<'a>(d: &'a Collections, key: &str) -> &'a Rows {
+    static EMPTY: std::sync::LazyLock<Rows> = std::sync::LazyLock::new(Rows::default);
+    d.get(key).unwrap_or(&EMPTY)
 }
 fn find<'a>(d: &'a Collections, table: &str, key: &Value) -> Option<&'a Value> {
     key.as_str()

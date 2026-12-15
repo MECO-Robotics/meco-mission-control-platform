@@ -1,8 +1,6 @@
 use crate::{ApiError, Result, store::Collections};
 use chrono::{NaiveDate, Utc};
 use serde_json::{Value, json};
-#[cfg(test)]
-use std::sync::Arc;
 use uuid::Uuid;
 
 const PROJECTS: [&str; 6] = [
@@ -310,20 +308,20 @@ mod tests {
     #[test]
     fn workstream_updates_validate_only_supplied_fields_and_preserve_links() {
         let mut data = Collections::from([
-            ("actions".into(), Arc::default()),
+            ("actions".into(), Default::default()),
             (
                 "projects".into(),
-                Arc::new(vec![json!({"id":"a"}), json!({"id":"b"})]),
+                vec![json!({"id":"a"}), json!({"id":"b"})].into(),
             ),
             (
                 "tasks".into(),
-                Arc::new(vec![json!({"workstreamIds":["w"]})]),
+                vec![json!({"workstreamIds":["w"]})].into(),
             ),
             (
                 "workstreams".into(),
-                Arc::new(vec![
+                vec![
                     json!({"id":"w","projectId":"a","name":"QA","description":"","isArchived":false}),
-                ]),
+                ].into(),
             ),
         ]);
         let update = |body| Command::Workstream(Some("w".into()), body);
@@ -349,16 +347,14 @@ mod tests {
     #[test]
     fn process_archive_preserves_referenced_records() {
         let mut data = Collections::from([
-            ("actions".into(), Arc::default()),
+            ("actions".into(), Default::default()),
             (
                 "tasks".into(),
-                Arc::new(vec![json!({"manufacturingDetails":{"processId":"p"}})]),
+                vec![json!({"manufacturingDetails":{"processId":"p"}})].into(),
             ),
             (
                 "manufacturingProcesses".into(),
-                Arc::new(vec![
-                    json!({"id":"p","name":"Print","code":"print","isActive":true}),
-                ]),
+                vec![json!({"id":"p","name":"Print","code":"print","isActive":true})].into(),
             ),
         ]);
         let archive = || Command::Process(Some("p".into()), json!({"isActive":false}));

@@ -391,7 +391,8 @@ fn mark_scope(d: &mut Collections, ids: &HashSet<String>, remove: bool) -> Resul
         return Ok(());
     }
     let order = crate::tasks::current_order(d);
-    for task in rows(d, "tasks") {
+    for i in 0..d["tasks"].len() {
+        let task = &d["tasks"][i];
         if !list(&task["partInstanceIds"])
             .iter()
             .any(|v| ids.contains(text(v)))
@@ -403,6 +404,7 @@ fn mark_scope(d: &mut Collections, ids: &HashSet<String>, remove: bool) -> Resul
                 "Reopen the completed task before changing its evidence scope.",
             ));
         }
+        let task = &mut rows(d, "tasks")[i];
         if remove {
             task["partInstanceIds"]
                 .as_array_mut()
@@ -454,7 +456,7 @@ pub(crate) fn detach_targets(
             "targetRefs"
         };
         let mut linked = false;
-        for row in records(d, table) {
+        for row in records(d, table).iter() {
             let evidence = matches!(
                 table,
                 "testResults" | "qaFindings" | "testFindings" | "designIterations"
@@ -468,7 +470,7 @@ pub(crate) fn detach_targets(
             }
         }
         if linked {
-            for row in rows(d, table) {
+            for row in rows(d, table).iter_mut() {
                 if let Some(items) = row[key].as_array_mut() {
                     items.retain(|r| !affected(r))
                 }

@@ -120,25 +120,59 @@ async fn browser_session_survives_restart_and_requires_matching_origin_and_csrf(
     );
 }
 
+async fn issue_mobile(state: &Arc<Auth>, device: &str) -> Value {
+    sessions::issue_mobile(
+        state.clone(),
+        sessions::Login::New(
+            Identity::email("test@mecorobotics.org".into(), "mecorobotics.org"),
+            sessions::Device {
+                id: device.into(),
+                name: None,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .0
+}
+
+#[tokio::test]
+async fn mobile_activity_coalesces_writes_without_extending_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = auth(temp.path());
+    let login = issue_mobile(&state, "phone").await;
+    let token = login["token"].as_str().unwrap();
+    let db = state.db.lock().unwrap();
+    let resolve = || sessions::resolve(&state, &db, token, true);
+    let set_age = |seconds: i64| {
+        db.execute("UPDATE sessions SET last_used=?1", [now() - seconds])
+            .unwrap();
+        db.total_changes()
+    };
+
+    let before = set_age(5);
+    resolve().unwrap();
+    assert_eq!(db.total_changes(), before);
+
+    let before = set_age(60);
+    resolve().unwrap();
+    resolve().unwrap();
+    assert_eq!(db.total_changes(), before + 1);
+
+    db.execute("UPDATE sessions SET access_until=?1", [now()])
+        .unwrap();
+    let before = set_age(60);
+    assert!(matches!(resolve(), Err(Error::Unauthorized)));
+    assert_eq!(db.total_changes(), before);
+}
+
 #[tokio::test]
 async fn rotated_refresh_replay_revokes_only_the_reused_device() {
     let temp = tempfile::tempdir().unwrap();
     let state = auth(temp.path());
     let app = routes(state.clone());
-    let issue = |device: &str| {
-        sessions::issue_mobile(
-            state.clone(),
-            sessions::Login::New(
-                Identity::email("test@mecorobotics.org".into(), "mecorobotics.org"),
-                sessions::Device {
-                    id: device.into(),
-                    name: None,
-                },
-            ),
-        )
-    };
-    let one = issue("one").await.unwrap().0;
-    let two = issue("two").await.unwrap().0;
+    let one = issue_mobile(&state, "one").await;
+    let two = issue_mobile(&state, "two").await;
     let refresh = json!({"refreshToken":one["refreshToken"]});
     let route = "/api/auth/mobile/refresh";
     let (status, _, next) = call(&app, "POST", route, &[], refresh.clone()).await;
@@ -234,7 +268,7 @@ fn bootstrap_admin_yields_to_current_roster_and_clears_stale_roles() {
     let roster = |members: Vec<Value>| {
         auth.store
             .mutate(|d| {
-                *crate::store::rows(d, "members") = members;
+                *crate::store::rows(d, "members") = members.into();
                 Ok(Value::Null)
             })
             .unwrap();

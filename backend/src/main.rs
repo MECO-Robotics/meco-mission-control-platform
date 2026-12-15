@@ -21,7 +21,7 @@ use auth::Keys;
 use auth::{Auth, Identity};
 use axum::{
     Extension, Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{Method, StatusCode, header},
     middleware,
@@ -37,7 +37,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, PoisonError},
 };
-use store::{Store, validate_command};
+use store::{Store, Workspace, validate_command};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -114,7 +114,7 @@ async fn bootstrap(
         .into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Page {
     page: Option<usize>,
@@ -122,31 +122,35 @@ struct Page {
 }
 impl Page {
     fn response(&self, records: Vec<&Value>) -> Value {
+        self.response_by(records.len(), |i| records[i])
+    }
+
+    fn response_by<'a>(&self, total: usize, record: impl Fn(usize) -> &'a Value) -> Value {
         let size = self
             .page_size
             .filter(|s| matches!(s, 15 | 30 | 60))
             .unwrap_or(15);
-        let total = records.len();
         let pages = total.div_ceil(size).max(1);
         let page = self.page.unwrap_or(1).clamp(1, pages);
-        json!({"items":records[(page-1)*size..total.min(page*size)],"pagination":{
+        let mut result = json!({"pagination":{
             "page":page,"pageSize":size,"totalItems":total,"totalPages":pages,
-            "hasNextPage":page<pages,"hasPreviousPage":page>1}})
+            "hasNextPage":page<pages,"hasPreviousPage":page>1}});
+        let range = (page - 1) * size..total.min(page * size);
+        result["items"] = Value::Array(range.map(record).cloned().collect());
+        result
     }
 }
 
-fn list(name: &'static str) -> axum::routing::MethodRouter<Arc<Store>> {
-    get(
-        move |State(store): State<Arc<Store>>,
-              Query(page): Query<Page>,
-              Query(q): Query<Selection>| async move {
-            let ws = store.read()?;
+// Only workspace-wide reads belong here. Authorization and user-specific data stay outside.
+fn list_body(ws: &Workspace, name: &'static str, q: Selection, page: Page) -> Result<Bytes> {
+    ws.pages
+        .get_or_try_insert_with((name, q, page), |(_, q, page)| {
             let records = &ws.data[name];
             let result = match name {
-                "tasks" => tasks::list(&ws, &q, &page)?,
+                "tasks" => tasks::list(ws, q, page)?,
                 "milestones" | "partInstances" => {
                     // Bootstrap adds derived readiness. The collection routes return stored fields.
-                    let mut value = page.response(records.iter().collect());
+                    let mut value = page.response_by(records.len(), |i| &records[i]);
                     for row in value["items"].as_array_mut().ok_or(ApiError::Internal)? {
                         row.as_object_mut()
                             .ok_or(ApiError::Internal)?
@@ -154,9 +158,9 @@ fn list(name: &'static str) -> axum::routing::MethodRouter<Arc<Store>> {
                     }
                     value
                 }
-                "manufacturingProcesses" => json!({"items":records.as_ref()}),
+                "manufacturingProcesses" => json!({"items":records}),
                 "reports" | "taskDependencies" => {
-                    let scope = Scope::new(&ws, &q);
+                    let scope = Scope::new(ws, q);
                     page.response(
                         records
                             .iter()
@@ -170,11 +174,60 @@ fn list(name: &'static str) -> axum::routing::MethodRouter<Arc<Store>> {
                             .collect(),
                     )
                 }
-                _ => page.response(records.iter().collect()),
+                _ => page.response_by(records.len(), |i| &records[i]),
             };
-            Ok::<_, ApiError>(Json(result))
+            Ok(serde_json::to_vec(&result)?)
+        })
+}
+
+fn list(name: &'static str) -> axum::routing::MethodRouter<Arc<Store>> {
+    get(
+        move |State(store): State<Arc<Store>>,
+              Query(page): Query<Page>,
+              Query(q): Query<Selection>| async move {
+            let ws = store.read()?;
+            let body = list_body(&ws, name, q, page)?;
+            Ok::<_, ApiError>(([(header::CONTENT_TYPE, "application/json")], body))
         },
     )
+}
+
+#[cfg(test)]
+#[test]
+fn cached_pages_are_scoped_to_the_query_and_published_workspace() {
+    let store = Store::tutorial().unwrap();
+    let read = |ws: &Workspace, person, page| {
+        let q = Selection {
+            person_id: person,
+            ..Default::default()
+        };
+        let body = list_body(
+            ws,
+            "tasks",
+            q,
+            Page {
+                page: Some(page),
+                page_size: Some(15),
+            },
+        )
+        .unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()["items"].clone()
+    };
+    let old = store.read().unwrap();
+    let first = read(&old, None, 1);
+    assert_ne!(first, read(&old, None, 2));
+    assert_eq!(read(&old, Some("absent".into()), 1), json!([]));
+    store
+        .mutate(|data| {
+            store::rows(data, "tasks")[0]["title"] = json!("New title");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    assert_eq!(
+        read(&store.read().unwrap(), None, 1)[0]["title"],
+        "New title"
+    );
+    assert_eq!(read(&old, None, 1), first);
 }
 
 async fn write(

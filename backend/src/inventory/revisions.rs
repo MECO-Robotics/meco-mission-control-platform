@@ -198,7 +198,7 @@ fn sign(d: &mut Collections, user: &Identity, key: &str, mut v: Value) -> Result
         800,
     )?;
     let result = json!({"item":v["operationId"]});
-    for r in records(d, TABLE) {
+    for r in records(d, TABLE).iter() {
         if let Some(entry) = list(&r["history"])
             .iter()
             .find(|e| e["command"]["operationId"] == v["operationId"])

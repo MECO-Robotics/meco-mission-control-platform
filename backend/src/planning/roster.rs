@@ -134,7 +134,7 @@ pub(super) fn member(
     }
     if delete {
         retain_history(d, &r["id"])?;
-        for s in rows(d, "subsystems") {
+        for s in rows(d, "subsystems").iter_mut() {
             if s["responsibleEngineerId"] == r["id"] {
                 s["responsibleEngineerId"] = Value::Null
             }
@@ -142,7 +142,7 @@ pub(super) fn member(
                 v.retain(|v| v != &r["id"])
             }
         }
-        for risk in rows(d, "risks") {
+        for risk in rows(d, "risks").iter_mut() {
             if risk["createdByMemberId"] == r["id"] {
                 risk["createdByMemberId"] = Value::Null
             }
@@ -151,7 +151,7 @@ pub(super) fn member(
             }
         }
     }
-    for g in rows(d, "responsibleGroups") {
+    for g in rows(d, "responsibleGroups").iter_mut() {
         if delete || !active(r, &g["seasonId"]) {
             if let Some(v) = g["memberIds"].as_array_mut() {
                 v.retain(|v| v != &r["id"])
@@ -253,7 +253,7 @@ pub(super) fn primaries(d: &mut Collections, preferred: &str, requested: &[Value
             }
         }
     }
-    for g in rows(d, "responsibleGroups") {
+    for g in rows(d, "responsibleGroups").iter_mut() {
         g["primaryMemberIds"] = json!(
             arr(&g["memberIds"])
                 .iter()

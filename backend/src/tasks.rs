@@ -97,16 +97,13 @@ fn completion(task: &Value, data: &Collections) -> Value {
 
 // The task list filters by person only. Project and season apply to bootstrap.
 pub fn list(ws: &Workspace, q: &Selection, page: &Page) -> Result<Value> {
-    let tasks = ws.data["tasks"].iter().filter(|task| {
-        q.person_id.as_deref().is_none_or(|id| {
-            task["ownerId"] == id
-                || task["mentorId"] == id
-                || task["assigneeIds"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().any(|v| v == id))
-        })
-    });
-    let mut result = page.response(tasks.collect());
+    let tasks = &ws.data["tasks"];
+    let mut result = if let Some(person) = q.person_id.as_deref() {
+        let matches = ws.tasks.for_person(person, tasks.iter());
+        page.response_by(matches.len(), |i| &tasks[matches[i]])
+    } else {
+        page.response_by(tasks.len(), |i| &tasks[i])
+    };
     for task in result["items"].as_array_mut().ok_or(ApiError::Internal)? {
         let gate = completion(task, &ws.data);
         let label = match task["status"].as_str() {
@@ -137,6 +134,37 @@ pub fn list(ws: &Workspace, q: &Selection, page: &Page) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_pages_clamp_to_last_match_and_follow_reassignment() {
+        let store = Store::tutorial().unwrap();
+        let q = Selection {
+            person_id: Some("test-owner".into()),
+            ..Default::default()
+        };
+        let page = Page {
+            page: Some(99),
+            page_size: Some(15),
+        };
+        let read = || list(&store.read().unwrap(), &q, &page).unwrap();
+        assert_eq!(read()["items"], json!([]));
+        store
+            .mutate(|data| {
+                for task in rows(data, "tasks").iter_mut().take(16) {
+                    task["ownerId"] = json!("test-owner");
+                }
+                Ok(Value::Null)
+            })
+            .unwrap();
+        let result = read();
+        assert_eq!(result["pagination"]["totalItems"], 16);
+        assert_eq!(result["pagination"]["page"], 2);
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            result["items"][0]["id"],
+            store.read().unwrap().data["tasks"][15]["id"]
+        );
+    }
 
     #[test]
     fn completion_requires_current_review_and_real_evidence() {

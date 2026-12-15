@@ -216,7 +216,8 @@ fn invalidate(d: &mut Collections, before: &Value, after: &Value) -> Result<()> 
         return Ok(());
     }
     let order = current_order(d);
-    for t in rows(d, "tasks") {
+    for i in 0..d["tasks"].len() {
+        let t = &d["tasks"][i];
         let touched = old.iter().chain(new).any(|r| match r["kind"].as_str() {
             Some("task") => r["id"] == t["id"],
             Some("workstream" | "subsystem" | "mechanism" | "part-instance") => refs(t).contains(r),
@@ -226,7 +227,7 @@ fn invalidate(d: &mut Collections, before: &Value, after: &Value) -> Result<()> 
             if t["status"] == "complete" {
                 return Err(Conflict("Reopen the task before changing its evidence."));
             }
-            t["completionScopeReviewOrder"] = json!(order);
+            rows(d, "tasks")[i]["completionScopeReviewOrder"] = json!(order);
         }
     }
     Ok(())

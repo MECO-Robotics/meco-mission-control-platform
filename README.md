@@ -20,6 +20,20 @@ The binary reads process environment variables. See [.env.example](.env.example)
 
 Production requires HTTPS web origins and Google or mail configuration. Set `AUTH_BOOTSTRAP_ADMIN_EMAIL` to a verified account in the hosted domain before first sign-in. Use that account to create the first roster administrator and remove the setting. A roster assignment takes precedence. See [deployment and recovery](deploy/README.md).
 
+## Workspace storage
+
+The workspace uses SQLite write-ahead logging with full synchronization.
+Task edits reuse the JSON encoded for the read index. Each task keeps a
+stable database key when a neighboring task is removed. Audit entries are
+append-only. An explicit change to task order can rebuild the task table.
+Other collections still use one JSON value each.
+
+On first open, the service moves the SQLite task and audit arrays into
+individual rows in one transaction. Allow extra disk space for the larger
+tables and the write-ahead log. Stop the service and back up the entire
+data directory before upgrading. An older binary requires restoring the
+pre-upgrade backup. No reseed is needed.
+
 ## Data and resets
 
 A new database starts with the shared vendor, work type and manufacturing catalogs. Creating a season adds its six project scopes. To initialize a new file with a complete bootstrap document, set `MC_BOOTSTRAP_SEED` to a private JSON file before starting the service. It is ignored once initialized. A bootstrap export excludes session credentials, auxiliary workflow history, and files. Use a whole-directory backup for recovery.

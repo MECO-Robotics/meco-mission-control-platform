@@ -3,10 +3,7 @@ use crate::{
     store::{Collections, rows},
 };
 use serde_json::Value;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 fn values(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
@@ -257,10 +254,37 @@ fn update(d: &mut Collections, table: &str, status: impl Fn(&Collections, &Value
         rows(d, table)[i]["readinessStatus"] = next.into()
     }
 }
+fn waiting_for_qa(task: &Value) -> bool {
+    task["status"] == "waiting-for-qa"
+}
+
 pub fn refresh(d: &mut Collections, old: Option<&Collections>) {
-    let changed = |table: &str| old.is_none_or(|old| !Arc::ptr_eq(&d[table], &old[table]));
-    let parts = [
-        "tasks",
+    let changed = |table: &str| old.is_none_or(|old| !d[table].same(&old[table]));
+    let removed = old.and_then(|old| {
+        d["tasks"]
+            .single_removal(&old["tasks"])
+            .map(|i| &old["tasks"][i])
+    });
+    let parts = old.is_none_or(|old| {
+        if let Some(task) = removed {
+            return values(&task["partInstanceIds"]).next().is_some();
+        }
+        let tasks = &d["tasks"];
+        let before = &old["tasks"];
+        if tasks.single_append(before) {
+            return values(&tasks[before.len()]["partInstanceIds"])
+                .next()
+                .is_some();
+        }
+        // Inspection only depends on linked task identities and whether any await QA.
+        tasks.fields_changed(before, &["id", "partInstanceIds"])
+            || (!tasks.same(before)
+                && tasks.iter().enumerate().any(|(i, task)| {
+                    !tasks.unchanged(before, i)
+                        && values(&task["partInstanceIds"]).next().is_some()
+                        && waiting_for_qa(task) != waiting_for_qa(&before[i])
+                }))
+    }) || [
         "risks",
         "qaFindings",
         "testFindings",
@@ -281,7 +305,19 @@ pub fn refresh(d: &mut Collections, old: Option<&Collections>) {
         ]
         .into_iter()
         .any(changed);
-    let dependencies = milestones || changed("taskDependencies");
+    let dependencies = milestones
+        || changed("taskDependencies")
+        || old.is_some_and(|old| {
+            if let Some(task) = removed {
+                return d["taskDependencies"]
+                    .iter()
+                    .any(|edge| edge["kind"] == "task" && edge["refId"] == task["id"]);
+            }
+            d["tasks"].fields_changed(
+                &old["tasks"],
+                &["status", "isBlocked", "isWaitingOnDependency"],
+            )
+        });
     if parts {
         let tasks = d["tasks"].clone();
         let mut index: HashMap<&str, Vec<&Value>> = HashMap::new();
@@ -299,16 +335,54 @@ pub fn refresh(d: &mut Collections, old: Option<&Collections>) {
                 revision,
                 tasks: linked.clone().map(|t| id(t)).collect(),
             }
-            .status(
-                d,
-                linked.into_iter().any(|t| t["status"] == "waiting-for-qa"),
-            )
+            .status(d, linked.into_iter().any(|t| waiting_for_qa(t)))
         });
     }
     if milestones {
         update(d, "milestones", milestone)
     }
     if dependencies {
-        crate::tasks::refresh_waiting(d);
+        crate::tasks::refresh_waiting(d, old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use serde_json::json;
+
+    #[test]
+    fn task_status_refresh_matches_full_refresh_and_clears_waiting_owners() {
+        let mut data = Store::tutorial().unwrap().read().unwrap().data.clone();
+        let last = data["tasks"].len() - 1;
+        let target = data["tasks"][last]["id"].clone();
+        rows(&mut data, "tasks")[last]["partInstanceIds"] = json!(["test-part"]);
+        rows(&mut data, "tasks")[last]["status"] = json!("not-started");
+        rows(&mut data, "tasks")[0]["status"] = json!("in-progress");
+        rows(&mut data, "tasks")[1]["status"] = json!("in-progress");
+        rows(&mut data, "partInstances").push(json!({"id":"test-part"}));
+        data.insert("risks".into(), Default::default());
+        data.insert("taskDependencies".into(), vec![
+            json!({"kind":"task","taskId":data["tasks"][0]["id"],"refId":target,"requiredState":"complete","dependencyType":"hard"}),
+            json!({"kind":"part-instance","taskId":data["tasks"][1]["id"],"refId":"test-part","requiredCondition":{"kind":"derived-readiness","value":"qa"},"dependencyType":"hard"}),
+        ].into());
+        refresh(&mut data, None);
+        for status in ["complete", "waiting-for-qa", "in-progress"] {
+            let before = data.clone();
+            rows(&mut data, "tasks")[last]["status"] = json!(status);
+            let mut expected = data.clone();
+            refresh(&mut expected, None);
+            refresh(&mut data, Some(&before));
+            assert_eq!(
+                data["tasks"][0]["isWaitingOnDependency"],
+                status != "complete"
+            );
+            assert_eq!(
+                data["tasks"][1]["isWaitingOnDependency"],
+                status != "waiting-for-qa"
+            );
+            assert_eq!(data, expected);
+        }
     }
 }
