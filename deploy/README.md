@@ -16,6 +16,11 @@ The container listens on port 8080. The host publishes only to loopback on
 local attachments. An empty volume initializes a fresh workspace. External
 object storage has its own lifecycle.
 
+Before the first Rust rollout, the workflow archives the installed Postgres
+stack's application data and SQL dump under `/opt/pm-backups/server`. Both
+must succeed before syncing files. Keep those archives with the previous
+deployment for rollback. The new SQLite service starts with a fresh volume.
+
 ## Save a backup
 
 ```sh
