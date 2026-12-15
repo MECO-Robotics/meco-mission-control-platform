@@ -33,7 +33,7 @@ import { normalizeTaskAssigneeIds, normalizeTaskTargetIds } from "../domain/task
 import { validateTaskLinks, validateTaskPeople } from "../domain/taskLinks";
 import { DEFAULT_PROJECT_TEAM_ID } from "../domain/types";
 import { toSlug, uniqueId, uniqueIds } from "../domain/ids";
-import { getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
+import { assertDependencyTargetsCanBeRemoved, getTaskWaitingOnDependencyRecords, isTaskWaitingOnDependencies, planTaskDependencyEdit } from "../domain/taskDependencyState";
 import { matchesMilestoneCondition } from "../domain/readiness";
 import { partInstanceSubsystemId, partInstanceMechanismId } from "../domain/partInstanceLocation";
 import { applyRetrospective, type RetroCommand } from "../domain/eventRetrospective";
@@ -76,6 +76,7 @@ import type {
   Task,
   TeamReport,
   TaskDependency,
+  TaskDependencyInput,
   TestResult,
   TestFinding,
   Workstream,
@@ -117,7 +118,6 @@ import type {
   PurchaseItemInput,
   SeasonInput,
   SubsystemInput,
-  TaskDependencyInput,
   TaskInput,
   TestResultInput,
   WorkLogInput,
@@ -142,7 +142,6 @@ export type {
   PurchaseItemInput,
   SeasonInput,
   SubsystemInput,
-  TaskDependencyInput,
   TaskInput,
   TestResultInput,
   WorkLogInput,
@@ -1772,10 +1771,6 @@ export function getMilestoneRequirements(): NonNullable<SnapshotView["milestoneR
   return currentSnapshot.milestoneRequirements ?? [];
 }
 
-export function getTaskDependencies(): SnapshotView["taskDependencies"] {
-  return currentSnapshot.taskDependencies;
-}
-
 export function getQaReports(): SnapshotView["qaReports"] {
   return currentSnapshot.qaReports;
 }
@@ -2810,6 +2805,7 @@ export function removeSubsystem(subsystemId: string) {
       )
       .map((task) => task.id),
   );
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: taskIdsToRemove, "part-instance": partInstanceIdsToRemove });
   assertTasksHaveNoRetainedReferences(taskIdsToRemove);
   assertTasksHaveNoCorrectiveLinks(taskIdsToRemove);
   const risksToRemove = currentSnapshot.risks.filter((risk) =>
@@ -2862,7 +2858,6 @@ export function removeSubsystem(subsystemId: string) {
 
 function assertTasksHaveNoRetainedReferences(taskIds: ReadonlySet<string>) {
   assertNoActiveShopAppointments(taskIds);
-
   if (currentSnapshot.fabricationReleases?.some(entry => taskIds.has(entry.taskId))) {
     throw Object.assign(new Error("Tasks with signed external fabrication releases retain their drawing and inspection history."), { statusCode: 409 });
   }
@@ -3165,6 +3160,7 @@ export function removePartDefinition(partDefinitionId: string) {
       .filter((partInstance) => partInstance.partDefinitionId === partDefinitionId)
       .map((partInstance) => partInstance.id),
   );
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { "part-instance": removedPartInstanceIds });
   assertPartInstancesHaveNoReceiptHistory(removedPartInstanceIds);
 
   const nextSnapshot = {
@@ -3341,7 +3337,9 @@ export function removePartInstance(partInstanceId: string) {
   if (!partInstance) {
     return null;
   }
-  assertPartInstancesHaveNoReceiptHistory(new Set([partInstanceId]));
+  const removed = new Set([partInstanceId]);
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { "part-instance": removed });
+  assertPartInstancesHaveNoReceiptHistory(removed);
 
   const nextSnapshot = {
     ...currentSnapshot,
@@ -4165,123 +4163,41 @@ export function retestQaFinding(input: { findingId: string; sourceType?: "qa" | 
   };
 }
 
-export function createTaskDependency(
-  input: TaskDependencyInput,
-  auditContext: AuditMutationContext = {},
+export function applyEditedTaskDependencies(
+  taskId: string,
+  edit: { before: TaskDependencyInput[]; after: TaskDependencyInput[] },
+  audit: AuditMutationContext,
 ) {
-  const dependencyIds = new Set(currentSnapshot.taskDependencies.map((dependency) => dependency.id));
-  const dependency: TaskDependency = {
-    ...input,
-    id: uniqueId(`${input.taskId}-dependency`, dependencyIds),
-    createdAt: new Date().toISOString(),
-  };
-
-  const nextSnapshot = { ...currentSnapshot, taskDependencies: [...currentSnapshot.taskDependencies, dependency] };
-  assertCompletedTaskDependencyIsSatisfied(dependency, nextSnapshot);
-
-  replaceCurrentSnapshot(nextSnapshot);
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  recordAuditAction({
-    operation: "create",
-    entityType: "task-dependency",
-    entityId: dependency.id,
-    entityLabel: `${dependency.kind}:${dependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: dependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-  });
-
-  return dependency;
-}
-
-export function updateTaskDependency(
-  dependencyId: string,
-  input: Partial<TaskDependencyInput>,
-  auditContext: AuditMutationContext = {},
-) {
-  const originalDependency = currentSnapshot.taskDependencies.find(
-    (dependency) => dependency.id === dependencyId,
-  );
-  if (!originalDependency) {
-    return null;
-  }
-  const savedDependency = {
-    ...originalDependency,
-    ...input,
-  } as TaskDependency;
-
-  const nextSnapshot = {
+  const plan = planTaskDependencyEdit(currentSnapshot, taskId, edit);
+  if (!plan) return;
+  const task = currentSnapshot.tasks.find(row => row.id === taskId)!;
+  const removedIds = new Set(plan.removed.map(edge => edge.id));
+  const changes = plan.changes.map(({ edge, previous }) => ({
+    previous,
+    saved: { ...edge, id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? new Date().toISOString() },
+  }));
+  const changedIds = new Set(changes.map(({ saved }) => saved.id));
+  const candidate = {
     ...currentSnapshot,
-    taskDependencies: currentSnapshot.taskDependencies.map((dependency) =>
-      dependency.id === dependencyId ? savedDependency : dependency,
-    ),
+    taskDependencies: [
+      ...currentSnapshot.taskDependencies.filter(edge => !removedIds.has(edge.id) && !changedIds.has(edge.id)),
+      ...changes.map(change => change.saved),
+    ],
   };
-  assertCompletedTaskDependencyIsSatisfied(savedDependency, nextSnapshot);
-
-  replaceCurrentSnapshot(nextSnapshot);
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === savedDependency.taskId);
-  recordAuditAction({
-    operation: "update",
-    entityType: "task-dependency",
-    entityId: savedDependency.id,
-    entityLabel: `${savedDependency.kind}:${savedDependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: savedDependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-    changedFields: collectChangedFields(
-      originalDependency,
-      savedDependency,
-    ),
-  });
-
-  return savedDependency;
-}
-
-export function removeTaskDependency(
-  dependencyId: string,
-  auditContext: AuditMutationContext = {},
-) {
-  const dependency = currentSnapshot.taskDependencies.find(
-    (candidate) => candidate.id === dependencyId,
-  );
-  if (!dependency) {
-    return null;
-  }
-
-  replaceCurrentSnapshot({
-    ...currentSnapshot,
-    taskDependencies: currentSnapshot.taskDependencies.filter(
-      (candidate) => candidate.id !== dependencyId,
-    ),
-  });
-
-  const task = currentSnapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  recordAuditAction({
-    operation: "delete",
-    entityType: "task-dependency",
-    entityId: dependency.id,
-    entityLabel: `${dependency.kind}:${dependency.refId}`,
-    projectId: task?.projectId ?? null,
-    taskId: dependency.taskId,
-    subsystemId: task?.subsystemIds[0] ?? null,
-    actorMemberId: auditContext.actorMemberId ?? null,
-    requestId: auditContext.requestId ?? null,
-  });
-
-  return dependency;
-}
-
-function assertCompletedTaskDependencyIsSatisfied(dependency: ReadonlyData<TaskDependency>, snapshot: SnapshotView) {
-  const task = snapshot.tasks.find((candidate) => candidate.id === dependency.taskId);
-  if (task?.status === "complete" && getTaskWaitingOnDependencyRecords(task.id, snapshot).some((waiting) => waiting.id === dependency.id)) {
+  if (task.status === "complete" && getTaskWaitingOnDependencyRecords(taskId, candidate).some(edge => changedIds.has(edge.id))) {
     throw Object.assign(new Error("A completed task cannot receive an unresolved hard dependency."), { statusCode: 409 });
   }
+
+  const action = (operation: AuditActionOperation, edge: TaskDependency) => ({
+    operation, entityType: "task-dependency", entityId: edge.id, entityLabel: `${edge.kind}:${edge.refId}`,
+    projectId: task.projectId, taskId, subsystemId: task.subsystemIds[0] ?? null, ...audit,
+  });
+  publishAuditedSnapshot(candidate,
+    ...plan.removed.map(edge => action("delete", edge)),
+    ...changes.map(({ previous, saved }) => previous
+      ? { ...action("update", saved), changedFields: collectChangedFields(previous, saved) }
+      : action("create", saved)),
+  );
 }
 
 function assertMilestoneRecordsRemainValid(updated: Milestone, milestones: Milestone[]) {
@@ -4529,6 +4445,7 @@ export function removeMilestone(milestoneId: string) {
     return null;
   }
 
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { milestone: new Set([milestoneId]) });
   replaceCurrentSnapshot({
     ...currentSnapshot,
     milestones: currentSnapshot.milestones.filter((candidate) => candidate.id !== milestoneId),
@@ -5160,8 +5077,10 @@ export function removeTask(taskId: string, auditContext: AuditMutationContext = 
   if (!task) {
     return null;
   }
-  assertTasksHaveNoRetainedReferences(new Set([taskId]));
-  assertTasksHaveNoCorrectiveLinks(new Set([taskId]));
+  const removed = new Set([taskId]);
+  assertDependencyTargetsCanBeRemoved(currentSnapshot, { task: removed });
+  assertTasksHaveNoRetainedReferences(removed);
+  assertTasksHaveNoCorrectiveLinks(removed);
   const riskIdsToRemove = new Set(currentSnapshot.risks
     .filter((risk) => risk.mitigationTaskId === taskId || (
       (risk.source.kind === "task" || risk.source.kind === "manufacturing-details") && risk.source.id === taskId

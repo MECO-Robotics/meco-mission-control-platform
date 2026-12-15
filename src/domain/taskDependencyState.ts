@@ -1,4 +1,5 @@
-import type { ReadonlyData, ReadinessStatus, SnapshotView, Task, TaskDependency } from "./types";
+import { isDeepStrictEqual } from "node:util";
+import type { ReadonlyData, ReadinessStatus, SnapshotView, Task, TaskDependency, TaskDependencyInput, DomainReference } from "./types";
 import { deriveMilestoneReadiness, derivePartInstanceReadiness } from "./readiness";
 
 const WORKFLOW_STATUS_ORDER: Record<ReadinessStatus, number> = {
@@ -79,16 +80,14 @@ export function getTaskWaitingOnDependencyRecords(
   );
 }
 
-export function wouldCreateHardTaskDependencyCycle(
+function wouldCreateHardTaskDependencyCycle(
   dependencies: readonly TaskDependency[],
   taskId: string,
   prerequisiteTaskId: string,
-  excludedDependencyId?: string,
 ) {
   const prerequisitesByTask = new Map<string, string[]>();
   for (const dependency of dependencies) {
     if (
-      dependency.id !== excludedDependencyId &&
       dependency.kind === "task" &&
       dependency.dependencyType === "hard"
     ) {
@@ -126,4 +125,73 @@ export function isTaskWaitingOnDependencies(
   return (
     task.status !== "complete" && getTaskWaitingOnDependencyRecords(task.id, snapshot).length > 0
   );
+}
+
+export function assertDependencyTargetsCanBeRemoved(
+  snapshot: SnapshotView,
+  removed: Partial<Record<TaskDependency["kind"], ReadonlySet<string>>>,
+) {
+  const owned: TaskDependency[] = [];
+  for (const edge of snapshot.taskDependencies) {
+    if (removed.task?.has(edge.taskId)) owned.push(edge);
+    else if (removed[edge.kind]?.has(edge.refId)) {
+      throw Object.assign(new Error("Remove dependencies on this target before deleting it."), { statusCode: 409 });
+    }
+  }
+  assertDependenciesCanBeRemoved(snapshot, owned);
+}
+
+function assertDependenciesCanBeRemoved(snapshot: SnapshotView, removed: readonly TaskDependency[]) {
+  if (!removed.length) return;
+  const ids = new Set(removed.map(edge => edge.id));
+  const linked = (ref: DomainReference | { kind: "manual" }) => ref.kind === "task-dependency" && ids.has(ref.id);
+  const records = [snapshot.artifacts, snapshot.milestoneRequirements, snapshot.qaReports, snapshot.teamReports,
+    snapshot.qaRequests, snapshot.testResults, snapshot.qaFindings, snapshot.testFindings, snapshot.designIterations];
+  if (snapshot.risks.some(risk => linked(risk.source) || risk.relatedTargets.some(linked)) ||
+      records.some(rows => rows?.some(row => row.targetRefs.some(linked)))) {
+    throw Object.assign(new Error("Remove linked risk or evidence references before deleting a dependency."), { statusCode: 409 });
+  }
+}
+
+export function planTaskDependencyEdit(
+  snapshot: SnapshotView,
+  taskId: string,
+  edit: { before: TaskDependencyInput[]; after: TaskDependencyInput[] },
+) {
+  const existing = snapshot.taskDependencies.filter(edge => edge.taskId === taskId);
+  if ([...edit.before, ...edit.after].some(edge => edge.taskId !== taskId)) {
+    throw Object.assign(new Error("Dependencies must belong to the edited task."), { statusCode: 400 });
+  }
+
+  // Compare unordered lists, consuming each match once even if identical entries occur twice.
+  function difference(desired: TaskDependencyInput[]) {
+    const remaining = [...existing];
+    const added = desired.filter(edge => {
+      const index = remaining.findIndex(({ id, createdAt, ...fields }) => isDeepStrictEqual(fields, edge));
+      if (index < 0) return true;
+      remaining.splice(index, 1);
+      return false;
+    });
+    return { remaining, added };
+  }
+  const { remaining, added } = difference(edit.after);
+  if (!remaining.length && !added.length) return null;
+  const before = difference(edit.before);
+  if (before.remaining.length || before.added.length) {
+    throw Object.assign(new Error("Task dependencies changed. Refresh and reopen the task before editing."), { statusCode: 409 });
+  }
+
+  const changes = added.map(edge => {
+    const target = edge.kind === "task" ? getTaskById(snapshot, edge.refId)
+      : edge.kind === "milestone" ? getMilestoneById(snapshot, edge.refId) : getPartInstanceById(snapshot, edge.refId);
+    if (!target || (edge.kind === "task" && (edge.refId === taskId ||
+        (edge.dependencyType === "hard" && wouldCreateHardTaskDependencyCycle(snapshot.taskDependencies, taskId, edge.refId))))) {
+      throw Object.assign(new Error("Choose an existing dependency target without creating a cycle."), { statusCode: 400 });
+    }
+    // A condition change keeps links to this target. A different target gets a fresh identity.
+    const index = remaining.findIndex(old => old.kind === edge.kind && old.refId === edge.refId);
+    return { edge, previous: index < 0 ? undefined : remaining.splice(index, 1)[0] };
+  });
+  assertDependenciesCanBeRemoved(snapshot, remaining);
+  return { removed: remaining, changes };
 }

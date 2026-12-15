@@ -128,9 +128,7 @@ GET and POST `/api/milestones/:eventId/pit-assistance` list and sign requests in
 - `DELETE /api/tasks/:taskId`: delete a task. Requires mentor, lead, or admin when auth is enabled.
 - `GET /api/task-targets`: list valid target entities for task linkage.
 - `GET /api/task-dependencies`: list dependencies.
-- `POST /api/task-dependencies`: create a dependency. Requires lead, mentor, or admin when auth is enabled. Hard task dependencies cannot create cycles; self-dependencies are rejected.
-- `PATCH /api/task-dependencies/:dependencyId`: update a dependency. Requires lead, mentor, or admin when auth is enabled. Hard task dependencies cannot create cycles; self-dependencies are rejected.
-- `DELETE /api/task-dependencies/:dependencyId`: delete a dependency. Requires lead, mentor, or admin when auth is enabled.
+- Edit dependencies through `PATCH /api/tasks/:taskId` with `dependencyEdit: { before, after }`. Both arrays contain all dependencies for that task with `id` and `createdAt` omitted. Order is irrelevant. The server commits field and dependency edits together. An already applied edit succeeds on retry. Stale edits and removal of dependencies linked to risks or evidence return `409`. A condition change on the same target keeps its ID. Missing targets, self-dependencies and hard task cycles return `400`. Remove dependencies on a task, milestone or part instance before deleting its target.
 
 ## Work Logs And Meetings
 

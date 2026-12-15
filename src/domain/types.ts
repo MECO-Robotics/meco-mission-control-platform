@@ -489,36 +489,22 @@ export interface ReportFinding {
   retests?: QaRetest[];
 }
 
-export type TaskDependency =
-  | {
-  id: string;
+export type TaskDependencyInput = {
   taskId: string;
-  kind: "task";
   refId: string;
-  requiredState: TaskWorkflowStatus;
   dependencyType: TaskDependencyType;
-  createdAt: string;
-}
+} & (
+  | { kind: "task"; requiredState: TaskWorkflowStatus }
+  | { kind: "milestone"; requiredState: ReadinessStatus }
   | {
-  id: string;
-  taskId: string;
-  kind: "milestone";
-  refId: string;
-  requiredState: ReadinessStatus;
-  dependencyType: TaskDependencyType;
-  createdAt: string;
-}
-  | {
-  id: string;
-  taskId: string;
-  kind: "part-instance";
-  refId: string;
-  requiredCondition:
-    | { kind: "physical-location"; value: PartInstanceLocation["kind"] }
-    | { kind: "derived-readiness"; value: ReadinessStatus };
-  dependencyType: TaskDependencyType;
-  createdAt: string;
-};
+      kind: "part-instance";
+      requiredCondition:
+        | { kind: "physical-location"; value: PartInstanceLocation["kind"] }
+        | { kind: "derived-readiness"; value: ReadinessStatus };
+    }
+);
+
+export type TaskDependency = TaskDependencyInput & { id: string; createdAt: string };
 
 export type AcquisitionMethod = "stock" | "purchase-cots" | "manufacture";
 export type PurchaseKind = "cots-goods" | "manufacturing-service";

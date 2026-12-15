@@ -20,7 +20,7 @@ import { registerFabricationReleaseRoutes } from "./fabricationReleaseRoutes";
 import { registerShopAppointmentRoutes } from "./shopAppointmentRoutes";
 import { registerEventSpareRoutes } from "./eventSpareRoutes";
 import { registerMachineQualificationRoutes } from "./machineQualificationRoutes";
-import { applyEditedTaskDependencies, pendingTaskFields } from "./helpers/taskEdit";
+import { pendingTaskFields } from "./helpers/taskEdit";
 import { travelerBalances, travelerCommand } from "../domain/batchTraveler";
 import { recordBatchMovement } from "../data/store";
 import { preparePartAcquisition } from "./helpers/partAcquisition";
@@ -56,7 +56,7 @@ import {
   createSubsystem,
   createRisk,
   createTask,
-  createTaskDependency,
+  applyEditedTaskDependencies,
   createTestResult,
   createWorkLog,
   prepareTaskSubmission,
@@ -95,7 +95,6 @@ import {
   getTaskTargets,
   getMilestonesForTask,
   getTasks,
-  getTaskDependencies,
   getTasksForMilestone,
   getTestResults,
   getTutorialBaselineState,
@@ -112,7 +111,6 @@ import {
   removeRisk,
   removeSubsystem,
   removeTask,
-  removeTaskDependency,
   removeWorkLog,
   resetInteractiveTutorialSession,
   resetTutorialBaseline,
@@ -131,7 +129,6 @@ import {
   updateRisk,
   startInteractiveTutorialSession,
   updateTask,
-  updateTaskDependency,
   updateWorkLog,
   updateWorkstream,
 } from "../data/store";
@@ -141,10 +138,7 @@ import {
   evaluateTaskCompletion,
   formatTaskStatus,
 } from "../domain/workflows";
-import {
-  isTaskWaitingOnDependencies,
-  wouldCreateHardTaskDependencyCycle,
-} from "../domain/taskDependencyState";
+import { isTaskWaitingOnDependencies } from "../domain/taskDependencyState";
 import {
   filterTasksForPerson,
   paginateItems,
@@ -225,8 +219,6 @@ import {
   taskPatchSchema,
   taskReassignSchema,
   taskSchema,
-  taskDependencyPatchSchema,
-  taskDependencySchema,
   testResultSchema,
   tutorialSessionResetSchema,
   workLogPatchSchema,
@@ -504,25 +496,6 @@ export async function registerRoutes(
       !task.isBlocked &&
       !isTaskWaitingOnDependencies(task, getSnapshot())
     );
-  };
-
-  const isValidTaskDependencyTarget = (
-    kind: "task" | "milestone" | "part-instance",
-    refId: string,
-  ) => {
-    if (kind === "task") {
-      return getTasks().some((task) => task.id === refId);
-    }
-
-    if (kind === "milestone") {
-      return getMilestones().some((milestone) => milestone.id === refId);
-    }
-
-    if (kind === "part-instance") {
-      return getPartInstances().some((partInstance) => partInstance.id === refId);
-    }
-
-    return false;
   };
 
   const getWorkspaceUserKey = (
@@ -2321,7 +2294,7 @@ export async function registerRoutes(
       const audit = buildTaskAuditContext(request);
       // Remove obsolete blockers before completing a task; reopen an already complete task before adding blockers.
       if (dependencyEdit && currentTask.status !== "complete") {
-        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, audit);
       }
       if (Object.keys(patch).length) {
         const targets = normalizeTaskTargets(patch, currentTask);
@@ -2329,7 +2302,7 @@ export async function registerRoutes(
         updateTask(currentTask.id, { ...patch, projectId: projectId ?? currentTask.projectId, ...targets }, audit);
       }
       if (dependencyEdit && currentTask.status === "complete") {
-        applyEditedTaskDependencies(currentTask.id, dependencyEdit, isValidTaskDependencyTarget, audit);
+        applyEditedTaskDependencies(currentTask.id, dependencyEdit, audit);
       }
       return { item: buildTaskActionItem(currentTask.id) };
     },
@@ -2378,169 +2351,6 @@ export async function registerRoutes(
       pagination: paginated.pagination,
     };
   });
-
-  app.post<{ Body: unknown }>("/api/task-dependencies", { config: { snapshotMutation: true } }, async (request, reply) => {
-    if (!requireApiSessionIfEnabled(request, reply)) {
-      return;
-    }
-    if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-      return;
-    }
-
-    const parsed = parseRouteInput(taskDependencySchema, request.body, reply, "Task dependency payload is invalid.");
-    if (!parsed) {
-      return reply;
-    }
-
-    if (!getTasks().some((task) => task.id === parsed.data.taskId)) {
-      return reply.code(400).send({
-        message: "The selected dependency task does not exist.",
-      });
-    }
-
-    if (parsed.data.kind === "task" && parsed.data.taskId === parsed.data.refId) {
-      return reply.code(400).send({
-        message: "A task cannot depend on itself.",
-      });
-    }
-
-    if (!isValidTaskDependencyTarget(parsed.data.kind, parsed.data.refId)) {
-      return reply.code(400).send({
-        message: "The selected dependency target does not exist.",
-      });
-    }
-
-    if (
-      parsed.data.kind === "task" &&
-      parsed.data.dependencyType === "hard" &&
-      wouldCreateHardTaskDependencyCycle(getTaskDependencies(), parsed.data.taskId, parsed.data.refId)
-    ) {
-      return reply.code(400).send({
-        message: "Hard task dependencies cannot create a cycle.",
-      });
-    }
-
-    const dependency = createTaskDependency(parsed.data, buildTaskAuditContext(request));
-    return reply.code(201).send({
-      item: dependency,
-    });
-  });
-
-  app.patch<{ Body: unknown; Params: { dependencyId: string } }>(
-    "/api/task-dependencies/:dependencyId",
-    { config: { snapshotMutation: true } }, async (request, reply) => {
-      if (!requireApiSessionIfEnabled(request, reply)) {
-        return;
-      }
-      if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-        return;
-      }
-
-      const parsed = parseRouteInput(
-        taskDependencyPatchSchema, request.body, reply,
-        "Task dependency update payload is invalid.",
-      );
-      if (!parsed) {
-        return reply;
-      }
-
-      const currentDependency = getTaskDependencies().find(
-        (dependency) => dependency.id === request.params.dependencyId,
-      );
-      if (!currentDependency) {
-        return reply.code(404).send({
-          message: "Task dependency not found.",
-        });
-      }
-
-      const nextTaskId = parsed.data.taskId ?? currentDependency.taskId;
-      const nextKind = parsed.data.kind ?? currentDependency.kind;
-      const nextRefId = parsed.data.refId ?? currentDependency.refId;
-      if (!getTasks().some((task) => task.id === nextTaskId)) {
-        return reply.code(400).send({
-          message: "The selected dependency task does not exist.",
-        });
-      }
-
-      if (nextKind === "task" && nextTaskId === nextRefId) {
-        return reply.code(400).send({
-          message: "A task cannot depend on itself.",
-        });
-      }
-
-      if (!isValidTaskDependencyTarget(nextKind, nextRefId)) {
-        return reply.code(400).send({
-          message: "The selected dependency target does not exist.",
-        });
-      }
-
-      const nextDependencyType = parsed.data.dependencyType ?? currentDependency.dependencyType;
-      if (
-        nextKind === "task" &&
-        nextDependencyType === "hard" &&
-        wouldCreateHardTaskDependencyCycle(
-          getTaskDependencies(),
-          nextTaskId,
-          nextRefId,
-          currentDependency.id,
-        )
-      ) {
-        return reply.code(400).send({
-          message: "Hard task dependencies cannot create a cycle.",
-        });
-      }
-
-      const mergedPayload = {
-        taskId: nextTaskId,
-        kind: nextKind,
-        refId: nextRefId,
-        dependencyType: nextDependencyType,
-        ...(nextKind === "part-instance"
-          ? { requiredCondition: parsed.data.requiredCondition ?? (currentDependency.kind === "part-instance" ? currentDependency.requiredCondition : undefined) }
-          : { requiredState: parsed.data.requiredState ?? (currentDependency.kind !== "part-instance" ? currentDependency.requiredState : undefined) }),
-      };
-      const merged = taskDependencySchema.safeParse(mergedPayload);
-      if (!merged.success) {
-        return reply.code(400).send({
-          message: "Task dependency update payload is invalid.",
-          issues: merged.error.flatten(),
-        });
-      }
-      const dependency = updateTaskDependency(
-        request.params.dependencyId,
-        merged.data,
-        buildTaskAuditContext(request),
-      );
-      return {
-        item: dependency,
-      };
-    },
-  );
-
-  app.delete<{ Params: { dependencyId: string } }>(
-    "/api/task-dependencies/:dependencyId", { config: { snapshotMutation: true } }, async (request, reply) => {
-      if (!requireApiSessionIfEnabled(request, reply)) {
-        return;
-      }
-      if (!requireMentorPermission(request, reply, "Only leads, mentors, and admins can manage task dependencies.")) {
-        return;
-      }
-
-      const dependency = removeTaskDependency(
-        request.params.dependencyId,
-        buildTaskAuditContext(request),
-      );
-      if (!dependency) {
-        return reply.code(404).send({
-          message: "Task dependency not found.",
-        });
-      }
-
-      return {
-        item: dependency,
-      };
-    },
-  );
 
   app.get("/api/responsible-groups", async (request, reply) => {
     if (!requireApiSessionIfEnabled(request, reply)) return;

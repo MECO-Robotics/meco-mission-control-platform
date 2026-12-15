@@ -338,13 +338,6 @@ export const taskPatchSchema = taskFieldsSchema.partial().extend({
   expected: z.record(z.string(), z.unknown()).optional(),
   dependencyEdit: z.object({ before: z.array(taskDependencySchema), after: z.array(taskDependencySchema) }).strict().optional(),
 });
-export const taskDependencyPatchSchema = z.object({
-  ...taskDependencyFields,
-  kind: z.enum(["task", "milestone", "part-instance"]),
-  requiredState: z.union([dependencyTaskStateSchema, dependencyReadinessStateSchema]).optional(),
-  requiredCondition: z.object({ kind: z.string(), value: z.string() }).strict().optional(),
-}).strict().partial();
-
 export const riskSchema = z.object({
   createdByMemberId: z.string().trim().min(1).nullable().optional(),
   projectId: z.string().trim().min(1),
