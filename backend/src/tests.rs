@@ -541,3 +541,33 @@ async fn shop_prevents_double_booking_and_rechecks_pairing_before_use() {
     )
     .await;
 }
+
+#[test]
+fn seeded_readiness_and_task_flags_are_derived_before_first_read_and_persisted() {
+    fn snapshot(store: Store) -> Value {
+        serde_json::from_slice(&store.read().unwrap().bootstrap(Default::default()).unwrap())
+            .unwrap()
+    }
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite");
+    let file = dir.path().join("seed.json");
+    let expected = snapshot(Store::tutorial().unwrap());
+    let mut seed = expected.clone();
+    for part in seed["partInstances"].as_array_mut().unwrap() {
+        assert!(
+            part.as_object_mut()
+                .unwrap()
+                .remove("readinessStatus")
+                .is_some()
+        );
+    }
+    let task = &mut seed["tasks"][0];
+    task["isWaitingOnDependency"] = json!(!task["isWaitingOnDependency"].as_bool().unwrap());
+    std::fs::write(&file, seed.to_string()).unwrap();
+    for source in [Some(file.as_path()), None] {
+        let actual = snapshot(Store::open(&db, source).unwrap());
+        for key in ["partInstances", "tasks"] {
+            assert_eq!(actual[key], expected[key]);
+        }
+    }
+}

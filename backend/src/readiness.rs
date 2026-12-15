@@ -257,8 +257,8 @@ fn update(d: &mut Collections, table: &str, status: impl Fn(&Collections, &Value
         rows(d, table)[i]["readinessStatus"] = next.into()
     }
 }
-pub fn refresh(d: &mut Collections, old: &Collections) {
-    let changed = |table: &str| !Arc::ptr_eq(&d[table], &old[table]);
+pub fn refresh(d: &mut Collections, old: Option<&Collections>) {
+    let changed = |table: &str| old.is_none_or(|old| !Arc::ptr_eq(&d[table], &old[table]));
     let parts = [
         "tasks",
         "risks",

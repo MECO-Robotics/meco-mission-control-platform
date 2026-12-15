@@ -254,14 +254,9 @@ impl Store {
         let mut data = Collections::new();
         for (name, schema) in &schemas {
             let records = if let Some(input) = initial.as_mut() {
-                let collection = input
+                input
                     .remove(name)
-                    .ok_or(ApiError::bad("Missing bootstrap collection."))?;
-                tx.execute(
-                    "INSERT INTO collections VALUES (?1,?2)",
-                    (name, serde_json::to_vec(&collection)?),
-                )?;
-                collection
+                    .ok_or(ApiError::bad("Missing bootstrap collection."))?
             } else {
                 let bytes: Vec<u8> = tx.query_row(
                     "SELECT body FROM collections WHERE name=?1",
@@ -276,7 +271,7 @@ impl Store {
             };
             data.insert(name.clone(), Arc::new(items));
         }
-        if initial.is_some_and(|m| !m.is_empty()) {
+        if initial.as_ref().is_some_and(|m| !m.is_empty()) {
             return Err(ApiError::bad("Unknown bootstrap collections."));
         }
         tx.execute_batch(
@@ -293,6 +288,15 @@ impl Store {
                 .transpose()?
                 .unwrap_or_default();
             data.insert(name.to_owned(), Arc::new(records));
+        }
+        if initial.is_some() {
+            crate::readiness::refresh(&mut data, None);
+            for name in schemas.keys() {
+                tx.execute(
+                    "INSERT INTO collections VALUES (?1,?2)",
+                    (name, serde_json::to_vec(data[name].as_ref())?),
+                )?;
+            }
         }
         let tasks = Arc::new(TaskIndex::new(&data["tasks"])?);
         tx.commit()?;
@@ -321,7 +325,7 @@ impl Store {
         let old = self.read()?;
         let mut data = old.data.clone();
         let item = change(&mut data)?;
-        crate::readiness::refresh(&mut data, &old.data);
+        crate::readiness::refresh(&mut data, Some(&old.data));
         crate::tasks::protect_completion(&old.data, &data)?;
         let tx = db.transaction()?;
         for (name, items) in &mut data {
