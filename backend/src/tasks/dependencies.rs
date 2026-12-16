@@ -160,7 +160,7 @@ pub(crate) fn refresh_waiting(d: &mut Collections, old: Option<&Collections>) {
             .iter()
             .filter_map(|e| tasks.position(field(e, "taskId")))
             .collect();
-        affected.extend((0..tasks.len()).filter(|&i| !tasks.unchanged(&before["tasks"], i)));
+        affected.extend(tasks.changed_indices(&before["tasks"]));
         affected.into_iter().filter_map(update).collect()
     } else {
         (0..tasks.len()).filter_map(update).collect()

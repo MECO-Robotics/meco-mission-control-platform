@@ -54,18 +54,52 @@ fn ids<'a>(rows: &'a crate::store::Rows, test: impl Fn(&Value) -> bool) -> Ids<'
     rows.iter().filter(|r| test(r)).map(id).collect()
 }
 
+// Stable ordinals let an append or removal share the ID map with older
+// snapshots, even when a deletion shifts the visible page positions.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct TaskPositions {
+    by_id: imbl::HashMap<Arc<str>, usize>,
+    order: imbl::Vector<(usize, Arc<str>)>,
+}
+
+impl TaskPositions {
+    fn push(&mut self, key: &str) -> Result<()> {
+        let ordinal = self.order.back().map_or(0, |(last, _)| last + 1);
+        let key = Arc::<str>::from(key);
+        if key.trim().is_empty() || self.by_id.insert(key.clone(), ordinal).is_some() {
+            return Err(ApiError::bad("Missing or duplicate task ID."));
+        }
+        self.order.push_back((ordinal, key));
+        Ok(())
+    }
+
+    fn remove(&mut self, i: usize) {
+        let (_, key) = self.order.remove(i);
+        self.by_id.remove(&key);
+    }
+
+    pub(crate) fn position(&self, key: &str) -> Option<usize> {
+        let ordinal = *self.by_id.get(key)?;
+        if self.order.get(ordinal).is_some_and(|(n, _)| *n == ordinal) {
+            Some(ordinal)
+        } else {
+            self.order.binary_search_by_key(&ordinal, |(n, _)| *n).ok()
+        }
+    }
+}
+
 // Group tasks that have identical scope criteria. Eligibility depends on the
 // current projects and subsystems, so only the criteria are indexed at write time.
 struct TaskLayout {
-    by_id: Arc<HashMap<String, usize>>,
-    group_for_task: Vec<usize>,
+    by_id: Arc<TaskPositions>,
+    group_for_task: imbl::Vector<usize>,
     representatives: Vec<usize>,
 }
 
 pub struct TaskIndex {
     layout: Arc<TaskLayout>,
     by_person: Arc<OnceLock<HashMap<String, Vec<usize>>>>,
-    encoded: Vec<Arc<RawValue>>,
+    encoded: imbl::Vector<Arc<RawValue>>,
 }
 
 impl TaskIndex {
@@ -74,20 +108,19 @@ impl TaskIndex {
     }
 
     pub fn build(tasks: &Rows, previous: Option<(&Rows, &Self)>) -> Result<Self> {
-        let mut encoded = Vec::with_capacity(tasks.len());
-        for (i, task) in tasks.iter().enumerate() {
-            let row = match previous {
-                Some((old, index)) if tasks.unchanged(old, i) => index.encoded[i].clone(),
-                Some((old, index))
-                    if let Some(j) = index.position(id(task))
-                        && tasks.same_row(i, old, j) =>
-                {
-                    index.encoded[j].clone()
+        let encoded =
+            if let Some((old, index)) = previous.filter(|(old, _)| old.len() == tasks.len()) {
+                let mut encoded = index.encoded.clone();
+                for i in tasks.changed_indices(old) {
+                    encoded[i] = Arc::from(to_raw_value(&tasks[i])?);
                 }
-                _ => Arc::from(to_raw_value(task)?),
+                encoded
+            } else {
+                tasks
+                    .iter()
+                    .map(|task| to_raw_value(task).map(Arc::from))
+                    .collect::<serde_json::Result<_>>()?
             };
-            encoded.push(row);
-        }
         let layout = match previous {
             Some((old, index))
                 if !tasks.fields_changed(old, &["id", "projectId", "subsystemIds"]) =>
@@ -95,20 +128,18 @@ impl TaskIndex {
                 index.layout.clone()
             }
             _ => {
-                let mut by_id = HashMap::with_capacity(tasks.len());
-                let mut group_for_task = Vec::with_capacity(tasks.len());
+                let mut by_id = TaskPositions::default();
+                let mut group_for_task = imbl::Vector::new();
                 let mut representatives = Vec::new();
                 let mut groups = HashMap::new();
                 for (i, t) in tasks.iter().enumerate() {
-                    if id(t).trim().is_empty() || by_id.insert(id(t).to_owned(), i).is_some() {
-                        return Err(ApiError::bad("Missing or duplicate task ID."));
-                    }
+                    by_id.push(id(t))?;
                     let criteria = (field(t, "projectId"), array(t, "subsystemIds"));
                     let group = groups.entry(criteria).or_insert_with(|| {
                         representatives.push(i);
                         representatives.len() - 1
                     });
-                    group_for_task.push(*group);
+                    group_for_task.push_back(*group);
                 }
                 Arc::new(TaskLayout {
                     by_id: Arc::new(by_id),
@@ -137,9 +168,7 @@ impl TaskIndex {
         let task = &tasks[i];
         let key = id(task);
         let mut by_id = (*self.layout.by_id).clone();
-        if key.trim().is_empty() || by_id.insert(key.to_owned(), i).is_some() {
-            return Err(ApiError::bad("Missing or duplicate task ID."));
-        }
+        by_id.push(key)?;
         let mut group_for_task = self.layout.group_for_task.clone();
         let mut representatives = self.layout.representatives.clone();
         let group = representatives
@@ -152,9 +181,9 @@ impl TaskIndex {
                 representatives.push(i);
                 representatives.len() - 1
             });
-        group_for_task.push(group);
+        group_for_task.push_back(group);
         let mut encoded = self.encoded.clone();
-        encoded.push(Arc::from(to_raw_value(task)?));
+        encoded.push_back(Arc::from(to_raw_value(task)?));
         Ok(Self {
             layout: Arc::new(TaskLayout {
                 by_id: Arc::new(by_id),
@@ -170,22 +199,27 @@ impl TaskIndex {
     // compact group numbers from the old positions without inspecting JSON.
     pub(crate) fn without(&self, deleted: usize) -> Self {
         let mut by_id = (*self.layout.by_id).clone();
-        by_id.retain(|_, i| {
-            let keep = *i != deleted;
-            if *i > deleted {
-                *i -= 1;
-            }
-            keep
-        });
+        by_id.remove(deleted);
         let mut group_for_task = self.layout.group_for_task.clone();
         group_for_task.remove(deleted);
         let mut representatives = Vec::new();
         let mut groups = vec![None; self.layout.representatives.len()];
-        for (i, group) in group_for_task.iter_mut().enumerate() {
-            *group = *groups[*group].get_or_insert_with(|| {
-                representatives.push(i);
-                representatives.len() - 1
-            });
+        for (i, &group) in group_for_task.iter().enumerate() {
+            groups[group].get_or_insert(i);
+        }
+        if groups.iter().all(Option::is_some) {
+            representatives.extend(groups.into_iter().flatten());
+        } else {
+            let mut remap = vec![0; groups.len()];
+            for (group, representative) in groups.into_iter().enumerate() {
+                if let Some(i) = representative {
+                    remap[group] = representatives.len();
+                    representatives.push(i);
+                }
+            }
+            for group in group_for_task.iter_mut() {
+                *group = remap[*group];
+            }
         }
         let mut encoded = self.encoded.clone();
         encoded.remove(deleted);
@@ -200,14 +234,14 @@ impl TaskIndex {
         }
     }
 
-    pub(crate) fn positions(&self) -> Arc<HashMap<String, usize>> {
+    pub(crate) fn positions(&self) -> Arc<TaskPositions> {
         self.layout.by_id.clone()
     }
     pub(crate) fn position(&self, id: &str) -> Option<usize> {
-        self.layout.by_id.get(id).copied()
+        self.layout.by_id.position(id)
     }
     pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
-        self.layout.by_id.keys().map(String::as_str)
+        self.layout.by_id.order.iter().map(|(_, key)| key.as_ref())
     }
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.layout, &other.layout)

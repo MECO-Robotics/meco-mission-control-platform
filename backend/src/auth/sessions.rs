@@ -1,12 +1,13 @@
-// Tokens stay with clients. Only digest lookups and session metadata reach SQLite.
+// Tokens stay with clients. Only digest lookups and session metadata reach disk.
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, SecondsFormat};
+use redb::{ReadableDatabase, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
 use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
 
 const WEB: i64 = 12 * 3600;
 const IDLE: i64 = 30 * 86400;
@@ -15,25 +16,153 @@ const ABSOLUTE: i64 = 90 * 86400;
 const LAST_USED_INTERVAL: i64 = 60;
 const COOKIE: &str = "meco_web_session";
 
-pub(super) fn init(db: &Connection) -> crate::Result<()> {
-    db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY, owner TEXT NOT NULL, user_json TEXT NOT NULL,
-            device_id TEXT, device_name TEXT,
-            token BLOB NOT NULL UNIQUE, access_until INTEGER NOT NULL,
-            created INTEGER NOT NULL, last_used INTEGER NOT NULL, expires INTEGER NOT NULL,
-            UNIQUE(owner,device_id)
-        );
-        CREATE TABLE IF NOT EXISTS refresh_tokens (
-            token BLOB PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            consumed INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS refresh_session ON refresh_tokens(session);
-        CREATE TABLE IF NOT EXISTS preferences(email TEXT PRIMARY KEY, body TEXT NOT NULL);",
-    )?;
+const SESSIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("sessions");
+const ACCESS: TableDefinition<&[u8], &str> = TableDefinition::new("access");
+const REFRESH: TableDefinition<&[u8], &str> = TableDefinition::new("refresh");
+const PREFS: TableDefinition<&str, &[u8]> = TableDefinition::new("preferences");
+
+pub(super) fn init(db: &Database) -> crate::Result<()> {
+    let tx = db.begin_write().map_err(crate::db_error)?;
+    let tables = tx
+        .list_tables()
+        .map_err(crate::db_error)?
+        .map(|t| t.name().to_owned())
+        .collect::<Vec<_>>();
+    if !tables.is_empty() {
+        let expected = [SESSIONS.name(), ACCESS.name(), REFRESH.name(), PREFS.name()];
+        if tables.len() != expected.len()
+            || !expected.iter().all(|name| tables.iter().any(|t| t == name))
+        {
+            return Err(crate::ApiError::bad(
+                "Unexpected authentication database tables.",
+            ));
+        }
+        return tx.abort().map_err(crate::db_error);
+    }
+    tx.open_table(SESSIONS).map_err(crate::db_error)?;
+    tx.open_table(ACCESS).map_err(crate::db_error)?;
+    tx.open_table(REFRESH).map_err(crate::db_error)?;
+    tx.open_table(PREFS).map_err(crate::db_error)?;
+    tx.commit().map_err(crate::db_error)
+}
+
+fn failed(e: impl std::fmt::Display) -> Error {
+    crate::db_error(e);
+    Error::Internal
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    user: Identity,
+    device: Option<Device>,
+    access: Vec<u8>,
+    refresh: Option<Vec<u8>>,
+    access_until: i64,
+    created: i64,
+    last_used: i64,
+    expires: i64,
+}
+
+fn record(db: &Database, id: &str) -> Result<Record> {
+    let read = db.begin_read().map_err(failed)?;
+    let table = read.open_table(SESSIONS).map_err(failed)?;
+    let raw = table.get(id).map_err(failed)?.ok_or(Error::Unauthorized)?;
+    Ok(serde_json::from_slice(raw.value())?)
+}
+
+fn lookup(
+    db: &Database,
+    table: TableDefinition<&[u8], &str>,
+    key: &[u8],
+) -> Result<Option<String>> {
+    let read = db.begin_read().map_err(failed)?;
+    Ok(read
+        .open_table(table)
+        .map_err(failed)?
+        .get(key)
+        .map_err(failed)?
+        .map(|id| id.value().to_owned()))
+}
+
+fn save(tx: &WriteTransaction, id: &str, row: &Record) -> Result<()> {
+    tx.open_table(SESSIONS)
+        .map_err(failed)?
+        .insert(id, serde_json::to_vec(row)?.as_slice())
+        .map_err(failed)?;
     Ok(())
+}
+
+fn issue(tx: WriteTransaction, id: &str, row: &Record) -> Result<()> {
+    save(&tx, id, row)?;
+    if tx
+        .open_table(ACCESS)
+        .map_err(failed)?
+        .insert(row.access.as_slice(), id)
+        .map_err(failed)?
+        .is_some()
+    {
+        return Err(Error::Internal);
+    }
+    if let Some(digest) = &row.refresh
+        && tx
+            .open_table(REFRESH)
+            .map_err(failed)?
+            .insert(digest.as_slice(), id)
+            .map_err(failed)?
+            .is_some()
+    {
+        return Err(Error::Internal);
+    }
+    tx.commit().map_err(failed)
+}
+
+fn matching(db: &Database, keep: impl Fn(&str, &Record) -> bool) -> Result<Vec<(String, Record)>> {
+    let read = db.begin_read().map_err(failed)?;
+    let mut rows = vec![];
+    for item in read
+        .open_table(SESSIONS)
+        .map_err(failed)?
+        .iter()
+        .map_err(failed)?
+    {
+        let (id, v) = item.map_err(failed)?;
+        let row = serde_json::from_slice(v.value())?;
+        if keep(id.value(), &row) {
+            rows.push((id.value().to_owned(), row))
+        }
+    }
+    Ok(rows)
+}
+
+// Remove all historical refresh digests with the session, including rotated tokens.
+fn remove(tx: &WriteTransaction, ids: impl IntoIterator<Item = String>) -> Result<()> {
+    let ids = ids.into_iter().collect::<std::collections::HashSet<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut sessions = tx.open_table(SESSIONS).map_err(failed)?;
+    let mut access = tx.open_table(ACCESS).map_err(failed)?;
+    let mut mobile = false;
+    for id in &ids {
+        if let Some(v) = sessions.remove(id.as_str()).map_err(failed)? {
+            let row: Record = serde_json::from_slice(v.value())?;
+            mobile |= row.device.is_some();
+            access.remove(row.access.as_slice()).map_err(failed)?;
+        }
+    }
+    if mobile {
+        tx.open_table(REFRESH)
+            .map_err(failed)?
+            .retain(|_, id| !ids.contains(id))
+            .map_err(failed)?;
+    }
+    Ok(())
+}
+
+fn revoke_ids(db: &Database, ids: impl IntoIterator<Item = String>) -> Result<()> {
+    let tx = db.begin_write().map_err(failed)?;
+    remove(&tx, ids)?;
+    tx.commit().map_err(failed)
 }
 
 fn hash(token: &str) -> Vec<u8> {
@@ -87,7 +216,7 @@ impl Session {
     }
 }
 
-pub(super) fn resolve(auth: &Auth, db: &Connection, token: &str, mobile: bool) -> Result<Session> {
+pub(super) fn resolve(auth: &Auth, db: &Database, token: &str, mobile: bool) -> Result<Session> {
     let csrf = if mobile {
         if !token.starts_with("meco_ma.") {
             return Err(Error::Unauthorized);
@@ -101,28 +230,30 @@ pub(super) fn resolve(auth: &Auth, db: &Connection, token: &str, mobile: bool) -
         Some(csrf.to_owned())
     };
     let timestamp = now();
-    let (id, profile, expires, last_used): (String, String, i64, i64) = db
-        .query_row(
-            "SELECT id,user_json,expires,last_used FROM sessions
-             WHERE token=?1 AND access_until>?2 AND expires>?2 AND (device_id IS NOT NULL)=?3",
-            params![hash(token), timestamp, mobile],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?
-        .ok_or(Error::Unauthorized)?;
-    let user = match auth.current(db, serde_json::from_str(&profile)?) {
-        Ok(user) => user,
+    let digest = hash(token);
+    let id = lookup(db, ACCESS, &digest)?.ok_or(Error::Unauthorized)?;
+    let mut row = record(db, &id)?;
+    if row.access != digest
+        || row.access_until <= timestamp
+        || row.expires <= timestamp
+        || row.device.is_some() != mobile
+    {
+        return Err(Error::Unauthorized);
+    }
+    let expires = row.expires;
+    let user = match auth.current(db, row.user.clone()) {
+        Ok(u) => u,
         Err(Error::Forbidden(_)) => {
-            db.execute("DELETE FROM sessions WHERE id=?1", [&id])?;
+            revoke_ids(db, [id])?;
             return Err(Error::Unauthorized);
         }
         Err(e) => return Err(e),
     };
-    if mobile && last_used <= timestamp - LAST_USED_INTERVAL {
-        db.execute(
-            "UPDATE sessions SET last_used=?1 WHERE id=?2 AND last_used<?1",
-            params![timestamp, id],
-        )?;
+    if mobile && row.last_used <= timestamp - LAST_USED_INTERVAL {
+        row.last_used = timestamp;
+        let tx = db.begin_write().map_err(failed)?;
+        save(&tx, &id, &row)?;
+        tx.commit().map_err(failed)?;
     }
     Ok(Session {
         id,
@@ -138,14 +269,35 @@ pub(super) async fn create_web(auth: Arc<Auth>, user: Identity) -> Result<Respon
     let timestamp = now();
     let expires = timestamp + WEB;
     let header = cookie(&token, WEB, auth.config.production);
-    let session=auth.database(move |auth,db|{
-        let user=auth.current(db,user)?;
-        let id=uuid::Uuid::new_v4().to_string();
-        db.execute("DELETE FROM sessions WHERE expires<=?1",[timestamp])?;
-        db.execute("INSERT INTO sessions(id,owner,user_json,token,access_until,created,last_used,expires)
-            VALUES(?1,?2,?3,?4,?5,?6,?6,?5)",params![id,user.account_id,serde_json::to_string(&user)?,hash(&token),expires,timestamp])?;
-        Ok(Session{id,csrf:Some(csrf),user,expires})
-    }).await?;
+    let session = auth
+        .database(move |auth, db| {
+            let user = auth.current(db, user)?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let stale = matching(db, |_, s| s.expires <= timestamp)?;
+            let tx = db.begin_write().map_err(failed)?;
+            remove(&tx, stale.into_iter().map(|(id, _)| id))?;
+            issue(
+                tx,
+                &id,
+                &Record {
+                    user: user.clone(),
+                    device: None,
+                    access: hash(&token),
+                    refresh: None,
+                    access_until: expires,
+                    created: timestamp,
+                    last_used: timestamp,
+                    expires,
+                },
+            )?;
+            Ok(Session {
+                id,
+                csrf: Some(csrf),
+                user,
+                expires,
+            })
+        })
+        .await?;
     Ok(([(header::SET_COOKIE, header)], session.reply()).into_response())
 }
 
@@ -165,11 +317,8 @@ pub(super) async fn web_logout(
     if session.csrf.is_none() {
         return Err(Error::Unauthorized);
     }
-    auth.database(move |_, db| {
-        db.execute("DELETE FROM sessions WHERE id=?1", [&session.id])?;
-        Ok(())
-    })
-    .await?;
+    auth.database(move |_, db| revoke_ids(db, [session.id.clone()]))
+        .await?;
     Ok((
         [(header::SET_COOKIE, cookie("", 0, auth.config.production))],
         Json(json!({"ok":true})),
@@ -177,6 +326,7 @@ pub(super) async fn web_logout(
         .into_response())
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Device {
     pub id: String,
     pub name: Option<String>,
@@ -187,51 +337,79 @@ pub(super) enum Login {
 }
 
 pub(super) async fn issue_mobile(auth: Arc<Auth>, login: Login) -> Result<Json<Value>> {
-    auth.database(move |auth,db|{
-        let timestamp=now();
-        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM sessions WHERE expires<=?1",[timestamp])?;
-        let (user,device,id,created)=match login {
-            Login::New(user,device)=>{
-                let user=auth.current(&tx,user)?;
-                tx.execute("DELETE FROM sessions WHERE owner=?1 AND device_id=?2",params![user.account_id,device.id])?;
-                (user,device,uuid::Uuid::new_v4().to_string(),timestamp)
-            },
-            Login::Refresh(refresh)=>{
-                if !refresh.starts_with("meco_mr.")||refresh.len()!=51{return Err(Error::Unauthorized)}
-                let digest=hash(&refresh);
-                let (id,profile,device,created,consumed):(String,String,Device,i64,bool)=tx.query_row(
-                    "SELECT s.id,s.user_json,s.device_id,s.device_name,s.created,t.consumed FROM refresh_tokens t JOIN sessions s ON t.session=s.id WHERE t.token=?1",
-                    [&digest],|r|Ok((r.get(0)?,r.get(1)?,Device{id:r.get(2)?,name:r.get(3)?},r.get(4)?,r.get(5)?))).optional()?.ok_or(Error::Unauthorized)?;
-                let user=if consumed{Err(Error::Reuse)}else{auth.current(&tx,serde_json::from_str(&profile)?)};
-                let user=match user{
-                    Ok(user)=>user,
-                    Err(e @ (Error::Reuse | Error::Forbidden(_)))=>{
-                        // Commit revocation even though this request returns an error.
-                        tx.execute("DELETE FROM sessions WHERE id=?1",[id])?;
-                        tx.commit()?;
-                        return Err(e);
-                    }
-                    Err(e)=>return Err(e),
-                };
-                tx.execute("UPDATE refresh_tokens SET consumed=1 WHERE token=?1",[digest])?;
-                (user,device,id,created)
+    auth.database(move |auth, db| rotate(auth, db, login)).await
+}
+
+fn rotate(auth: &Auth, db: &Database, login: Login) -> Result<Json<Value>> {
+    let timestamp = now();
+    let tx = db.begin_write().map_err(failed)?;
+    let (user, device, id, created) = match login {
+        Login::New(user, device) => {
+            let user = auth.current(db, user)?;
+            let stale = matching(db, |_, s| {
+                s.expires <= timestamp
+                    || (s.user.account_id == user.account_id
+                        && s.device.as_ref().is_some_and(|d| d.id == device.id))
+            })?;
+            remove(&tx, stale.into_iter().map(|(id, _)| id))?;
+            (user, device, uuid::Uuid::new_v4().to_string(), timestamp)
+        }
+        Login::Refresh(refresh) => {
+            if !refresh.starts_with("meco_mr.") || refresh.len() != 51 {
+                return Err(Error::Unauthorized);
             }
-        };
-        let token=format!("meco_ma.{}",secret()?);
-        let next=format!("meco_mr.{}",secret()?);
-        let expires=(timestamp+IDLE).min(created+ABSOLUTE);
-        let access=(timestamp+3600).min(expires);
-        tx.execute("INSERT INTO sessions(id,owner,user_json,device_id,device_name,token,access_until,created,last_used,expires)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
-            ON CONFLICT(id) DO UPDATE SET token=excluded.token,access_until=excluded.access_until,
-            last_used=excluded.last_used,expires=excluded.expires",
-            params![id,user.account_id,serde_json::to_string(&user)?,device.id,device.name,hash(&token),access,created,timestamp,expires])?;
-        tx.execute("INSERT INTO refresh_tokens(token,session) VALUES(?1,?2)",params![hash(&next),id])?;
-        tx.commit()?;
-        Ok(Json(json!({"token":token,"refreshToken":next,"accessTokenExpiresAt":date(access),
-            "sessionExpiresAt":date(expires),"session":{"id":id,"createdAt":date(created),"lastUsedAt":date(timestamp)},"user":user})))
-    }).await
+            let digest = hash(&refresh);
+            let id = lookup(db, REFRESH, &digest)?.ok_or(Error::Unauthorized)?;
+            let row = record(db, &id)?;
+            if row.expires <= timestamp {
+                return Err(Error::Unauthorized);
+            }
+            let device = row.device.ok_or(Error::Unauthorized)?;
+            // Prior digests remain indexed until the entire session is revoked.
+            let current = if row.refresh.as_ref() == Some(&digest) {
+                auth.current(db, row.user)
+            } else {
+                Err(Error::Reuse)
+            };
+            let user = match current {
+                Ok(u) => u,
+                Err(e @ (Error::Reuse | Error::Forbidden(_))) => {
+                    remove(&tx, [id])?;
+                    tx.commit().map_err(failed)?;
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            };
+            tx.open_table(ACCESS)
+                .map_err(failed)?
+                .remove(row.access.as_slice())
+                .map_err(failed)?;
+            (user, device, id, row.created)
+        }
+    };
+    let token = format!("meco_ma.{}", secret()?);
+    let next = format!("meco_mr.{}", secret()?);
+    let expires = (timestamp + IDLE).min(created + ABSOLUTE);
+    let access = (timestamp + 3600).min(expires);
+    issue(
+        tx,
+        &id,
+        &Record {
+            user: user.clone(),
+            device: Some(device),
+            access: hash(&token),
+            refresh: Some(hash(&next)),
+            access_until: access,
+            created,
+            last_used: timestamp,
+            expires,
+        },
+    )?;
+    Ok(Json(json!({
+        "token": token, "refreshToken": next, "accessTokenExpiresAt": date(access),
+        "sessionExpiresAt": date(expires), "user": user,
+        "session": {"id": id, "createdAt": date(created), "lastUsedAt": date(timestamp)}
+    })))
 }
 
 #[derive(Deserialize)]
@@ -260,15 +438,22 @@ pub(super) async fn mobile_logout(
         .and_then(|b| b["refreshToken"].as_str())
         .map(hash);
     auth.database(move |_, db| {
-        if db.execute(
-            "DELETE FROM sessions WHERE token=?1 AND device_id IS NOT NULL AND access_until>?2",
-            params![access, now()],
-        )? == 0
+        let mut target = None;
+        if let Some(digest) = access
+            && let Some(id) = lookup(db, ACCESS, &digest)?
         {
-            db.execute(
-                "DELETE FROM sessions WHERE id=(SELECT session FROM refresh_tokens WHERE token=?1)",
-                [refresh],
-            )?;
+            let row = record(db, &id)?;
+            if row.device.is_some() && row.access_until > now() {
+                target = Some(id)
+            }
+        }
+        if target.is_none()
+            && let Some(digest) = refresh
+        {
+            target = lookup(db, REFRESH, &digest)?
+        }
+        if let Some(id) = target {
+            revoke_ids(db, [id])?
         }
         Ok(Json(json!({"ok":true})))
     })
@@ -282,15 +467,27 @@ pub(super) async fn list(
     if session.csrf.is_some() {
         return Err(Error::Unauthorized);
     }
-    auth.database(move|_,db|{
-        let mut q=db.prepare("SELECT id,device_name,created,last_used,expires FROM sessions WHERE owner=?1 AND device_id IS NOT NULL AND expires>?2 ORDER BY last_used DESC")?;
-        let rows=q.query_map(params![session.user.account_id,now()],|r|{
-            let id:String=r.get(0)?;
-            Ok(json!({"id":id,"deviceName":r.get::<_,Option<String>>(1)?,"createdAt":date(r.get(2)?),
-              "lastUsedAt":date(r.get(3)?),"expiresAt":date(r.get(4)?),"current":id==session.id}))
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    auth.database(move |_, db| {
+        let timestamp = now();
+        let mut devices = matching(db, |_, s| {
+            s.user.account_id == session.user.account_id
+                && s.device.is_some()
+                && s.expires > timestamp
+        })?;
+        devices.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_used));
+        let rows: Vec<_> = devices
+            .into_iter()
+            .map(|(id, s)| {
+                json!({
+                    "id": id, "deviceName": s.device.and_then(|d|d.name),
+                    "createdAt": date(s.created), "lastUsedAt": date(s.last_used),
+                    "expiresAt": date(s.expires), "current": id==session.id
+                })
+            })
+            .collect();
         Ok(Json(json!({"sessions":rows})))
-    }).await
+    })
+    .await
 }
 
 pub(super) async fn revoke(
@@ -301,23 +498,24 @@ pub(super) async fn revoke(
     if session.csrf.is_some() {
         return Err(Error::Unauthorized);
     }
-    auth.database(move|_,db|{
-        db.execute("DELETE FROM sessions WHERE owner=?1 AND device_id IS NOT NULL AND (?2 IS NULL OR id=?2)",params![session.user.account_id,id.map(|x|x.0)])?;
+    auth.database(move |_, db| {
+        let devices = matching(db, |key, s| {
+            s.user.account_id == session.user.account_id
+                && s.device.is_some()
+                && id.as_ref().is_none_or(|x| x.0 == key)
+        })?;
+        revoke_ids(db, devices.into_iter().map(|(id, _)| id))?;
         Ok(Json(json!({"ok":true})))
-    }).await
+    })
+    .await
 }
 
-pub(super) fn preferences(db: &Connection, email: &str, defaults: &[String]) -> Result<Value> {
-    let stored = db
-        .query_row(
-            "SELECT body FROM preferences WHERE email=?1",
-            [email],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?;
+pub(super) fn preferences(db: &Database, email: &str, defaults: &[String]) -> Result<Value> {
+    let read = db.begin_read().map_err(failed)?;
+    let table = read.open_table(PREFS).map_err(failed)?;
     let mut result = json!({"taskSubteamIds":defaults,"themeMode":null});
-    if let Some(raw) = stored {
-        let row: Value = serde_json::from_str(&raw)?;
+    if let Some(raw) = table.get(email).map_err(failed)? {
+        let row: Value = serde_json::from_slice(raw.value())?;
         for key in ["taskSubteamIds", "themeMode"] {
             if let Some(v) = row.get(key) {
                 result[key] = v.clone()
@@ -339,30 +537,112 @@ pub(super) async fn update_preferences(
     Extension(user): Extension<Identity>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    auth.database(move|_,db|{
-        let mut value=preferences(db,&user.email,&user.task_subteam_ids)?;
-        let map=body.as_object().ok_or(Error::Bad("Expected preferences."))?;
-        for (k,v) in map{
-            match k.as_str(){
-                "themeMode" if v.is_null()||v=="light"||v=="dark"=>value[k]=v.clone(),
-                "taskSubteamIds"=> {
-                    let mut ids=Vec::new();
+    auth.database(move |_, db| {
+        let mut value = preferences(db, &user.email, &user.task_subteam_ids)?;
+        let map = body
+            .as_object()
+            .ok_or(Error::Bad("Expected preferences."))?;
+        for (k, v) in map {
+            match k.as_str() {
+                "themeMode" if v.is_null() || v == "light" || v == "dark" => value[k] = v.clone(),
+                "taskSubteamIds" => {
+                    let mut ids = Vec::new();
                     for id in v.as_array().ok_or(Error::Bad("Expected subteam IDs."))? {
-                        let id=id.as_str().filter(|id|SUBTEAMS.contains(id)).ok_or(Error::Bad("Invalid subteam."))?;
-                        if !ids.contains(&id){ids.push(id)}
+                        let id = id
+                            .as_str()
+                            .filter(|id| SUBTEAMS.contains(id))
+                            .ok_or(Error::Bad("Invalid subteam."))?;
+                        if !ids.contains(&id) {
+                            ids.push(id)
+                        }
                     }
-                    value[k]=json!(ids)
-                },
-                _=>return Err(Error::Bad("Invalid preferences.")),
+                    value[k] = json!(ids)
+                }
+                _ => return Err(Error::Bad("Invalid preferences.")),
             }
         }
-        db.execute("INSERT INTO preferences VALUES(?1,?2) ON CONFLICT(email) DO UPDATE SET body=excluded.body",params![user.email,value.to_string()])?;
+        let tx = db.begin_write().map_err(failed)?;
+        tx.open_table(PREFS)
+            .map_err(failed)?
+            .insert(user.email.as_str(), serde_json::to_vec(&value)?.as_slice())
+            .map_err(failed)?;
+        tx.commit().map_err(failed)?;
         Ok(Json(value))
-    }).await
+    })
+    .await
 }
 
 pub(super) fn clear_cookie(response: &mut Response, secure: bool) {
     if let Ok(value) = cookie("", 0, secure).parse() {
         response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn partial_authentication_store_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Database::create(temp.path().join("partial.redb")).unwrap();
+        let tx = db.begin_write().unwrap();
+        tx.open_table(SESSIONS).unwrap();
+        tx.commit().unwrap();
+        assert!(init(&db).is_err());
+        assert_eq!(db.begin_read().unwrap().list_tables().unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn mismatched_access_index_cannot_authenticate() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = super::super::tests::auth(temp.path());
+        let login = super::super::tests::issue_mobile(&state, "phone").await;
+        let token = login["token"].as_str().unwrap();
+        let id = login["session"]["id"].as_str().unwrap();
+        let db = state.db.lock().unwrap();
+        let mut row = record(&db, id).unwrap();
+        row.access = hash("replaced");
+        let tx = db.begin_write().unwrap();
+        save(&tx, id, &row).unwrap();
+        tx.commit().unwrap();
+        assert!(matches!(
+            resolve(&state, &db, token, true),
+            Err(Error::Unauthorized)
+        ));
+    }
+
+    #[tokio::test]
+    async fn mobile_activity_coalesces_writes_without_extending_access() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = super::super::tests::auth(temp.path());
+        let login = super::super::tests::issue_mobile(&state, "phone").await;
+        let token = login["token"].as_str().unwrap();
+        let id = login["session"]["id"].as_str().unwrap();
+        let db = state.db.lock().unwrap();
+        let resolve = || super::resolve(&state, &db, token, true);
+        let set_age = |seconds: i64, expired: bool| {
+            let mut row = record(&db, id).unwrap();
+            row.last_used = now() - seconds;
+            if expired {
+                row.access_until = now();
+            }
+            let tx = db.begin_write().unwrap();
+            save(&tx, id, &row).unwrap();
+            tx.commit().unwrap();
+            row.last_used
+        };
+        let last_used = || record(&db, id).unwrap().last_used;
+        let recent = set_age(5, false);
+        resolve().unwrap();
+        assert_eq!(last_used(), recent);
+        let stale = set_age(60, false);
+        resolve().unwrap();
+        let updated = last_used();
+        assert!(updated > stale);
+        resolve().unwrap();
+        assert_eq!(last_used(), updated);
+        let expired = set_age(60, true);
+        assert!(matches!(resolve(), Err(Error::Unauthorized)));
+        assert_eq!(last_used(), expired);
     }
 }

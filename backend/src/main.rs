@@ -59,11 +59,9 @@ impl<T> From<PoisonError<T>> for ApiError {
         Self::Internal
     }
 }
-impl From<rusqlite::Error> for ApiError {
-    fn from(e: rusqlite::Error) -> Self {
-        eprintln!("SQLite error: {e}");
-        Self::Internal
-    }
+fn db_error(error: impl std::fmt::Display) -> ApiError {
+    eprintln!("Database error: {error}");
+    ApiError::Internal
 }
 impl From<std::io::Error> for ApiError {
     fn from(e: std::io::Error) -> Self {
@@ -114,7 +112,7 @@ async fn bootstrap(
         .into_response())
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Page {
     page: Option<usize>,
@@ -125,13 +123,17 @@ impl Page {
         self.response_by(records.len(), |i| records[i])
     }
 
-    fn response_by<'a>(&self, total: usize, record: impl Fn(usize) -> &'a Value) -> Value {
+    fn bounds(&self, total: usize) -> (usize, usize, usize) {
         let size = self
             .page_size
             .filter(|s| matches!(s, 15 | 30 | 60))
             .unwrap_or(15);
         let pages = total.div_ceil(size).max(1);
         let page = self.page.unwrap_or(1).clamp(1, pages);
+        (page, size, pages)
+    }
+    fn response_by<'a>(&self, total: usize, record: impl Fn(usize) -> &'a Value) -> Value {
+        let (page, size, pages) = self.bounds(total);
         let mut result = json!({"pagination":{
             "page":page,"pageSize":size,"totalItems":total,"totalPages":pages,
             "hasNextPage":page<pages,"hasPreviousPage":page>1}});
@@ -215,7 +217,8 @@ fn cached_pages_are_scoped_to_the_query_and_published_workspace() {
     };
     let old = store.read().unwrap();
     let first = read(&old, None, 1);
-    assert_ne!(first, read(&old, None, 2));
+    let second = read(&old, None, 2);
+    assert_ne!(first, second);
     assert_eq!(read(&old, Some("absent".into()), 1), json!([]));
     store
         .mutate(|data| {
@@ -228,6 +231,17 @@ fn cached_pages_are_scoped_to_the_query_and_published_workspace() {
         "New title"
     );
     assert_eq!(read(&old, None, 1), first);
+    assert_eq!(read(&store.read().unwrap(), None, 2), second);
+    store
+        .mutate(|data| {
+            store::rows(data, "tasks")[15]["title"] = json!("Updated page two");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    assert_eq!(
+        read(&store.read().unwrap(), None, 2)[0]["title"],
+        "Updated page two"
+    );
 }
 
 async fn write(
@@ -353,7 +367,7 @@ fn server(store: Arc<Store>, auth: Arc<Auth>) -> Router {
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let path = env::var_os("MC_DATABASE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| "workspace.sqlite".into());
+        .unwrap_or_else(|| "workspace.redb".into());
     let seed = env::var_os("MC_BOOTSTRAP_SEED").map(PathBuf::from);
     let store = Store::open(&path, seed.as_deref())
         .map_err(|e| format!("Unable to initialize workspace: {e:?}"))?;

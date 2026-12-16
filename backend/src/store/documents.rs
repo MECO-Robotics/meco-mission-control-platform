@@ -1,185 +1,133 @@
-use super::{ApiError, Result, TaskIndex, Value};
-use crate::scope::id;
-use jsonschema::Validator;
-use rusqlite::Transaction;
+use super::{ApiError, Result, Rows, TaskIndex, Value};
+use crate::{db_error, scope::id};
+use redb::{ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
 
-// Task deletions leave gaps in insertion order. Audit entries are append-only and contiguous.
-pub(super) fn load(tx: &Transaction<'_>, name: &str) -> Result<Value> {
-    let mut stmt = tx.prepare(match name {
-        "tasks" => "SELECT position, body, id FROM task_rows ORDER BY position",
-        "actions" => "SELECT position, body, id FROM action_rows ORDER BY position",
-        _ => return Err(ApiError::Internal),
-    })?;
-    let mut rows = stmt.query([])?;
-    let mut records = Vec::new();
-    while let Some(row) = rows.next()? {
-        if name == "actions" && row.get::<_, i64>(0)? != records.len() as i64 {
-            return Err(ApiError::bad("Missing workspace row."));
+pub(super) const TASKS: TableDefinition<u64, &[u8]> = TableDefinition::new("tasks");
+pub(super) const ACTIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("actions");
+pub(super) const ACTION_IDS: TableDefinition<&str, u64> = TableDefinition::new("action_ids");
+
+// Keys are stable insertion positions. Deleting a task never renumbers later rows.
+pub(super) fn load(tx: &WriteTransaction, name: &str, positions: &mut Vec<u64>) -> Result<Value> {
+    let audit = name == "actions";
+    let table = tx
+        .open_table(if audit { ACTIONS } else { TASKS })
+        .map_err(db_error)?;
+    let len = table.len().map_err(db_error)?;
+    let ids = if audit {
+        let ids = tx.open_table(ACTION_IDS).map_err(db_error)?;
+        if ids.len().map_err(db_error)? != len {
+            return Err(ApiError::bad("Missing audit index entries."));
         }
-        let record =
-            serde_json::from_slice(row.get_ref(1)?.as_blob().map_err(|_| ApiError::Internal)?)?;
-        if row.get_ref(2)?.as_str().map_err(|_| ApiError::Internal)? != id(&record) {
-            return Err(ApiError::bad("Mismatched workspace row ID."));
+        Some(ids)
+    } else {
+        None
+    };
+    let mut records = Vec::with_capacity(len as usize);
+    for row in table.iter().map_err(db_error)? {
+        let (key, bytes) = row.map_err(db_error)?;
+        let record = serde_json::from_slice(bytes.value())?;
+        if let Some(ids) = &ids {
+            if key.value() != records.len() as u64
+                || ids.get(id(&record)).map_err(db_error)?.map(|v| v.value()) != Some(key.value())
+            {
+                return Err(ApiError::bad("Mismatched audit entry."));
+            }
+        } else {
+            positions.push(key.value());
         }
         records.push(record);
     }
-    if name == "actions" {
+    if audit {
         records.reverse();
     }
     Ok(Value::Array(records))
 }
 
-pub(super) fn create(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE task_rows(position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body BLOB NOT NULL);
-         CREATE TABLE action_rows(position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body BLOB NOT NULL);
-         DELETE FROM collections WHERE name IN ('tasks','actions');
-         PRAGMA user_version=1;",
-    )?;
-    Ok(())
-}
-
-pub(super) fn validate_action(schema: &Validator, action: &Value) -> Result<()> {
-    if id(action).trim().is_empty() || !schema.is_valid(action) {
-        return Err(ApiError::bad("Invalid audit entry."));
+pub(super) fn validate(name: &str, item: &Value) -> Result<()> {
+    if id(item).trim().is_empty() || !super::SCHEMAS[name].is_valid(item) {
+        return Err(ApiError::bad("Invalid workspace document."));
     }
     Ok(())
 }
 
-pub(super) fn append_actions(
-    tx: &Transaction<'_>,
-    actions: &super::Rows,
-    previous: &super::Rows,
-    schema: &Validator,
-) -> Result<()> {
+pub(super) fn append_actions(tx: &WriteTransaction, actions: &Rows, previous: &Rows) -> Result<()> {
     if !actions.ends_with(previous) {
         return Err(ApiError::bad("Existing audit entries are immutable."));
     }
-    let mut add = tx.prepare("INSERT INTO action_rows(position,id,body) VALUES (?1,?2,?3)")?;
-    for (position, action) in actions.iter().rev().enumerate().skip(previous.len()) {
-        validate_action(schema, action)?;
-        add.execute((position as i64, id(action), serde_json::to_vec(action)?))?;
-    }
-    Ok(())
-}
-
-pub(super) fn validate_task(schema: &Validator, task: &Value) -> Result<()> {
-    if !schema.is_valid(task) {
-        return Err(ApiError::bad("Task violates the workspace contract."));
-    }
-    Ok(())
-}
-
-pub(super) fn remove_task(tx: &Transaction<'_>, task: &Value) -> Result<()> {
-    if tx.execute("DELETE FROM task_rows WHERE id=?1", [id(task)])? != 1 {
-        return Err(ApiError::Internal);
-    }
-    Ok(())
-}
-
-pub(super) fn append_task(
-    tx: &Transaction<'_>,
-    task: &Value,
-    body: &[u8],
-    schema: &Validator,
-) -> Result<()> {
-    validate_task(schema, task)?;
-    tx.execute(
-        "INSERT INTO task_rows(id,body) VALUES (?1,?2)",
-        (id(task), body),
-    )?;
-    Ok(())
-}
-
-// Existing IDs must stay in relative order, with new IDs appended after them.
-fn retains_order(tasks: &super::Rows, old: &TaskIndex) -> bool {
-    let mut next = 0;
-    for task in tasks.iter() {
-        match old.position(id(task)) {
-            Some(position) if position >= next => next = position + 1,
-            Some(_) => return false,
-            None => next = usize::MAX,
+    let mut rows = tx.open_table(ACTIONS).map_err(db_error)?;
+    let mut ids = tx.open_table(ACTION_IDS).map_err(db_error)?;
+    for i in previous.len()..actions.len() {
+        let action = &actions[actions.len() - 1 - i];
+        validate("actions", action)?;
+        if ids
+            .insert(id(action), i as u64)
+            .map_err(db_error)?
+            .is_some()
+        {
+            return Err(ApiError::bad("Duplicate audit ID."));
         }
+        rows.insert(i as u64, serde_json::to_vec(action)?.as_slice())
+            .map_err(db_error)?;
     }
-    true
+    Ok(())
 }
 
 pub(super) fn save_tasks(
-    tx: &Transaction<'_>,
-    tasks: &super::Rows,
+    tx: &WriteTransaction,
+    tasks: &Rows,
     index: &TaskIndex,
-    previous: Option<&TaskIndex>,
-    schema: &Validator,
-) -> Result<()> {
-    let same_layout = previous.is_some_and(|old| index.same_layout(old));
-    let mut rebuild = previous.is_none();
-    if let Some(old) = previous.filter(|_| !same_layout) {
-        if retains_order(tasks, old) {
-            let mut delete = tx.prepare("DELETE FROM task_rows WHERE id=?1")?;
-            for removed in old.ids().filter(|key| index.position(key).is_none()) {
-                delete.execute([removed])?;
-            }
-        } else {
-            tx.execute("DELETE FROM task_rows", [])?;
-            rebuild = true;
+    previous: Option<(&Rows, &TaskIndex)>,
+    positions: &[u64],
+) -> Result<Option<Vec<u64>>> {
+    let mut table = tx.open_table(TASKS).map_err(db_error)?;
+    if let Some((prior, old)) = previous
+        && tasks.len() == prior.len()
+        && index.same_layout(old)
+    {
+        for i in tasks.changed_indices(prior) {
+            validate("tasks", &tasks[i])?;
+            table
+                .insert(positions[i], index.encoded_at(i).ok_or(ApiError::Internal)?)
+                .map_err(db_error)?;
+        }
+        return Ok(None);
+    }
+    let previous = previous.map(|(_, index)| index);
+    let mut updated = Vec::with_capacity(tasks.len());
+    let mut next = positions.last().map_or(0, |n| n + 1);
+    let mut last = None;
+    if let Some(old) = previous {
+        for removed in old.ids().filter(|key| index.position(key).is_none()) {
+            let i = old.position(removed).ok_or(ApiError::Internal)?;
+            table.remove(positions[i]).map_err(db_error)?;
         }
     }
-
-    // SQLite assigns appended rows a new integer key. Updates keep the original key.
-    let mut put = tx.prepare(
-        "INSERT INTO task_rows(position,id,body) VALUES (?1,?2,?3)
-         ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-    )?;
-    for (position, task) in tasks.iter().enumerate() {
-        let bytes = index.encoded_at(position).ok_or(ApiError::Internal)?;
-        if let Some(old) = previous {
-            let original = if same_layout {
-                Some(position)
-            } else {
-                old.position(id(task))
-            };
-            if !rebuild
-                && original
-                    .and_then(|i| old.encoded_at(i))
-                    .is_some_and(|prior| std::ptr::eq(prior, bytes) || prior == bytes)
-            {
-                continue;
+    for (i, task) in tasks.iter().enumerate() {
+        let original = previous.and_then(|old| old.position(id(task)));
+        let position = original.map(|j| positions[j]);
+        // Moving a row behind a later key only requires re-appending that row.
+        let key = match position {
+            Some(p) if last.is_none_or(|k| p > k) => p,
+            _ => {
+                if let Some(p) = position {
+                    table.remove(p).map_err(db_error)?;
+                }
+                next += 1;
+                next - 1
             }
-            validate_task(schema, task)?;
+        };
+        last = Some(key);
+        updated.push(key);
+        let bytes = index.encoded_at(i).ok_or(ApiError::Internal)?;
+        if position == Some(key)
+            && original
+                .and_then(|j| previous?.encoded_at(j))
+                .is_some_and(|prior| std::ptr::eq(prior, bytes) || prior == bytes)
+        {
+            continue;
         }
-        put.execute((rebuild.then_some(position as i64), id(task), bytes))?;
+        validate("tasks", task)?;
+        table.insert(key, bytes).map_err(db_error)?;
     }
-    Ok(())
-}
-
-#[test]
-fn deleting_a_task_keeps_other_rows_and_their_order() {
-    use super::Rows;
-    use serde_json::json;
-
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch("CREATE TABLE collections(name TEXT)")
-        .unwrap();
-    create(&tx).unwrap();
-    let schema = jsonschema::validator_for(&Value::Bool(true)).unwrap();
-    let mut tasks = Rows::from(vec![
-        json!({"id":"a"}),
-        json!({"id":"b"}),
-        json!({"id":"c"}),
-    ]);
-    let original = TaskIndex::new(&tasks).unwrap();
-    save_tasks(&tx, &tasks, &original, None, &schema).unwrap();
-
-    let before = tx.total_changes();
-    tasks.remove(0);
-    let shifted = TaskIndex::new(&tasks).unwrap();
-    save_tasks(&tx, &tasks, &shifted, Some(&original), &schema).unwrap();
-    assert_eq!(tx.total_changes() - before, 1);
-    tasks[0]["title"] = json!("Changed after deletion");
-    tasks.push(json!({"id":"d"}));
-    let appended = TaskIndex::new(&tasks).unwrap();
-    save_tasks(&tx, &tasks, &appended, Some(&shifted), &schema).unwrap();
-    assert_eq!(tx.total_changes() - before, 3);
-    assert_eq!(load(&tx, "tasks").unwrap(), json!(tasks));
+    Ok(Some(updated))
 }

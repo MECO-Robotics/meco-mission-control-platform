@@ -2,13 +2,13 @@ use super::*;
 use axum::body::{Body, to_bytes};
 use tower::ServiceExt;
 
-fn auth(path: &Path) -> Arc<Auth> {
+pub(super) fn auth(path: &Path) -> Arc<Auth> {
     let mut config = Config::base();
     config.dev_bypass = true;
-    let store = Arc::new(Store::open(&path.join("workspace.sqlite"), None).unwrap());
+    let store = Arc::new(Store::open(&path.join("workspace.redb"), None).unwrap());
     Auth::new(
         config,
-        Connection::open(path.join("auth.sqlite")).unwrap(),
+        Database::create(path.join("workspace.redb.auth.redb")).unwrap(),
         store,
     )
     .unwrap()
@@ -106,6 +106,12 @@ async fn browser_session_survives_restart_and_requires_matching_origin_and_csrf(
             .2["themeMode"],
         "dark"
     );
+    drop(app);
+    let app = routes(auth(temp.path()));
+    assert_eq!(
+        call(&app, "GET", prefs, &[cookie], Value::Null).await.2["themeMode"],
+        "dark"
+    );
     assert_eq!(
         call(&app, "POST", "/api/auth/web/logout", &verified, Value::Null)
             .await
@@ -120,7 +126,7 @@ async fn browser_session_survives_restart_and_requires_matching_origin_and_csrf(
     );
 }
 
-async fn issue_mobile(state: &Arc<Auth>, device: &str) -> Value {
+pub(super) async fn issue_mobile(state: &Arc<Auth>, device: &str) -> Value {
     sessions::issue_mobile(
         state.clone(),
         sessions::Login::New(
@@ -134,36 +140,6 @@ async fn issue_mobile(state: &Arc<Auth>, device: &str) -> Value {
     .await
     .unwrap()
     .0
-}
-
-#[tokio::test]
-async fn mobile_activity_coalesces_writes_without_extending_access() {
-    let temp = tempfile::tempdir().unwrap();
-    let state = auth(temp.path());
-    let login = issue_mobile(&state, "phone").await;
-    let token = login["token"].as_str().unwrap();
-    let db = state.db.lock().unwrap();
-    let resolve = || sessions::resolve(&state, &db, token, true);
-    let set_age = |seconds: i64| {
-        db.execute("UPDATE sessions SET last_used=?1", [now() - seconds])
-            .unwrap();
-        db.total_changes()
-    };
-
-    let before = set_age(5);
-    resolve().unwrap();
-    assert_eq!(db.total_changes(), before);
-
-    let before = set_age(60);
-    resolve().unwrap();
-    resolve().unwrap();
-    assert_eq!(db.total_changes(), before + 1);
-
-    db.execute("UPDATE sessions SET access_until=?1", [now()])
-        .unwrap();
-    let before = set_age(60);
-    assert!(matches!(resolve(), Err(Error::Unauthorized)));
-    assert_eq!(db.total_changes(), before);
 }
 
 #[tokio::test]
@@ -206,6 +182,9 @@ async fn rotated_refresh_replay_revokes_only_the_reused_device() {
             .len(),
         2
     );
+    drop(app);
+    drop(state);
+    let app = routes(auth(temp.path()));
     let (status, _, body) = call(&app, "POST", route, &[], refresh).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["code"], "mobile_refresh_reuse");

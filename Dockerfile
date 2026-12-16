@@ -13,7 +13,7 @@ RUN apt-get update \
     && install -d -m 700 -o 10001 -g 10001 /app/data
 WORKDIR /app
 COPY --from=build /build/backend/target/release/mission-control-api /usr/local/bin/
-ENV NODE_ENV=production MC_HOST=0.0.0.0 MC_PORT=8080 MC_DATABASE=/app/data/workspace.sqlite
+ENV NODE_ENV=production MC_HOST=0.0.0.0 MC_PORT=8080 MC_DATABASE=/app/data/workspace.redb
 USER 10001:10001
 EXPOSE 8080
 CMD ["mission-control-api"]

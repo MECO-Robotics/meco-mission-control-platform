@@ -279,9 +279,9 @@ pub fn refresh(d: &mut Collections, old: Option<&Collections>) {
         // Inspection only depends on linked task identities and whether any await QA.
         tasks.fields_changed(before, &["id", "partInstanceIds"])
             || (!tasks.same(before)
-                && tasks.iter().enumerate().any(|(i, task)| {
-                    !tasks.unchanged(before, i)
-                        && values(&task["partInstanceIds"]).next().is_some()
+                && tasks.changed_indices(before).any(|i| {
+                    let task = &tasks[i];
+                    values(&task["partInstanceIds"]).next().is_some()
                         && waiting_for_qa(task) != waiting_for_qa(&before[i])
                 }))
     }) || [

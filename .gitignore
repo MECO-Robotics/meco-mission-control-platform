@@ -34,3 +34,4 @@ coverage/
 /backend/target/
 *.sqlite
 *.sqlite-*
+*.redb

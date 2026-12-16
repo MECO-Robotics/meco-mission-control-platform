@@ -21,14 +21,16 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up --build 
 
 The container listens on port 8080. The host publishes only to loopback on
 `PUBLIC_PORT`. Use a trusted TLS proxy for public traffic. The named
-`workspace` volume holds the SQLite workspace, authentication database and
+`workspace_redb` volume holds `workspace.redb`, `workspace.redb.auth.redb` and
 local attachments. An empty volume initializes a fresh workspace. External
 object storage has its own lifecycle.
 
-Before the first Rust rollout, the workflow archives the installed Postgres
-stack's application data and SQL dump under `/opt/pm-backups/server`. Both
-must succeed before syncing files. Keep those archives with the previous
-deployment for rollback. The new SQLite service starts with a fresh volume.
+The first redb rollout starts fresh. Sign in again and follow the
+[administrator setup](../README.md#local-development). The workflow runs
+the installed backup tools before syncing files. Keep the previous deployment,
+environment and backups for rollback. The old SQLite `workspace` volume stays
+separate. Only restore older archives with the matching application version.
+For an installed Postgres stack, retain both the application data and SQL dump.
 
 ## Save a backup
 

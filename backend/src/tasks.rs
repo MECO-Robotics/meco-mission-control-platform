@@ -1,6 +1,8 @@
 pub(crate) use edit::insert as generated_task;
 pub(crate) use evidence::validate as validate_targets;
 mod api;
+mod queue;
+pub(crate) use queue::EditQueue;
 mod dependencies;
 mod edit;
 mod evidence;

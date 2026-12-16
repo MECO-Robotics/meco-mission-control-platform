@@ -44,6 +44,38 @@ impl<K: Eq, const ENTRIES: usize, const BYTES: usize> ResponseCache<K, ENTRIES, 
     }
 }
 
+impl PageCache {
+    // A task page with no person filter depends on its exact rows and the
+    // collection length. Any other workspace change may affect completion.
+    pub(super) fn after_edit(&self, old: &super::Collections, new: &super::Collections) -> Self {
+        let tasks = &new["tasks"];
+        let prior = &old["tasks"];
+        if tasks.len() != prior.len()
+            || new
+                .iter()
+                .any(|(k, v)| !matches!(k.as_str(), "tasks" | "actions") && !v.same(&old[k]))
+        {
+            return Self::default();
+        }
+        let Ok(entries) = self.0.lock() else {
+            return Self::default();
+        };
+        let retained = entries
+            .iter()
+            .filter(|((name, q, page), _)| {
+                if *name != "tasks" || q.person_id.is_some() {
+                    return false;
+                }
+                let (number, size, _) = page.bounds(tasks.len());
+                ((number - 1) * size..tasks.len().min(number * size))
+                    .all(|i| tasks.unchanged(prior, i))
+            })
+            .cloned()
+            .collect();
+        Self(Mutex::new(retained))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -109,7 +109,7 @@ mod tests {
         routes()
             .layer(Extension(Identity::test("mentor", None)))
             .with_state(Arc::new(
-                Store::open(&root.join("store.sqlite"), None).unwrap(),
+                Store::open(&root.join("store.redb"), None).unwrap(),
             ))
     }
     async fn request(app: &Router, path: &str, body: Value, expected: u16) -> Value {
@@ -161,7 +161,7 @@ mod tests {
         let api = routes()
             .layer(Extension(Identity::test("student", None)))
             .with_state(Arc::new(
-                Store::open(&dir.path().join("reader.sqlite"), None).unwrap(),
+                Store::open(&dir.path().join("reader.redb"), None).unwrap(),
             ));
         for path in [
             "/api/cad/step-imports",

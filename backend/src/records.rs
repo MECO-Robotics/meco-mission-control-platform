@@ -62,7 +62,7 @@ pub(crate) fn replace(d: &mut Collections, table: &str, v: &Value) -> Result<()>
     let i = d[table]
         .position(v["id"].as_str().ok_or(Missing)?)
         .ok_or(Missing)?;
-    rows(d, table)[i] = v.clone();
+    rows(d, table).replace(i, v.clone());
     Ok(())
 }
 pub(crate) fn remove(d: &mut Collections, table: &str, id: &str) -> Result<Value> {
