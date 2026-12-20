@@ -1,3 +1,4 @@
+mod attendance;
 mod calendar;
 mod engineering;
 mod packing;
@@ -163,7 +164,11 @@ pub fn routes() -> Router<Arc<Store>> {
             "/api/milestones/{id}/packing",
             get(packing::read).put(packing::put),
         )
-        .route("/api/meetings", get(calendar::meetings));
+        .route("/api/meetings", get(calendar::meetings))
+        .route(
+            "/api/meetings/{meetingId}/attendance",
+            post(attendance::confirm),
+        );
     for resource in [Member, Team, Risk, Meeting, Milestone, Subsystem, Mechanism] {
         let path = format!("/api/{}", resource.spec().0);
         let save = move |State(store): State<Arc<Store>>,

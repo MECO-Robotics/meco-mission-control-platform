@@ -161,6 +161,7 @@ POST /api/mechanisms
 POST /api/media/presign-upload
 POST /api/media/presign-video-upload
 POST /api/meetings
+POST /api/meetings/:meetingId/attendance
 POST /api/members
 POST /api/members/:id/machine-qualifications
 POST /api/milestones
