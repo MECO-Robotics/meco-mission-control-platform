@@ -287,7 +287,9 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
     let old = find(d, "tasks", &json!(id))?.clone();
     let patch = v.as_object_mut().ok_or(Bad("Expected a patch."))?;
     let edit = patch.remove("dependencyEdit");
-    if let Some(expected) = patch.remove("expected") {
+    let expected = patch.remove("expected");
+    let conditional = expected.is_some();
+    if let Some(expected) = expected {
         let mut normalized = old.clone();
         merge(&mut normalized, json!(patch))?;
         normalize(d, &mut normalized)?;
@@ -315,7 +317,14 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
         dependencies::apply(d, a, id, e)?;
     }
     let mut t = old.clone();
-    if !v.as_object().unwrap().is_empty() {
+    let fields = v.as_object().unwrap();
+    let text_only = conditional
+        && edit.is_none()
+        && !fields.is_empty()
+        && fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "title" | "summary"));
+    if !fields.is_empty() {
         merge(&mut t, v)?;
         t = save(d, a, &old, t)?;
     }
@@ -325,7 +334,27 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
         dependencies::apply(d, a, id, e)?;
     }
     t["isWaitingOnDependency"] = json!(t["status"] != "complete" && dependencies::waiting(d, &t));
-    Ok(item(t))
+    // A plain text edit has one audit event and cannot change dependent tasks.
+    // Capture its predecessor inside this command, even in a batched transaction.
+    let mut response = item(t);
+    if text_only {
+        let mut events = d["actions"].iter();
+        // The workspace activity list needs metadata, not two more copies of a task photo.
+        let action = events
+            .next()
+            .and_then(Value::as_object)
+            .ok_or(ApiError::Internal)?;
+        let metadata: serde_json::Map<_, _> = action
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "beforeJson" | "afterJson"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        response["delta"] = json!({
+            "action": metadata,
+            "previousActionId": events.next().map(|event| &event["id"]),
+        });
+    }
+    Ok(response)
 }
 pub(super) fn claim(d: &mut Collections, a: &Identity, id: &str, mut v: Value) -> Result<Value> {
     fields(&mut v, &["start"])?;

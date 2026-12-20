@@ -96,9 +96,21 @@ fn stale_edits_preserve_unrelated_changes_and_unmet_dependencies_prevent_complet
         .clone();
     let patch = |v| s.mutate(|d| edit::edit(d, &a, TASK, v));
     let title = json!({"title":"Updated","expected":{"title":original["title"]}});
-    patch(title.clone()).unwrap();
-    patch(json!({"summary":"Independent","expected":{"summary":original["summary"]}})).unwrap();
-    assert_eq!(patch(title).unwrap()["item"]["summary"], "Independent");
+    let first = patch(title.clone()).unwrap();
+    let mut event = s.read().unwrap().data["actions"][0].clone();
+    let fields = event.as_object_mut().unwrap();
+    assert_eq!(fields.remove("afterJson").unwrap(), first["item"]);
+    assert_eq!(fields.remove("beforeJson").unwrap(), original);
+    assert_eq!(first["delta"]["action"], event);
+    let second =
+        patch(json!({"summary":"Independent","expected":{"summary":original["summary"]}})).unwrap();
+    assert_eq!(
+        second["delta"]["previousActionId"],
+        first["delta"]["action"]["id"]
+    );
+    let replay = patch(title).unwrap();
+    assert_eq!(replay["item"]["summary"], "Independent");
+    assert!(replay.get("delta").is_none());
     assert!(matches!(
         patch(json!({"title":"Conflict","expected":{"title":original["title"]}})),
         Err(Conflict(_))
