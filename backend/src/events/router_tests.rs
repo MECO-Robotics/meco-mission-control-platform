@@ -5,8 +5,8 @@ use axum::{
 };
 use tower::ServiceExt;
 
-const BOARD: &str = "/api/milestones/week-zero-may-09/scouting/selection";
-const BRIEFS: &str = "/api/milestones/week-zero-may-09/scouting/match-briefs";
+const BOARD: &str = "/api/milestones/tallahassee-competition/scouting/selection";
+const BRIEFS: &str = "/api/milestones/tallahassee-competition/scouting/match-briefs";
 const CONFIG: &str = "/api/robot-configurations/drive";
 const FAULTS: &str = "/api/robot-faults/drive";
 

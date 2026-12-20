@@ -13,7 +13,7 @@ fn student() -> Identity {
 fn grant_uses_the_signed_packet_even_after_source_corrections() {
     let store = Store::tutorial().unwrap();
     let p = json!("project-outreach-2026");
-    let event = json!("stem-night-may-05");
+    let event = json!("stem-night");
     store.mutate(|d|{
         rows(d,"artifacts").push(json!({"id":"src","projectId":p,"title":"Notes","uri":"docs","summary":"","targetRefs":[],"kind":"document","status":"published"}));
         Ok(Value::Null)
@@ -24,7 +24,7 @@ fn grant_uses_the_signed_packet_even_after_source_corrections() {
         json!({"revision":0,"visits":30,"volunteers":2,"sourceId":"src","date":"2026-04-03"});
     revise(log.clone()).unwrap();
     revise(log.clone()).unwrap();
-    let packet = json!({"id":"local-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","revisions":{"stem-night-may-05":1},"from":"2026-04-01","through":"2026-04-30","title":"April"});
+    let packet = json!({"id":"local-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","revisions":{"stem-night":1},"from":"2026-04-01","through":"2026-04-30","title":"April"});
     freeze(packet.clone()).unwrap();
     log["visits"] = json!(40);
     assert!(matches!(revise(log.clone()), Err(Conflict(_))));

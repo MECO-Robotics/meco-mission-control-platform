@@ -465,7 +465,7 @@ async fn packing_checks_revisions_counts_and_retries() {
             "student",
             Some("demo-member-1"),
         )));
-    let path = "/api/milestones/drive-practice-apr-25/packing";
+    let path = "/api/milestones/orlando-drive-review/packing";
     let mut body = json!({"revision":0,"lines":[{"id":"a","container":"Bin","item":"Cap","planned":3,"packed":2,"returned":1,"consumed":1}]});
     for _ in 0..2 {
         let v = request_json(&api, "PUT", path, "", body.clone()).await;

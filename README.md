@@ -16,6 +16,8 @@ cargo run --locked --manifest-path backend/Cargo.toml
 
 Check `curl --fail http://127.0.0.1:8080/health`. The API defaults to loopback on port 8090. The web development proxy expects 8080. Run the browser-facing web server only from the default web checkout. The development login offers student and mentor sessions. Keep it on loopback. Public visitors can request the synthetic demo with `GET /api/bootstrap?seasonId=default-season`.
 
+The public demo and tutorial share the April 8, 2026 snapshot in `backend/tutorial.json`. Orlando has ended and Tallahassee travel starts April 15. Keep recorded activity through April 8, including work logs, attendance and inventory movements. Scheduled work and expected deliveries can extend beyond that day. Move the web demo calendar with the seed when changing this cutoff. The signed-in workspace keeps its own dates and data.
+
 The binary reads process environment variables. See [.env.example](.env.example) for the names. Set `CORS_ORIGIN` to the exact comma-separated web origins. Local HTTP tools can use a random `MC_MENTOR_TOKEN` and an optional distinct `MC_READER_TOKEN`, each at least 32 visible ASCII characters, as bearer tokens. These tokens do not grant a roster identity or signing authority.
 
 Production requires HTTPS web origins and Google or mail configuration. Set `AUTH_BOOTSTRAP_ADMIN_EMAIL` to a verified account in the hosted domain before first sign-in. Use that account to create the first roster administrator and remove the setting. A roster assignment takes precedence. See [deployment and recovery](deploy/README.md).
