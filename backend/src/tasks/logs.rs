@@ -49,11 +49,10 @@ fn update_hours(d: &mut Collections, id: &Value) -> Result<()> {
         return Err(Conflict("A completed task must retain work evidence."));
     }
     let total: f64 = logs.filter_map(|l| l["hours"].as_f64()).sum();
-    let task = rows(d, "tasks")
-        .iter_mut()
-        .find(|t| t["id"] == *id)
+    let i = d["tasks"]
+        .position(id.as_str().ok_or(Missing)?)
         .ok_or(Missing)?;
-    task["actualHours"] = json!(total);
+    rows(d, "tasks")[i]["actualHours"] = json!(total);
     Ok(())
 }
 
@@ -200,6 +199,6 @@ pub(super) fn reconstruct(d: &mut Collections, a: &Identity, _: &str, v: Value) 
     for log in &logs {
         event(d, a, "create", log)
     }
-    rows(d, "workLogs").extend_from_slice(&logs);
+    rows(d, "workLogs").extend(logs.iter().cloned());
     Ok(json!({"created":logs.len(),"items":logs}))
 }

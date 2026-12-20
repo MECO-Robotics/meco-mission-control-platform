@@ -7,7 +7,7 @@ use crate::{
     ApiError, Result, Store,
     auth::Identity,
     blocking,
-    store::{Collections, audit, rows},
+    store::{Collections, Rows, audit, rows},
 };
 use axum::{
     Extension, Json, Router,
@@ -53,7 +53,7 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
-fn find<'a>(items: &'a [Value], key: &str) -> Result<&'a Value> {
+fn find<'a>(items: &'a Rows, key: &str) -> Result<&'a Value> {
     items
         .iter()
         .find(|item| item["id"] == key)
@@ -109,7 +109,7 @@ mod tests {
         routes()
             .layer(Extension(Identity::test("mentor", None)))
             .with_state(Arc::new(
-                Store::open(&root.join("store.sqlite"), None).unwrap(),
+                Store::open(&root.join("store.redb"), None).unwrap(),
             ))
     }
     async fn request(app: &Router, path: &str, body: Value, expected: u16) -> Value {
@@ -161,7 +161,7 @@ mod tests {
         let api = routes()
             .layer(Extension(Identity::test("student", None)))
             .with_state(Arc::new(
-                Store::open(&dir.path().join("reader.sqlite"), None).unwrap(),
+                Store::open(&dir.path().join("reader.redb"), None).unwrap(),
             ));
         for path in [
             "/api/cad/step-imports",

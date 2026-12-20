@@ -17,7 +17,7 @@ The response includes `importRun`, `snapshot`, `summary` and `warnings`. Use POS
 | `/assets/{uploadedFileId}/source` | Original STEP bytes |
 | `/optimized-preview?projectId=…&seasonId=…` | Latest matching uploaded GLB |
 
-Keep the SQLite workspace and the adjacent `cad/` directory together. SQLite stores records and mappings. Files are addressed by generated IDs. Preserve both locations when moving a workspace.
+Keep the redb workspace and the adjacent `cad/` directory together. redb stores records and mappings. Files are addressed by generated IDs. Preserve both locations when moving a workspace.
 
 ## Review
 

@@ -197,12 +197,12 @@ async fn read(
             "overview"=>{
                 let health=oauth::health(d,&user);
                 json!({"connection":{"authMode":"oauth","baseUrl":oauth::base(),"configured":health["connected"]==true||health["clientConfigured"]==true,"credentialReference":setting("ONSHAPE_CREDENTIAL_REFERENCE"),"oauth":health,"lastError":null},
-                "documentRefs":docs.as_ref(),"importRuns":field("item"),"syncJobs":field("job"),"snapshots":listed,"latestSnapshot":listed.first(),
+                "documentRefs":docs,"importRuns":field("item"),"syncJobs":field("job"),"snapshots":listed,"latestSnapshot":listed.first(),
                 "assemblyNodes":part("nodes"),"partDefinitions":part("parts"),"partInstances":part("instances"),"warnings":warnings(),"budget":budget(d)})
             }
             "budget"=>json!({"item":budget(d)}),
             "oauth/health"=>json!({"item":oauth::health(d,&user)}),
-            "document-refs"=>json!({"items":docs.as_ref()}),
+            "document-refs"=>json!({"items":docs}),
             "import-estimate"=>{
                 let document=find(docs,q.get("documentRefId").ok_or(ApiError::bad("Missing document reference."))?)?;
                 json!({"item":estimate(d,document,q.get("syncLevel").map(String::as_str).unwrap_or(""))?})
@@ -529,7 +529,7 @@ async fn import(
         let mut usage=budget(d);
         for key in ["callsUsedToday","callsUsedThisMonth","callsUsedThisYear"]{usage[key]=json!(usage[key].as_u64().unwrap_or(0)+calls as u64)}
         usage["updatedAt"]=json!(finished);
-        *rows(d,"onshapeBudget")=vec![usage];
+        *rows(d,"onshapeBudget")=vec![usage].into();
         let mut snapshot=prior;
         if !hit&&level!="link_only"&&failure.is_none(){
             let uid=id();

@@ -1,17 +1,24 @@
+mod cache;
+mod documents;
+mod rows;
+pub(crate) use rows::Rows;
+
+use crate::db_error;
 use crate::{
     ApiError, Result,
     scope::{Selection, TaskIndex},
 };
 use axum::body::Bytes;
-use rusqlite::{Connection, OptionalExtension};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
+const COLLECTIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("collections_v1");
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashSet},
     path::Path,
     sync::{Arc, LazyLock, Mutex, RwLock},
 };
 
-pub(crate) type Collections = BTreeMap<String, Arc<Vec<Value>>>;
+pub(crate) type Collections = BTreeMap<String, Rows>;
 const CONTRACT: &str = include_str!("../../contracts/platform/bootstrap/v1/contract.json");
 // Auxiliary state is deliberately separate from the client bootstrap contract.
 const PRIVATE: &[&str] = &[
@@ -62,8 +69,8 @@ const PRIVATE: &[&str] = &[
 pub fn is_private(name: &str) -> bool {
     PRIVATE.contains(&name)
 }
-pub fn rows<'a>(d: &'a mut Collections, key: &str) -> &'a mut Vec<Value> {
-    Arc::make_mut(d.get_mut(key).expect("registered collection"))
+pub fn rows<'a>(d: &'a mut Collections, key: &str) -> &'a mut Rows {
+    d.get_mut(key).expect("registered collection")
 }
 static COMMANDS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
     let doc: Value = serde_json::from_str(CONTRACT).expect("embedded contract");
@@ -110,46 +117,54 @@ pub fn audit(
     rows(d, "actions").insert(0, action);
 }
 
-const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_CACHE_BYTES: usize = 192 * 1024 * 1024;
 
 pub struct Workspace {
     pub data: Collections,
     pub tasks: Arc<TaskIndex>,
     // Each published version owns its cache. A slow read can only refill its own version.
-    cache: Mutex<VecDeque<(Selection, Bytes)>>,
+    pub(crate) pages: cache::PageCache,
+    cache: cache::ResponseCache<Selection, 4, MAX_CACHE_BYTES>,
 }
 
 impl Workspace {
     pub fn bootstrap(&self, selection: Selection) -> Result<Bytes> {
-        if let Some((_, bytes)) = self.cache.lock()?.iter().find(|(key, _)| key == &selection) {
-            return Ok(bytes.clone());
-        }
-        let body = Bytes::from(crate::scope::bootstrap(self, &selection)?);
-        if body.len() <= MAX_CACHE_BYTES {
-            let mut cache = self.cache.lock()?;
-            cache.retain(|(key, _)| key != &selection);
-            if cache.len() >= 2 {
-                cache.pop_front();
-            }
-            if cache
-                .front()
-                .is_some_and(|(_, prev)| prev.len() + body.len() > MAX_CACHE_BYTES)
-            {
-                cache.clear();
-            }
-            cache.push_back((selection, body.clone()));
-        }
-        Ok(body)
+        self.cache
+            .get_or_try_insert_with(selection, |key| crate::scope::bootstrap(self, key))
     }
 }
 
-struct Writer {
-    db: Connection,
-    schemas: BTreeMap<String, jsonschema::Validator>,
+fn is_document(name: &str) -> bool {
+    matches!(name, "tasks" | "actions")
 }
+
+static SCHEMAS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
+    let contract: Value = serde_json::from_str(CONTRACT).expect("embedded contract");
+    contract["properties"]
+        .as_object()
+        .expect("collection schemas")
+        .iter()
+        .map(|(name, part)| {
+            let schema = if is_document(name) {
+                &part["items"]
+            } else {
+                part
+            };
+            (
+                name.clone(),
+                jsonschema::options()
+                    .should_validate_formats(true)
+                    .build(schema)
+                    .expect("embedded collection schema"),
+            )
+        })
+        .collect()
+});
 pub struct Store {
     directory: Option<std::path::PathBuf>,
-    writer: Mutex<Writer>,
+    db: Database,
+    positions: Mutex<Vec<u64>>,
+    pub(crate) edits: crate::tasks::EditQueue,
     current: RwLock<Arc<Workspace>>,
 }
 
@@ -164,10 +179,10 @@ fn validate(schema: &jsonschema::Validator, name: &str, value: &Value) -> Result
     }
     let mut ids = HashSet::new();
     for record in value.as_array().ok_or(ApiError::Internal)? {
-        if let Some(id) = record["id"].as_str() {
-            if id.trim().is_empty() || !ids.insert(id) {
-                return Err(ApiError::bad("Invalid or duplicate record ID."));
-            }
+        if let Some(id) = record["id"].as_str()
+            && (id.trim().is_empty() || !ids.insert(id))
+        {
+            return Err(ApiError::bad("Invalid or duplicate record ID."));
         }
     }
     Ok(())
@@ -178,7 +193,11 @@ impl Store {
         self.directory.as_deref()
     }
     pub fn open(path: &Path, seed: Option<&Path>) -> Result<Self> {
-        Self::initialize(Connection::open(path)?, seed, None)
+        let db = Database::builder()
+            .set_cache_size(64 << 20)
+            .create(path)
+            .map_err(db_error)?;
+        Self::initialize(db, seed, path.parent())
     }
     fn initial(tutorial: bool) -> Result<Value> {
         let mut seed: Value = serde_json::from_str(include_str!("../catalog.json"))?;
@@ -202,115 +221,119 @@ impl Store {
         Ok(seed)
     }
     pub fn tutorial() -> Result<Self> {
-        Self::initialize(
-            Connection::open_in_memory()?,
-            None,
-            Some(Self::initial(true)?),
-        )
+        let db = Database::builder()
+            .create_with_backend(redb::backends::InMemoryBackend::new())
+            .map_err(db_error)?;
+        Self::initialize(db, None, None)
     }
-    fn initialize(mut db: Connection, seed: Option<&Path>, fixture: Option<Value>) -> Result<Self> {
-        // One service owns each SQLite file and its in-memory read model.
-        db.execute_batch("PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL;")?;
-        let tx = db.transaction()?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, body BLOB NOT NULL)",
-        )?;
-        let contract: Value = serde_json::from_str(CONTRACT)?;
-        let mut schemas = BTreeMap::new();
-        for (name, part) in contract["properties"]
-            .as_object()
-            .ok_or(ApiError::Internal)?
-        {
-            schemas.insert(
-                name.clone(),
-                jsonschema::options()
-                    .should_validate_formats(true)
-                    .build(part)
-                    .map_err(|e| {
-                        eprintln!("Invalid schema {name}: {e}");
-                        ApiError::Internal
-                    })?,
-            );
-        }
-        let count: i64 = tx.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get(0))?;
-        let mut initial = if count == 0 {
-            let source = if let Some(data) = fixture {
-                data
-            } else if let Some(file) = seed {
+
+    fn initialize(db: Database, seed: Option<&Path>, directory: Option<&Path>) -> Result<Self> {
+        let tx = db.begin_write().map_err(db_error)?;
+        let schemas = &*SCHEMAS;
+        let names = tx
+            .list_tables()
+            .map_err(db_error)?
+            .map(|t| t.name().to_owned())
+            .collect::<HashSet<_>>();
+        let mut initial = if names.is_empty() {
+            let source = if let Some(file) = seed {
                 serde_json::from_slice(&std::fs::read(file)?)?
             } else {
-                Self::initial(false)?
+                Self::initial(directory.is_none())?
             };
             let Value::Object(map) = source else {
                 return Err(ApiError::bad("Expected a bootstrap document."));
             };
             Some(map)
         } else {
-            if count != schemas.len() as i64 {
-                return Err(ApiError::bad("Unexpected database collections."));
+            let expected = [
+                COLLECTIONS.name(),
+                documents::TASKS.name(),
+                documents::ACTIONS.name(),
+                documents::ACTION_IDS.name(),
+            ];
+            if names.len() != expected.len() || expected.iter().any(|&n| !names.contains(n)) {
+                return Err(ApiError::bad("Unexpected workspace database tables."));
             }
             None
         };
+        let mut positions = Vec::new();
+        let mut table = tx.open_table(COLLECTIONS).map_err(db_error)?;
         let mut data = Collections::new();
-        for (name, schema) in &schemas {
+        for (name, schema) in schemas {
             let records = if let Some(input) = initial.as_mut() {
                 input
                     .remove(name)
                     .ok_or(ApiError::bad("Missing bootstrap collection."))?
+            } else if is_document(name) {
+                documents::load(&tx, name, &mut positions)?
             } else {
-                let bytes: Vec<u8> = tx.query_row(
-                    "SELECT body FROM collections WHERE name=?1",
-                    [name],
-                    |row| row.get(0),
-                )?;
-                serde_json::from_slice(&bytes)?
+                let bytes = table
+                    .get(name.as_str())
+                    .map_err(db_error)?
+                    .ok_or(ApiError::bad("Missing collection."))?;
+                serde_json::from_slice(bytes.value())?
             };
-            validate(schema, name, &records)?;
+            if !is_document(name) {
+                validate(schema, name, &records)?;
+            }
             let Value::Array(items) = records else {
-                return Err(ApiError::Internal);
+                return Err(ApiError::bad("Expected a collection array."));
             };
-            data.insert(name.clone(), Arc::new(items));
+            if name == "tasks" || (initial.is_none() && name == "actions") {
+                for item in &items {
+                    documents::validate(name, item)?;
+                }
+            }
+            data.insert(name.clone(), items.into());
         }
         if initial.as_ref().is_some_and(|m| !m.is_empty()) {
             return Err(ApiError::bad("Unknown bootstrap collections."));
         }
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS auxiliary (name TEXT PRIMARY KEY, body BLOB NOT NULL)",
-        )?;
         for &name in PRIVATE {
-            let body: Option<Vec<u8>> = tx
-                .query_row("SELECT body FROM auxiliary WHERE name=?1", [name], |row| {
-                    row.get(0)
-                })
-                .optional()?;
-            let records = body
-                .map(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes))
-                .transpose()?
-                .unwrap_or_default();
-            data.insert(name.to_owned(), Arc::new(records));
+            let records = if initial.is_some() {
+                Vec::new()
+            } else {
+                let bytes = table
+                    .get(name)
+                    .map_err(db_error)?
+                    .ok_or(ApiError::bad("Missing private collection."))?;
+                serde_json::from_slice::<Vec<Value>>(bytes.value())?
+            };
+            data.insert(name.to_owned(), records.into());
         }
         if initial.is_some() {
             crate::readiness::refresh(&mut data, None);
-            for name in schemas.keys() {
-                tx.execute(
-                    "INSERT INTO collections VALUES (?1,?2)",
-                    (name, serde_json::to_vec(data[name].as_ref())?),
-                )?;
+            for (name, items) in data.iter().filter(|(n, _)| !is_document(n)) {
+                table
+                    .insert(name.as_str(), serde_json::to_vec(items)?.as_slice())
+                    .map_err(db_error)?;
             }
         }
+        if table.len().map_err(db_error)? != (data.len() - 2) as u64 {
+            return Err(ApiError::bad("Unexpected database collections."));
+        }
+        drop(table);
         let tasks = Arc::new(TaskIndex::new(&data["tasks"])?);
-        tx.commit()?;
+        if initial.is_some() {
+            documents::append_actions(&tx, &data["actions"], &Rows::default())?;
+            positions = documents::save_tasks(&tx, &data["tasks"], &tasks, None, &[])?
+                .ok_or(ApiError::Internal)?;
+            tx.commit().map_err(db_error)?;
+        } else {
+            tx.abort().map_err(db_error)?;
+        }
+        rows(&mut data, "tasks").index_tasks(&tasks);
         Ok(Self {
-            directory: db
-                .path()
-                .filter(|p| !p.is_empty())
-                .and_then(|p| Path::new(p).parent())
-                .map(Path::to_owned),
-            writer: Mutex::new(Writer { db, schemas }),
+            directory: directory.map(Path::to_owned),
+            db,
+            positions: Mutex::new(positions),
+            edits: Default::default(),
             current: RwLock::new(Arc::new(Workspace {
                 data,
                 tasks,
-                cache: Mutex::default(),
+                pages: Default::default(),
+                cache: Default::default(),
             })),
         })
     }
@@ -320,47 +343,95 @@ impl Store {
     }
 
     pub fn mutate(&self, change: impl FnOnce(&mut Collections) -> Result<Value>) -> Result<Value> {
-        let mut writer = self.writer.lock()?;
-        let Writer { db, schemas } = &mut *writer;
+        let mut positions = self.positions.lock()?;
+        let schemas = &*SCHEMAS;
         let old = self.read()?;
         let mut data = old.data.clone();
         let item = change(&mut data)?;
         crate::readiness::refresh(&mut data, Some(&old.data));
         crate::tasks::protect_completion(&old.data, &data)?;
-        let tx = db.transaction()?;
-        for (name, items) in &mut data {
-            if Arc::ptr_eq(items, &old.data[name]) {
-                continue;
-            }
-            if is_private(name) {
-                tx.execute("INSERT INTO auxiliary VALUES (?1,?2) ON CONFLICT(name) DO UPDATE SET body=excluded.body",(name,serde_json::to_vec(items.as_ref())?))?;
-                continue;
-            }
-            let value = Value::Array(std::mem::take(Arc::make_mut(items)));
-            validate(&schemas[name], name, &value)?;
-            if tx.execute(
-                "UPDATE collections SET body=?1 WHERE name=?2",
-                (serde_json::to_vec(&value)?, &*name),
-            )? != 1
-            {
-                return Err(ApiError::Internal);
-            }
-            let Value::Array(rows) = value else {
-                return Err(ApiError::Internal);
-            };
-            *items = Arc::new(rows);
+        // Replays can return an existing receipt without touching durable state or caches.
+        if data.iter().all(|(name, rows)| rows.same(&old.data[name])) {
+            return Ok(item);
         }
-        let tasks = if Arc::ptr_eq(&data["tasks"], &old.data["tasks"]) {
+        let tx = self.db.begin_write().map_err(db_error)?;
+        for (name, items) in &mut data {
+            if name == "tasks" || items.same(&old.data[name]) {
+                continue;
+            }
+            if name == "actions" {
+                documents::append_actions(&tx, items, &old.data[name])?;
+                continue;
+            }
+            if !is_private(name) {
+                let value = Value::Array(std::mem::take(items).into_values());
+                validate(&schemas[name], name, &value)?;
+                let Value::Array(records) = value else {
+                    return Err(ApiError::Internal);
+                };
+                *items = records.into();
+            }
+            tx.open_table(COLLECTIONS)
+                .map_err(db_error)?
+                .insert(name.as_str(), serde_json::to_vec(items)?.as_slice())
+                .map_err(db_error)?;
+        }
+        enum PositionChange {
+            None,
+            Remove(usize),
+            Append(u64),
+            Replace(Vec<u64>),
+        }
+        let mut updated = PositionChange::None;
+        let items = &data["tasks"];
+        let prior = &old.data["tasks"];
+        let tasks = if items.same(prior) {
             old.tasks.clone()
+        } else if let Some(i) = items.single_removal(prior) {
+            tx.open_table(documents::TASKS)
+                .map_err(db_error)?
+                .remove(positions[i])
+                .map_err(db_error)?;
+            updated = PositionChange::Remove(i);
+            Arc::new(old.tasks.without(i))
+        } else if items.single_append(prior) {
+            let index = Arc::new(old.tasks.appended(items)?);
+            let i = prior.len();
+            documents::validate("tasks", &items[i])?;
+            let key = positions.last().map_or(0, |n| n + 1);
+            tx.open_table(documents::TASKS)
+                .map_err(db_error)?
+                .insert(key, index.encoded_at(i).ok_or(ApiError::Internal)?)
+                .map_err(db_error)?;
+            updated = PositionChange::Append(key);
+            index
         } else {
-            Arc::new(TaskIndex::new(&data["tasks"])?)
+            let index = Arc::new(TaskIndex::build(items, Some((prior, &old.tasks)))?);
+            if let Some(keys) =
+                documents::save_tasks(&tx, items, &index, Some((prior, &old.tasks)), &positions)?
+            {
+                updated = PositionChange::Replace(keys);
+            }
+            index
         };
-        let mut published = self.current.write()?;
-        tx.commit()?;
+        rows(&mut data, "tasks").index_tasks(&tasks);
+        // Keep the position map locked through durable commit and publication.
+        tx.commit().map_err(db_error)?;
+        match updated {
+            PositionChange::None => {}
+            PositionChange::Remove(i) => {
+                positions.remove(i);
+            }
+            PositionChange::Append(key) => positions.push(key),
+            PositionChange::Replace(keys) => *positions = keys,
+        }
+        let pages = old.pages.after_edit(&old.data, &data);
+        let mut published = self.current.write().unwrap_or_else(|e| e.into_inner());
         *published = Arc::new(Workspace {
             data,
             tasks,
-            cache: Mutex::default(),
+            pages,
+            cache: Default::default(),
         });
         Ok(item)
     }

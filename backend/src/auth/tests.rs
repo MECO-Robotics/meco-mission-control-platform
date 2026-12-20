@@ -2,13 +2,13 @@ use super::*;
 use axum::body::{Body, to_bytes};
 use tower::ServiceExt;
 
-fn auth(path: &Path) -> Arc<Auth> {
+pub(super) fn auth(path: &Path) -> Arc<Auth> {
     let mut config = Config::base();
     config.dev_bypass = true;
-    let store = Arc::new(Store::open(&path.join("workspace.sqlite"), None).unwrap());
+    let store = Arc::new(Store::open(&path.join("workspace.redb"), None).unwrap());
     Auth::new(
         config,
-        Connection::open(path.join("auth.sqlite")).unwrap(),
+        Database::create(path.join("workspace.redb.auth.redb")).unwrap(),
         store,
     )
     .unwrap()
@@ -106,6 +106,12 @@ async fn browser_session_survives_restart_and_requires_matching_origin_and_csrf(
             .2["themeMode"],
         "dark"
     );
+    drop(app);
+    let app = routes(auth(temp.path()));
+    assert_eq!(
+        call(&app, "GET", prefs, &[cookie], Value::Null).await.2["themeMode"],
+        "dark"
+    );
     assert_eq!(
         call(&app, "POST", "/api/auth/web/logout", &verified, Value::Null)
             .await
@@ -120,25 +126,29 @@ async fn browser_session_survives_restart_and_requires_matching_origin_and_csrf(
     );
 }
 
+pub(super) async fn issue_mobile(state: &Arc<Auth>, device: &str) -> Value {
+    sessions::issue_mobile(
+        state.clone(),
+        sessions::Login::New(
+            Identity::email("test@mecorobotics.org".into(), "mecorobotics.org"),
+            sessions::Device {
+                id: device.into(),
+                name: None,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .0
+}
+
 #[tokio::test]
 async fn rotated_refresh_replay_revokes_only_the_reused_device() {
     let temp = tempfile::tempdir().unwrap();
     let state = auth(temp.path());
     let app = routes(state.clone());
-    let issue = |device: &str| {
-        sessions::issue_mobile(
-            state.clone(),
-            sessions::Login::New(
-                Identity::email("test@mecorobotics.org".into(), "mecorobotics.org"),
-                sessions::Device {
-                    id: device.into(),
-                    name: None,
-                },
-            ),
-        )
-    };
-    let one = issue("one").await.unwrap().0;
-    let two = issue("two").await.unwrap().0;
+    let one = issue_mobile(&state, "one").await;
+    let two = issue_mobile(&state, "two").await;
     let refresh = json!({"refreshToken":one["refreshToken"]});
     let route = "/api/auth/mobile/refresh";
     let (status, _, next) = call(&app, "POST", route, &[], refresh.clone()).await;
@@ -172,6 +182,9 @@ async fn rotated_refresh_replay_revokes_only_the_reused_device() {
             .len(),
         2
     );
+    drop(app);
+    drop(state);
+    let app = routes(auth(temp.path()));
     let (status, _, body) = call(&app, "POST", route, &[], refresh).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["code"], "mobile_refresh_reuse");
@@ -234,7 +247,7 @@ fn bootstrap_admin_yields_to_current_roster_and_clears_stale_roles() {
     let roster = |members: Vec<Value>| {
         auth.store
             .mutate(|d| {
-                *crate::store::rows(d, "members") = members;
+                *crate::store::rows(d, "members") = members.into();
                 Ok(Value::Null)
             })
             .unwrap();

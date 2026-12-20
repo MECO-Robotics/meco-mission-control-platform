@@ -43,6 +43,27 @@ fn endpoint(
     )
 }
 
+async fn update_task(
+    State(store): State<Arc<Store>>,
+    Extension(actor): Extension<Identity>,
+    Path(id): Path<String>,
+    input: Option<Json<Value>>,
+) -> Result<Json<Value>> {
+    let patch = input.map(|Json(v)| v).unwrap_or_else(|| json!({}));
+    let fields = patch
+        .as_object()
+        .ok_or(ApiError::bad("Expected an object."))?;
+    let result = if fields
+        .keys()
+        .all(|k| matches!(k.as_str(), "title" | "summary" | "expected"))
+    {
+        EditQueue::submit(store, actor, id, patch).await?
+    } else {
+        crate::blocking(move || store.mutate(|d| edit::edit(d, &actor, &id, patch))).await?
+    };
+    Ok(Json(result))
+}
+
 pub fn routes() -> Router<Arc<Store>> {
     let create = |f| endpoint(MethodFilter::POST, f, true);
     let act = |f| endpoint(MethodFilter::POST, f, false);
@@ -52,7 +73,7 @@ pub fn routes() -> Router<Arc<Store>> {
         .route("/api/tasks", create(edit::create))
         .route(
             "/api/tasks/{id}",
-            patch(edit::edit).merge(delete(edit::remove)),
+            axum::routing::patch(update_task).merge(delete(edit::remove)),
         )
         .route("/api/tasks/{id}/claim", act(edit::claim))
         .route("/api/tasks/{id}/release", act(edit::release))

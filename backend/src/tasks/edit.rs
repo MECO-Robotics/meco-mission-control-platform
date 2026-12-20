@@ -143,13 +143,7 @@ fn validate(d: &Collections, t: &Value, old: &Value) -> Result<()> {
 
 fn serial(d: &Collections, t: &mut Value) {
     let sub = &t["subsystemIds"][0];
-    let n = d["tasks"]
-        .iter()
-        .filter(|task| task["subsystemIds"][0] == *sub)
-        .filter_map(|task| task["serialNumber"].as_u64())
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
+    let n = d["tasks"].next_serial(sub);
     let alias = find(d, "subsystems", sub)
         .map(|s| {
             if let Some(alias) = s["serialAlias"].as_str() {

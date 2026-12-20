@@ -3,7 +3,7 @@ pub(super) async fn meetings(State(s): State<Arc<Store>>) -> Result<Json<Value>>
     let ws = s.read()?;
     let d = &ws.data;
     Ok(Json(
-        json!({"meetings":*d["meetings"],"attendance":*d["attendanceRecords"],"workLogs":*d["workLogs"]}),
+        json!({"meetings":d["meetings"],"attendance":d["attendanceRecords"],"workLogs":d["workLogs"]}),
     ))
 }
 fn timestamp(v: &Value) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>> {
