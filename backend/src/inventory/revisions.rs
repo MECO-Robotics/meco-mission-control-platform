@@ -27,7 +27,7 @@ fn evidence(d: &Collections, part: &Value, matches: impl Fn(&Value) -> bool) -> 
     }
     out
 }
-pub(super) fn capture(d: &mut Collections, part: &Value, next: &Value) -> Result<()> {
+fn preview(d: &Collections, part: &Value) -> Result<Value> {
     let mut targets = Vec::new();
     for p in records(d, "partInstances")
         .iter()
@@ -75,7 +75,8 @@ pub(super) fn capture(d: &mut Collections, part: &Value, next: &Value) -> Result
             format!("{} pieces", task["manufacturingDetails"]["quantity"]),
             text(&task["status"]).to_owned(),
         ];
-        for lot in fabrication::lots(&releases) {
+        let lots = fabrication::lots(&releases);
+        for lot in &lots {
             if lot.remaining() > 0
                 && let Some(row) = releases.iter().find(|r| r["id"] == lot.id)
             {
@@ -86,7 +87,7 @@ pub(super) fn capture(d: &mut Collections, part: &Value, next: &Value) -> Result
                 ));
             }
         }
-        if context.len() == 2
+        if !lots.iter().any(|lot| lot.remaining() > 0)
             && (task["status"] == "complete"
                 || find(d, "taskTravelers", &task["id"]).is_none()
                     && !matches!(text(&task["status"]), "in-progress" | "waiting-for-qa")
@@ -100,6 +101,19 @@ pub(super) fn capture(d: &mut Collections, part: &Value, next: &Value) -> Result
         {
             continue;
         }
+        if let Some(last) = releases.last() {
+            context.push(format!(
+                "Latest release activity: {} ({})",
+                text(&last["command"]["kind"]),
+                text(&last["at"])
+            ));
+        }
+        if let Some(traveler) = find(d, "taskTravelers", &task["id"]) {
+            context.push(format!(
+                "{} traveler movements",
+                list(&traveler["history"]).len()
+            ));
+        }
         let prior = evidence(d, part, |r| {
             list(&r["targetRefs"])
                 .iter()
@@ -107,7 +121,31 @@ pub(super) fn capture(d: &mut Collections, part: &Value, next: &Value) -> Result
         });
         targets.push(json!({"id":format!("job:{}",text(&task["id"])),"kind":"job","label":task["title"],"context":context.join(" · "),"priorEvidence":prior}));
     }
-    if !targets.is_empty() {
+    let mut result = json!({"revision":part["revision"],"targets":targets});
+    let hash = ring::digest::digest(&ring::digest::SHA256, &serde_json::to_vec(&result)?);
+    result["basis"] = json!(
+        hash.as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    Ok(result)
+}
+
+pub(super) fn capture(
+    d: &mut Collections,
+    part: &Value,
+    next: &Value,
+    basis: Option<Value>,
+) -> Result<()> {
+    let impact = preview(d, part)?;
+    if basis.is_some_and(|b| b != impact["basis"]) {
+        return Err(Conflict(
+            "Revision impact changed. Refresh the preview before saving.",
+        ));
+    }
+    let targets = &impact["targets"];
+    if !list(targets).is_empty() {
         rows(d,TABLE).push(json!({"id":uid(),"partId":part["id"],"partNumber":part["partNumber"],"fromRevision":part["revision"],"toRevision":next,"at":now(),"targets":targets,"history":[]}));
     }
     Ok(())
@@ -150,8 +188,13 @@ fn sheet(d: &Collections, user: &Identity, key: &str) -> Result<Value> {
         }
         changes.push(copy)
     }
+    let impact = if user.is_mentor() {
+        preview(d, part)?
+    } else {
+        Value::Null
+    };
     Ok(
-        json!({"actorId":actor.map(|a|&a["id"]),"canDecide":actor.is_some()&&linked(d,user,LEADS).is_some(),"crew":crew,"changes":changes}),
+        json!({"preview":impact,"actorId":actor.map(|a|&a["id"]),"canDecide":actor.is_some()&&linked(d,user,LEADS).is_some(),"crew":crew,"changes":changes}),
     )
 }
 fn sign(d: &mut Collections, user: &Identity, key: &str, mut v: Value) -> Result<Value> {

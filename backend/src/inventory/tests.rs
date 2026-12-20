@@ -260,7 +260,25 @@ async fn fabrication_requires_current_drawing_and_independent_revision_verificat
     let mut issue = json!({"kind":"issue","operationId":"issue-1","previousId":null,"recipient":"Shop","instructions":"Follow drawing","basis":s["basis"],"fileHashes":{"drawing":"a".repeat(64)},"keepUnderPriorRevision":0});
     send(&student, "POST", &url, issue.clone(), 403).await;
     send(&student, "PATCH", part, json!({"revision":"B"}), 403).await;
-    send(&mentor, "PATCH", part, json!({"revision":"B"}), 200).await;
+    let preview = send(&mentor, "GET", changes, Value::Null, 200).await;
+    assert!(preview["preview"]["basis"].is_string());
+    assert!(send(&student, "GET", changes, Value::Null, 200).await["preview"].is_null());
+    send(
+        &mentor,
+        "PATCH",
+        part,
+        json!({"revision":"B","revisionBasis":preview["preview"]["basis"]}),
+        200,
+    )
+    .await;
+    send(
+        &mentor,
+        "PATCH",
+        part,
+        json!({"revision":"C","revisionBasis":preview["preview"]["basis"]}),
+        409,
+    )
+    .await;
     send(&mentor, "POST", &url, issue.clone(), 409).await;
     let latest = send(&mentor, "GET", &url, Value::Null, 200).await;
     assert_ne!(s["basis"], latest["basis"]);
@@ -268,10 +286,19 @@ async fn fabrication_requires_current_drawing_and_independent_revision_verificat
     let issued = send(&mentor, "POST", &url, issue.clone(), 200).await;
     assert_eq!(issued["item"]["packet"]["revision"], "B");
     assert_eq!(issued, send(&mentor, "POST", &url, issue, 200).await);
+    let before_ack = send(&mentor, "GET", changes, Value::Null, 200).await;
     let mut ack = json!({"kind":"acknowledge","operationId":"ack-1","previousId":null,"releaseId":"issue-1","contact":"Shop","communication":"Call"});
     send(&mentor, "POST", &url, ack.clone(), 409).await;
     ack["previousId"] = json!("issue-1");
     send(&mentor, "POST", &url, ack, 200).await;
+    send(
+        &mentor,
+        "PATCH",
+        part,
+        json!({"revision":"C","revisionBasis":before_ack["preview"]["basis"]}),
+        409,
+    )
+    .await;
     let mut inspect = json!({"kind":"inspect","operationId":"inspection-1","previousId":"ack-1","releaseId":"issue-1","accepted":9,"rejected":0,"evidence":"Gauged","receipt":null});
     send(&mentor, "POST", &url, inspect.clone(), 409).await;
     inspect["accepted"] = json!(8);

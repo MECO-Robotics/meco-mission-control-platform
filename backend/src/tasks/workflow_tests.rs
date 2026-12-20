@@ -211,6 +211,18 @@ fn traveler_conserves_quantity_and_rejects_stale_moves() {
     assert!(matches!(post(movement.clone()), Err(Conflict(_))));
     movement["version"] = json!(1);
     assert!(matches!(post(movement), Err(Conflict(_))));
+    let mut check = json!({"kind":"move","operationId":"review","version":1,"stage":0,"source":"rework","holdId":"first","advance":1,"scrap":0,"rework":0,"note":" "});
+    assert!(matches!(post(check.clone()), Err(Conflict(_))));
+    check["note"] = json!("Bore remeasured 28.00 mm after rework");
+    check["holdId"] = json!("unknown");
+    assert!(matches!(post(check.clone()), Err(Conflict(_))));
+    check["holdId"] = json!("first");
+    let result = post(check.clone()).unwrap();
+    assert_eq!(result["item"]["holds"], json!([]));
+    assert_eq!(post(check).unwrap(), result);
+    assert_eq!(result["item"]["finished"], 2);
+    assert_eq!(result["item"]["scrapped"], 1);
+    assert_eq!(result["item"]["stages"][0]["rework"], 0);
 }
 
 #[test]

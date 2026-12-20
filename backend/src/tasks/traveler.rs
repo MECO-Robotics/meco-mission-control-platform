@@ -12,6 +12,7 @@ fn number(v: &Value, k: &str) -> Result<u64> {
 }
 fn balances(v: &Value) -> Result<Value> {
     let mut stations:Vec<_>=arr(&v["stages"]).iter().enumerate().map(|(i,name)|json!({"name":name,"waiting":if i==0{v["quantity"].clone()}else{json!(0)},"rework":0})).collect();
+    let mut holds: Vec<Value> = Vec::new();
     let (mut finished, mut scrapped) = (0, 0);
     for movement in arr(&v["history"]) {
         let stage = number(movement, "stage")? as usize;
@@ -21,6 +22,18 @@ fn balances(v: &Value) -> Result<Value> {
             number(movement, "rework")?,
             number(movement, "scrap")?,
         );
+        if source == "rework" {
+            let hold = holds
+                .iter_mut()
+                .find(|h| h["id"] == movement["holdId"] && h["stage"] == stage)
+                .ok_or(Conflict("Select a hold at this operation."))?;
+            let left = number(hold, "remaining")?
+                .checked_sub(advance + scrap)
+                .ok_or(Conflict("Reinspection exceeds this hold."))?;
+            hold["remaining"] = json!(left);
+        } else if rework > 0 {
+            holds.push(json!({"id":movement["operationId"],"stage":stage,"remaining":rework,"reason":movement["note"]}));
+        }
         let station = stations
             .get_mut(stage)
             .ok_or(Conflict("Unknown traveler stage."))?;
@@ -36,8 +49,9 @@ fn balances(v: &Value) -> Result<Value> {
             finished += advance;
         }
     }
+    holds.retain(|h| h["remaining"] != 0);
     Ok(
-        json!({"quantity":v["quantity"],"stages":stations,"history":v["history"],"finished":finished,"scrapped":scrapped}),
+        json!({"holds":holds,"quantity":v["quantity"],"stages":stations,"history":v["history"],"finished":finished,"scrapped":scrapped}),
     )
 }
 
@@ -97,7 +111,7 @@ pub(super) fn record(d: &mut Collections, a: &Identity, id: &str, mut v: Value) 
         .find(|e| e["operationId"] == v["operationId"])
     {
         if [
-            "stage", "version", "source", "advance", "rework", "scrap", "note",
+            "stage", "version", "source", "holdId", "advance", "rework", "scrap", "note",
         ]
         .iter()
         .any(|k| v[*k] != old[*k])
@@ -112,10 +126,13 @@ pub(super) fn record(d: &mut Collections, a: &Identity, id: &str, mut v: Value) 
     let rework = number(&v, "rework")?;
     let scrap = number(&v, "scrap")?;
     if number(&v, "advance")? + rework + scrap == 0
+        || (source == "rework") != v.get("holdId").is_some()
         || (source == "rework" && rework > 0)
-        || ((rework + scrap) > 0 && note.is_empty())
+        || ((rework + scrap > 0 || source == "rework") && note.trim().is_empty())
     {
-        return Err(Conflict("Invalid disposition or missing explanation."));
+        return Err(Conflict(
+            "Record reinspection evidence for rework and reasons for holds or scrap.",
+        ));
     }
     let mut next = saved.clone();
     v["actor"] = json!(a.member_id);

@@ -60,6 +60,7 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "holdId": { "type": "string", "minLength": 1, "maxLength": 120 },
           "source": {
             "type": "string",
             "enum": [

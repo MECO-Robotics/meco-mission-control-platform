@@ -48,3 +48,9 @@ cargo run --locked --manifest-path backend/Cargo.toml
 - [API behavior](docs/api-reference.md) and [method inventory](contracts/platform/routes.txt)
 - [Contract changes](contracts/platform/README.md)
 - [CAD](docs/cad-step-mapping.md) and [Onshape](docs/onshape-integration.md)
+
+### Revision previews and batch reinspection
+
+For users who can edit parts, the revision dispositions read includes a preview of the saved revision, affected work and evidence. A part edit can include its `revisionBasis`. The server recomputes the impact inside the edit transaction and rejects a stale preview with HTTP 409. The preview is advisory for callers that omit the basis. The bootstrap contract is unchanged.
+
+A batch traveler now returns open holds with their remaining quantities. A move from rework requires the originating movement's `holdId` and a nonblank note recording the corrective check or scrap reason. The requested quantity must fit that hold at that operation. A move from waiting must omit `holdId`. Ship the web and platform changes together. Previously recorded rework exits without hold references cannot be reconstructed by this traveler. Use a fresh disposable development workspace for those records. No automatic reset runs.
