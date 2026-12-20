@@ -87,7 +87,10 @@ pub(super) fn sheet(d: &Collections, c: &Crew, id: &str) -> Result<Value> {
             decisions.push(json!({"match":g["match"],"team":g["team"],"finding":v,"measures":measures(&g["measures"],&v["metrics"]),"lead":signed["actorName"],"rationale":signed["command"]["note"],"needsReview":g["changed"]==true||i+1!=history.len()}));
         }
     }
-    Ok(json!({"actor":c.actor,"records":records,"decisions":decisions}))
+    let schedule = scouting::schedule(d, id);
+    Ok(
+        json!({"actor":c.actor,"canManage":c.manager,"schedule":schedule,"records":records,"decisions":decisions}),
+    )
 }
 
 pub(super) fn replayed(d: &Collections, k: &str, c: &Crew, id: &str, cmd: &Value) -> Result<bool> {

@@ -22,10 +22,11 @@ fn timestamp(v: &Value) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>>
 }
 fn protect_event(d: &Collections, previous: &Value, next: Option<&Value>) -> Result<()> {
     let event = &previous["id"];
-    let has_rounds = d["matchTurnarounds"]
-        .iter()
-        .any(|v| &v["id"] == event && !arr(&v["rounds"]).is_empty());
-    let competition_history = has_rounds
+    let has_matches = d["matchTurnarounds"].iter().any(|v| {
+        &v["id"] == event
+            && (!arr(&v["rounds"]).is_empty() || !arr(&v["schedule"]["matches"]).is_empty())
+    });
+    let competition_history = has_matches
         || [
             "pitAssistance",
             "pitInterviews",

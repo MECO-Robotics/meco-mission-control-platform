@@ -1,6 +1,8 @@
 mod auth;
 mod cad;
 mod commands;
+#[cfg(unix)]
+mod drafts;
 mod drive;
 mod events;
 mod insights;
@@ -337,6 +339,8 @@ fn server(store: Arc<Store>, auth: Arc<Auth>) -> Router {
     ] {
         api = api.route(&format!("/api/{path}"), list(name));
     }
+    #[cfg(unix)]
+    let api = api.merge(drafts::routes());
     let api = api
         .merge(drive::routes())
         .merge(events::routes())

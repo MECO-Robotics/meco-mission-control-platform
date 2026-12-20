@@ -9,7 +9,7 @@ pub(super) fn run(
 ) -> Result<Value> {
     let c = Crew::event(d, a, id)?;
     if v.is_some() {
-        c.authorize(false)?;
+        c.authorize(key == "schedule")?;
     }
     if key == "assistance" {
         if let Some(cmd) = v {
@@ -26,6 +26,33 @@ pub(super) fn run(
         .cloned()
         .unwrap_or_else(|_| json!({"id":id,"rounds":[]}));
     if let Some(cmd) = v {
+        if key == "schedule" {
+            let mut seen = HashSet::new();
+            let matches = arr(&cmd["matches"]);
+            if matches.iter().any(|row| !seen.insert(&row["match"])) {
+                return Err(Bad("Each qualification match must be unique."));
+            }
+            if !cmd["team"].is_null()
+                && !matches
+                    .iter()
+                    .any(|row| contains(&row["teams"], &cmd["team"]))
+            {
+                return Err(Bad("The chosen team is absent from this schedule."));
+            }
+            let schedule = &record["schedule"];
+            if schedule["matches"] == cmd["matches"] && schedule["team"] == cmd["team"] {
+                return Ok(schedule.clone());
+            }
+            if cmd["revision"] != schedule["revision"] {
+                return Err(Conflict(
+                    "Schedule changed. Reopen scouting before replacing it.",
+                ));
+            }
+            record["schedule"] =
+                json!({"revision":uuid(),"team":cmd["team"],"matches":cmd["matches"]});
+            upsert(d, "matchTurnarounds", &record);
+            return Ok(record["schedule"].clone());
+        }
         inspect(&mut record, &c, cmd)?;
         upsert(d, "matchTurnarounds", &record);
         return Ok(item(record));
