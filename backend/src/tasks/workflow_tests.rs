@@ -14,12 +14,17 @@ fn log() -> Value {
 }
 fn pending() -> Store {
     let s = Store::tutorial().unwrap();
-    s.mutate(|d|{
- let mut task=find(d,"tasks",&json!(TASK))?.clone();
- merge(&mut task,json!({"status":"waiting-for-qa","requiresDocumentation":false,"completionScopeReviewOrder":1000}))?;
- replace(d,"tasks",&task)?;
- Ok(Value::Null)
- }).unwrap();
+    s.mutate(|d| {
+        rows(d, "workLogs").retain(|log| log["taskId"] != TASK);
+        let mut task = find(d, "tasks", &json!(TASK))?.clone();
+        task["actualHours"] = json!(0);
+        task["status"] = json!("waiting-for-qa");
+        task["requiresDocumentation"] = json!(false);
+        task["completionScopeReviewOrder"] = json!(1000);
+        replace(d, "tasks", &task)?;
+        Ok(Value::Null)
+    })
+    .unwrap();
     s
 }
 
