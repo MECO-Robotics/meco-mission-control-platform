@@ -68,3 +68,7 @@ cargo run --locked --manifest-path backend/Cargo.toml
 For users who can edit parts, the revision dispositions read includes a preview of the saved revision, affected work and evidence. A part edit can include its `revisionBasis`. The server recomputes the impact inside the edit transaction and rejects a stale preview with HTTP 409. The preview is advisory for callers that omit the basis. The bootstrap contract is unchanged.
 
 A batch traveler now returns open holds with their remaining quantities. A move from rework requires the originating movement's `holdId` and a nonblank note recording the corrective check or scrap reason. The requested quantity must fit that hold at that operation. A move from waiting must omit `holdId`. Ship the web and platform changes together. Previously recorded rework exits without hold references cannot be reconstructed by this traveler. Use a fresh disposable development workspace for those records. No automatic reset runs.
+
+## Attendance
+
+Mentors and administrators can POST to `/api/meetings/{meetingId}/attendance` with `{"date":"2026-01-10","entries":[{"memberId":"a","previousHours":null,"totalHours":2}]}`. Submit confirmed daily totals across meetings. Supply the previous total for corrections, including zero to remove credited hours. Writes are atomic and retries with identical totals have no effect. The meeting must start on that date within its season and the day cannot be later than today in UTC. The member and date identify the attendance record independently of later calendar edits.
