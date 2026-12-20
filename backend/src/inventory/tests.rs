@@ -394,7 +394,7 @@ async fn deleting_inventory_preserves_evidence_subjects_and_detaches_optional_li
     store
         .mutate(|d| {
             rows(d, "testResults")[0]["targetRefs"] =
-                json!([{"kind":"milestone","id":"drive-practice-apr-25"}]);
+                json!([{"kind":"milestone","id":"orlando-drive-review"}]);
             Ok(Value::Null)
         })
         .unwrap();

@@ -419,7 +419,7 @@ fn completed_task_protects_part_location_and_derived_readiness() {
 #[test]
 fn milestone_dependency_is_checked_after_recomputing_requirements() {
     let s = Store::tutorial().unwrap();
-    let milestone = "week-zero-may-09";
+    let milestone = "tallahassee-practice";
     let artifact = "artifact-sponsor-recap-apr";
     s.mutate(|d|{
         rows(d,"risks").clear();
