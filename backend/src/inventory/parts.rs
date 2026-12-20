@@ -76,6 +76,7 @@ fn definition(d: &mut Collections, user: &Identity, key: &str, mut body: Value) 
     if !user.is_mentor() {
         return Err(Forbidden("Lead or mentor access required."));
     }
+    let basis = body.as_object_mut().and_then(|b| b.remove("revisionBasis"));
     let mut acquisition = body
         .as_object_mut()
         .ok_or(Bad("Expected part definition."))?
@@ -231,7 +232,7 @@ fn definition(d: &mut Collections, user: &Identity, key: &str, mut body: Value) 
         let old = &d[DEFINITIONS][i];
         if old["revision"] != item["revision"] {
             let affected = instance_ids(d, key);
-            revisions::capture(d, &old.clone(), &item["revision"])?;
+            revisions::capture(d, &old.clone(), &item["revision"], basis)?;
             mark_scope(d, &affected, false)?;
         }
         return save(d, user, DEFINITIONS, "part-definition", at, item);
