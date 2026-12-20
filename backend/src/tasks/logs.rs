@@ -14,7 +14,7 @@ fn validate(d: &Collections, log: &mut Value) -> Result<()> {
         "recorded"
             if log["hours"]
                 .as_f64()
-                .is_some_and(|n| n >= 0.5 && n.is_finite())
+                .is_some_and(|n| n >= 1.0 / 60.0 && n.is_finite())
                 && !arr(&log["participantIds"]).is_empty()
                 && !log["date"].is_null() =>
         {
@@ -31,7 +31,7 @@ fn validate(d: &Collections, log: &mut Value) -> Result<()> {
             Ok(())
         }
         _ => Err(Bad(
-            "Recorded work requires date, hours and participants. Source evidence requires an HTTPS source and null hours.",
+            "Recorded work requires a date, at least one minute and participants. Source evidence requires an HTTPS source and null hours.",
         )),
     }
 }
