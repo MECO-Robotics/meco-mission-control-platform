@@ -211,7 +211,10 @@ async fn cut_debits_measured_stock_and_invalidates_pending_count() {
     let result = send(&student, "POST", cut, command.clone(), 200).await;
     assert_eq!(send(&student, "POST", cut, command, 200).await, result);
     let actual = send(&student, "GET", cut, Value::Null, 200).await;
-    assert_eq!(actual["available"], 5.25);
+    assert_eq!(
+        actual["available"],
+        s["available"].as_f64().unwrap() - (10.0 - 1.25)
+    );
     assert_eq!(actual["pieces"][0]["length"], 1.25);
     send(
         &student,
