@@ -7,12 +7,12 @@ services:
       NODE_ENV: production
       MC_HOST: 0.0.0.0
       MC_PORT: "8080"
-      MC_DATABASE: /app/data/workspace.sqlite
+      MC_DATABASE: /app/data/workspace.redb
       TRUST_PROXY_IPS: "172.30.0.1"
     env_file:
       - .env.production
     volumes:
-      - workspace:/app/data
+      - workspace_redb:/app/data
     ports:
       - "127.0.0.1:${PUBLIC_PORT:-8080}:8080"
     cap_drop:
@@ -27,7 +27,7 @@ services:
       start_period: 5s
 
 volumes:
-  workspace:
+  workspace_redb:
 
 networks:
   default:

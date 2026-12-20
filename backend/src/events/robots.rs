@@ -59,15 +59,17 @@ fn battery(d: &mut Collections, c: &Crew, p: &Value, v: Option<Value>) -> Result
         })
         .map(|m| json!({"id":m["id"],"title":m["title"],"active":m["status"]=="active"}))
         .collect();
-    let team = d["batteryPacks"]
-        .iter()
-        .filter(|r| r["teamId"] == p["teamId"]);
+    let team = || {
+        d["batteryPacks"]
+            .iter()
+            .filter(|r| r["teamId"] == p["teamId"])
+    };
     let Some(cmd) = v else {
         return Ok(
-            json!({"events":events,"packs":team.map(pack_state).collect::<Vec<_>>(),"canWrite":!c.actor.is_null(),"canClear":c.approver}),
+            json!({"events":events,"packs":team().map(pack_state).collect::<Vec<_>>(),"canWrite":!c.actor.is_null(),"canClear":c.approver}),
         );
     };
-    for pack in team.clone() {
+    for pack in team() {
         if duplicate(&pack["history"], c, &cmd)? {
             if arr(&pack["history"])
                 .iter()
@@ -87,8 +89,7 @@ fn battery(d: &mut Collections, c: &Crew, p: &Value, v: Option<Value>) -> Result
             .clone();
     }
     if cmd["kind"] == "register" {
-        if team
-            .clone()
+        if team()
             .any(|r| strval(&r["label"]).to_lowercase() == strval(&cmd["label"]).to_lowercase())
         {
             return Err(Conflict("Duplicate battery label."));

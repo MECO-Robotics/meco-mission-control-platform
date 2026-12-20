@@ -99,7 +99,7 @@ fn change(d: &mut Collections, user: &Identity, key: &str, mut v: Value) -> Resu
     if qty <= 0.0 || qty > 1e6 || round(qty) != qty {
         return Err(Bad("Invalid quantity."));
     }
-    for r in records(d, SPARES) {
+    for r in records(d, SPARES).iter() {
         if let Some(entry) = list(&r["history"])
             .iter()
             .find(|e| e["command"]["operationId"] == op)

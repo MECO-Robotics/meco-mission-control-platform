@@ -55,17 +55,18 @@ pub(crate) fn unique(values: &Value) -> Value {
     Value::Array(result)
 }
 pub(crate) fn find<'a>(d: &'a Collections, table: &str, id: &Value) -> Result<&'a Value> {
-    d[table].iter().find(|v| v["id"] == *id).ok_or(Missing)
+    let key = id.as_str().ok_or(Missing)?;
+    d[table].position(key).map(|i| &d[table][i]).ok_or(Missing)
 }
 pub(crate) fn replace(d: &mut Collections, table: &str, v: &Value) -> Result<()> {
-    *rows(d, table)
-        .iter_mut()
-        .find(|r| r["id"] == v["id"])
-        .ok_or(Missing)? = v.clone();
+    let i = d[table]
+        .position(v["id"].as_str().ok_or(Missing)?)
+        .ok_or(Missing)?;
+    rows(d, table).replace(i, v.clone());
     Ok(())
 }
 pub(crate) fn remove(d: &mut Collections, table: &str, id: &str) -> Result<Value> {
-    let index = d[table].iter().position(|r| r["id"] == id).ok_or(Missing)?;
+    let index = d[table].position(id).ok_or(Missing)?;
     Ok(rows(d, table).remove(index))
 }
 pub(crate) fn mentor(a: &Identity) -> Result<()> {

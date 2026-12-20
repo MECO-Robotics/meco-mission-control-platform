@@ -1,6 +1,6 @@
 # Mission Control platform
 
-The web and mobile clients use one Rust HTTP service. Axum handles requests, bundled SQLite persists workspace and identity data, and the binary embeds the [shared JSON schema](contracts/platform/bootstrap/v1/contract.json). A single service process owns each workspace directory.
+The web and mobile clients use one Rust HTTP service. Axum handles requests, redb persists workspace and identity data, and the binary embeds the [shared JSON schema](contracts/platform/bootstrap/v1/contract.json). A single service process owns each workspace directory.
 
 ## Local development
 
@@ -10,7 +10,7 @@ Install stable Rust with edition 2024 support and a C compiler. Keep Cargo's cac
 umask 077
 mkdir -p data/local
 export NODE_ENV=development MC_ALLOW_DEV_BYPASS=1 MC_PORT=8080
-export MC_DATABASE="$PWD/data/local/workspace.sqlite"
+export MC_DATABASE="$PWD/data/local/workspace.redb"
 cargo run --locked --manifest-path backend/Cargo.toml
 ```
 
@@ -20,11 +20,19 @@ The binary reads process environment variables. See [.env.example](.env.example)
 
 Production requires HTTPS web origins and Google or mail configuration. Set `AUTH_BOOTSTRAP_ADMIN_EMAIL` to a verified account in the hosted domain before first sign-in. Use that account to create the first roster administrator and remove the setting. A roster assignment takes precedence. See [deployment and recovery](deploy/README.md).
 
+## Workspace storage
+
+The service stores workspace records in redb and keeps authentication data
+in a separate file with `.auth.redb` appended to `MC_DATABASE`. A write
+transaction commits task changes, audit entries and related workspace state
+before publishing a new snapshot. Stop the service before copying the entire
+workspace directory, including local attachments and both databases.
+
 ## Data and resets
 
 A new database starts with the shared vendor, work type and manufacturing catalogs. Creating a season adds its six project scopes. To initialize a new file with a complete bootstrap document, set `MC_BOOTSTRAP_SEED` to a private JSON file before starting the service. It is ignored once initialized. A bootstrap export excludes session credentials, auxiliary workflow history, and files. Use a whole-directory backup for recovery.
 
-This release replaces the TypeScript service, PostgreSQL sessions, and JSON snapshots. It does not import legacy databases. Start with a fresh directory and sign in again. To reset the disposable workspace from the example above, stop the service, then run
+The redb service does not import SQLite workspace or authentication data. Start with a fresh directory and sign in again. To reset the disposable workspace from the example above, stop the service, then run
 
 ```sh
 mv data/local "data/local-$(date -u +%Y%m%dT%H%M%SZ)"

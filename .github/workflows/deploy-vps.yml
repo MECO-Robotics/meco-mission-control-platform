@@ -163,7 +163,10 @@ jobs:
               mv "$archive.partial" "$archive"
               mv "$dump.partial" "$dump"
             elif "${compose[@]}" ps --services --status running app | grep -qx app &&
-                 "${compose[@]}" exec -T app test -s /app/data/workspace.sqlite.auth.sqlite; then
+                 "${compose[@]}" exec -T app sh -ec '
+                   # Use the installed database extension before syncing the new release.
+                   test -s "$MC_DATABASE.auth.${MC_DATABASE##*.}"
+                 '; then
               bash deploy/workspace.sh backup "$backup_root/pm-server-workspace-${timestamp}.tgz"
             else
               # A failed first start can leave a workspace without an auth DB.
@@ -172,7 +175,7 @@ jobs:
               "${compose[@]}" stop app
               "${compose[@]}" run --rm --no-deps -T --entrypoint sh app -ec '
                 cd /app/data
-                test -s workspace.sqlite
+                test -s "$MC_DATABASE"
                 tar -czf - .
               ' > "$archive.partial"
               tar -tzf "$archive.partial" >/dev/null

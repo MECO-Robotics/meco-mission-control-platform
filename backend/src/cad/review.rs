@@ -34,7 +34,7 @@ pub(super) fn routes() -> Router<Arc<Store>> {
     api
 }
 
-pub(super) fn suggest(rules: &[Value], snapshot: &Value, kind: &str, source: &Value) -> Value {
+pub(super) fn suggest(rules: &Rows, snapshot: &Value, kind: &str, source: &Value) -> Value {
     let rule = rules.iter().find(|r| {
         r["active"] == true
             && r["projectId"] == snapshot["projectId"]
@@ -589,8 +589,8 @@ mod tests {
     #[test]
     fn part_targets_follow_installed_or_intended_subsystem_project() {
         let mut data = Collections::from([
-            ("subsystems".to_owned(), Arc::default()),
-            ("partInstances".to_owned(), Arc::default()),
+            ("subsystems".to_owned(), Rows::default()),
+            ("partInstances".to_owned(), Rows::default()),
         ]);
         rows(&mut data, "subsystems").extend([
             json!({"id":"a","projectId":"p1"}),

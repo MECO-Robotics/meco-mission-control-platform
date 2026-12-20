@@ -53,7 +53,7 @@ fn move_placements(d: &mut Collections, mechanism: &Value) -> Result<()> {
     }
     if !affected.is_empty() {
         // Planned and installed locations can refer to different assemblies.
-        for part in rows(d, "partInstances") {
+        for part in rows(d, "partInstances").iter_mut() {
             if part["intendedMechanismId"] == *key {
                 part["intendedSubsystemId"] = mechanism["subsystemId"].clone()
             }

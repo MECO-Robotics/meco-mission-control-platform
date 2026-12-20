@@ -163,6 +163,10 @@ async fn invalid_seed_cannot_partially_initialize_the_database() {
     assert!(Store::open(&db, Some(&file)).is_err());
 
     seed["workstreams"] = json!([]);
+    seed["tasks"] = json!([null]);
+    std::fs::write(&file, seed.to_string()).unwrap();
+    assert!(Store::open(&db, Some(&file)).is_err());
+    seed["tasks"] = json!([]);
     seed["seasons"] =
         json!([{"id":"season","name":"Trial","type":"season","startDate":null,"endDate":null}]);
     std::fs::write(&file, seed.to_string()).unwrap();
@@ -170,33 +174,29 @@ async fn invalid_seed_cannot_partially_initialize_the_database() {
     assert_eq!(bootstrap(&open(&db)).await, seed);
 }
 
-#[tokio::test]
-async fn sqlite_write_failure_does_not_publish_partial_state() {
+#[test]
+fn failed_validation_rolls_back_staged_audit_entries() {
+    use crate::store::{audit, rows};
     let dir = tempdir().unwrap();
-    let db = dir.path().join("workspace.sqlite");
-    let original = bootstrap(&open(&db)).await;
-    // Fail a late collection update after the audit row has been staged.
-    rusqlite::Connection::open(&db)
-        .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER reject_seasons BEFORE UPDATE ON collections
-         WHEN NEW.name='seasons' BEGIN SELECT RAISE(ABORT, 'simulate storage failure'); END;",
-        )
-        .unwrap();
-    let api = open(&db);
-    assert_eq!(bootstrap(&api).await, original);
-    let failed = call(
-        &api,
-        "POST",
-        SEASONS,
-        MENTOR,
-        json!({"name":"Not committed"}),
-    )
-    .await;
-    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(bootstrap(&api).await, original);
-    drop(api);
-    assert_eq!(bootstrap(&open(&db)).await, original);
+    let db = dir.path().join("workspace.redb");
+    let store = Store::open(&db, None).unwrap();
+    let original = store.read().unwrap();
+    let error = store.mutate(|data| {
+        audit(
+            data,
+            &crate::auth::Identity::test("mentor", None),
+            "create",
+            "season",
+            &json!({"id":"new"}),
+        );
+        rows(data, "seasons").push(json!({"id":"invalid"}));
+        Ok(Value::Null)
+    });
+    assert!(error.is_err());
+    assert!(Arc::ptr_eq(&original, &store.read().unwrap()));
+    drop(store);
+    let reopened = Store::open(&db, None).unwrap();
+    assert_eq!(reopened.read().unwrap().data, original.data);
 }
 
 async fn request_json(api: &Router, method: &str, path: &str, token: &str, data: Value) -> Value {
@@ -549,9 +549,13 @@ fn seeded_readiness_and_task_flags_are_derived_before_first_read_and_persisted()
             .unwrap()
     }
     let dir = tempdir().unwrap();
-    let db = dir.path().join("workspace.sqlite");
+    let db = dir.path().join("workspace.redb");
     let file = dir.path().join("seed.json");
     let expected = snapshot(Store::tutorial().unwrap());
+    let mut invalid = expected.clone();
+    invalid["tasks"] = json!([42]);
+    std::fs::write(&file, invalid.to_string()).unwrap();
+    assert!(Store::open(&db, Some(&file)).is_err());
     let mut seed = expected.clone();
     for part in seed["partInstances"].as_array_mut().unwrap() {
         assert!(
@@ -570,4 +574,161 @@ fn seeded_readiness_and_task_flags_are_derived_before_first_read_and_persisted()
             assert_eq!(actual[key], expected[key]);
         }
     }
+}
+
+#[test]
+fn task_edits_are_atomic_across_rows() {
+    use crate::store::rows;
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.redb");
+    let file = dir.path().join("seed.json");
+    let seed = Store::tutorial()
+        .unwrap()
+        .read()
+        .unwrap()
+        .bootstrap(Default::default())
+        .unwrap();
+    std::fs::write(&file, &seed).unwrap();
+    drop(Store::open(&db, Some(&file)).unwrap());
+
+    let store = Store::open(&db, None).unwrap();
+    store
+        .mutate(|data| {
+            rows(data, "tasks")[0]["title"] = json!("Longer title on just one task");
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let committed = store.read().unwrap();
+    assert!(
+        store
+            .mutate(|data| {
+                let tasks = rows(data, "tasks");
+                tasks[0]["title"] = json!("Must roll back");
+                tasks[1]["title"] = json!(123);
+                Ok(Value::Null)
+            })
+            .is_err()
+    );
+    assert_eq!(committed.data["tasks"], store.read().unwrap().data["tasks"]);
+    drop(store);
+    let reopened = Store::open(&db, None).unwrap();
+    assert_eq!(
+        committed.data["tasks"],
+        reopened.read().unwrap().data["tasks"]
+    );
+}
+
+#[test]
+fn task_storage_preserves_order_and_rejects_invalid_edits() {
+    use crate::store::rows;
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.redb");
+    let seed = Store::tutorial()
+        .unwrap()
+        .read()
+        .unwrap()
+        .bootstrap(Default::default())
+        .unwrap();
+    let original: Value = serde_json::from_slice(&seed).unwrap();
+    let file = dir.path().join("seed.json");
+    std::fs::write(&file, &seed).unwrap();
+    let store = Store::open(&db, Some(&file)).unwrap();
+    let tasks = &store.read().unwrap().data["tasks"];
+    assert_eq!(json!(tasks), original["tasks"]);
+    for (key, bad) in [("id", tasks[1]["id"].clone()), ("title", json!(123))] {
+        assert!(
+            store
+                .mutate(|data| {
+                    rows(data, "tasks")[0][key] = bad;
+                    Ok(Value::Null)
+                })
+                .is_err()
+        );
+    }
+    store
+        .mutate(|data| {
+            let items = rows(data, "tasks");
+            items.swap(0, 1);
+            items.pop();
+            Ok(Value::Null)
+        })
+        .unwrap();
+    let updated = store.read().unwrap();
+    assert_eq!(updated.data["tasks"][0]["id"], tasks[1]["id"]);
+    assert_eq!(updated.data["tasks"].len(), tasks.len() - 1);
+    drop(store);
+    assert_eq!(
+        Store::open(&db, None).unwrap().read().unwrap().data["tasks"],
+        updated.data["tasks"]
+    );
+}
+
+#[test]
+fn task_rows_keep_order_through_delete_edit_append_and_restart() {
+    use crate::store::rows;
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.redb");
+    let seed = dir.path().join("seed.json");
+    std::fs::write(
+        &seed,
+        Store::tutorial()
+            .unwrap()
+            .read()
+            .unwrap()
+            .bootstrap(Default::default())
+            .unwrap(),
+    )
+    .unwrap();
+    let s = Store::open(&db, Some(&seed)).unwrap();
+    let removed = s.mutate(|d| Ok(rows(d, "tasks").remove(0))).unwrap();
+    s.mutate(|d| {
+        rows(d, "tasks")[0]["title"] = json!("Updated after removal");
+        Ok(Value::Null)
+    })
+    .unwrap();
+    s.mutate(|d| {
+        rows(d, "tasks").push(removed);
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let expected = s.read().unwrap();
+    drop(s);
+    assert_eq!(
+        expected.data,
+        Store::open(&db, None).unwrap().read().unwrap().data
+    );
+}
+
+#[test]
+fn repeated_audit_ids_rollback_both_rows_and_index() {
+    use crate::store::{audit, rows};
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("workspace.redb");
+    let store = Store::open(&db, None).unwrap();
+    let mut action = Value::Null;
+    assert!(
+        store
+            .mutate(|d| {
+                audit(
+                    d,
+                    &crate::auth::Identity::test("mentor", None),
+                    "create",
+                    "season",
+                    &json!({"id":"new"}),
+                );
+                action = d["actions"][0].clone();
+                rows(d, "actions").insert(0, action.clone());
+                Ok(Value::Null)
+            })
+            .is_err()
+    );
+    store
+        .mutate(|d| {
+            rows(d, "actions").insert(0, action.clone());
+            Ok(Value::Null)
+        })
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(&db, None).unwrap();
+    assert_eq!(reopened.read().unwrap().data["actions"][0], action);
 }

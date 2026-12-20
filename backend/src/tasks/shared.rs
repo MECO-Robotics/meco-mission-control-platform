@@ -58,7 +58,7 @@ pub(super) fn next_order(d: &mut Collections) -> Result<Value> {
         .checked_add(1)
         .filter(|n| *n <= 9_007_199_254_740_991)
         .ok_or(Conflict("No more review orders."))?;
-    *rows(d, "reviewClock") = vec![json!({"id":"clock","order":n})];
+    *rows(d, "reviewClock") = vec![json!({"id":"clock","order":n})].into();
     Ok(json!(n))
 }
 

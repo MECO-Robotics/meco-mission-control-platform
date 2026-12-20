@@ -14,7 +14,7 @@ use axum::{
 };
 use config::{Config, Limits};
 pub use identity::Identity;
-use rusqlite::Connection;
+use redb::Database;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -48,11 +48,6 @@ pub(crate) enum Error {
     Internal,
 }
 type Result<T> = std::result::Result<T, Error>;
-impl From<rusqlite::Error> for Error {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::Internal
-    }
-}
 impl From<serde_json::Error> for Error {
     fn from(_: serde_json::Error) -> Self {
         Self::Internal
@@ -94,7 +89,7 @@ pub struct Keys {
 pub struct Auth {
     store: Arc<Store>,
     config: Config,
-    db: Mutex<Connection>,
+    db: Mutex<Database>,
     limits: Mutex<Limits>,
     codes: Mutex<HashMap<String, providers::Challenge>>,
     google: providers::Google,
@@ -107,17 +102,31 @@ impl Auth {
     pub fn open(workspace: &Path, store: Arc<Store>) -> crate::Result<Arc<Self>> {
         let config = Config::load()?;
         let mut path = workspace.as_os_str().to_owned();
-        path.push(".auth.sqlite");
-        Self::new(config, Connection::open(Path::new(&path))?, store)
+        path.push(".auth.redb");
+        Self::new(
+            config,
+            Database::builder()
+                .set_cache_size(8 << 20)
+                .create(Path::new(&path))
+                .map_err(crate::db_error)?,
+            store,
+        )
     }
     #[cfg(test)]
     pub fn local(keys: Keys, store: Arc<Store>) -> Arc<Self> {
         let mut config = Config::base();
         config.local = Some(keys);
-        Self::new(config, Connection::open_in_memory().unwrap(), store).unwrap()
+        Self::new(
+            config,
+            Database::builder()
+                .create_with_backend(redb::backends::InMemoryBackend::new())
+                .unwrap(),
+            store,
+        )
+        .unwrap()
     }
 
-    fn new(config: Config, db: Connection, store: Arc<Store>) -> crate::Result<Arc<Self>> {
+    fn new(config: Config, db: Database, store: Arc<Store>) -> crate::Result<Arc<Self>> {
         sessions::init(&db)?;
         Ok(Arc::new(Self {
             store,
@@ -131,12 +140,12 @@ impl Auth {
 
     async fn database<T: Send + 'static>(
         self: &Arc<Self>,
-        f: impl FnOnce(&Self, &mut Connection) -> Result<T> + Send + 'static,
+        f: impl FnOnce(&Self, &Database) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let auth = self.clone();
         tokio::task::spawn_blocking(move || {
-            let mut db = auth.db.lock().map_err(|_| Error::Internal)?;
-            f(&auth, &mut db)
+            let db = auth.db.lock().map_err(|_| Error::Internal)?;
+            f(&auth, &db)
         })
         .await
         .map_err(|_| Error::Internal)?
@@ -177,7 +186,7 @@ impl Auth {
         ))
     }
 
-    fn current(&self, db: &Connection, mut user: Identity) -> Result<Identity> {
+    fn current(&self, db: &Database, mut user: Identity) -> Result<Identity> {
         if user.auth_provider == "email" && user.account_id != user.email {
             if !self.config.dev_bypass {
                 return Err(Error::Forbidden("Development login disabled."));

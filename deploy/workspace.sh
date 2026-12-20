@@ -15,8 +15,8 @@ case "${1:-}" in
     "${compose[@]}" stop app
     "${data[@]}" '
       cd /app/data
-      test -s workspace.sqlite
-      test -s workspace.sqlite.auth.sqlite
+      test -s workspace.redb
+      test -s workspace.redb.auth.redb
       tar -czf - .
     ' > "$tmp"
     tar -tzf "$tmp" >/dev/null
@@ -24,8 +24,9 @@ case "${1:-}" in
     ;;
   restore)
     # Extract only a trusted backup into an empty volume. Never overwrite an existing workspace.
-    tar -tzf "$archive" >/dev/null
-    if [[ -n $("${compose[@]}" ps -q app) ]]; then
+    tar -tzf "$archive" ./workspace.redb ./workspace.redb.auth.redb >/dev/null
+    running=$("${compose[@]}" ps -q app)
+    if [[ -n "$running" ]]; then
       echo "Stop the app before restoring" >&2
       exit 1
     fi
@@ -33,8 +34,8 @@ case "${1:-}" in
       cd /app/data
       test -z "$(ls -A)" || { echo "Workspace is not empty" >&2; exit 1; }
       tar -xzf -
-      test -s workspace.sqlite
-      test -s workspace.sqlite.auth.sqlite
+      test -s workspace.redb
+      test -s workspace.redb.auth.redb
     ' < "$archive"
     ;;
   *) echo "Usage: deploy/workspace.sh backup|restore archive.tgz" >&2; exit 2 ;;

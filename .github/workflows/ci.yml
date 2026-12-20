@@ -96,6 +96,11 @@ jobs:
           "${compose[@]}" exec -T app sh -ec 'echo restored > /app/data/probe'
           deploy/workspace.sh backup "$RUNNER_TEMP/workspace.tgz"
           "${compose[@]}" down --volumes
+          tar -czf "$RUNNER_TEMP/incomplete.tgz" -C snapshot docker-compose.rendered.yml
+          if deploy/workspace.sh restore "$RUNNER_TEMP/incomplete.tgz"; then
+            echo "Accepted an archive without the redb files" >&2
+            exit 1
+          fi
           deploy/workspace.sh restore "$RUNNER_TEMP/workspace.tgz"
           "${compose[@]}" up --no-build --wait --wait-timeout 90
           "${compose[@]}" exec -T app grep -qx restored /app/data/probe

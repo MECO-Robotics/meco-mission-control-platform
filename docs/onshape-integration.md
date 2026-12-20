@@ -8,7 +8,7 @@ The Rust backend links an Onshape document to a workspace and saves read-only sn
 2. From a signed-in browser, POST `/api/onshape/oauth/authorization-url` with the CSRF header. Open the returned `authorizationUrl` in the same browser. The state expires in ten minutes and is tied to that account and browser.
 3. The GET callback consumes the state and exchanges the code for credentials. GET `/api/onshape/oauth/health` reports the connection state. POST `/api/onshape/oauth/refresh` requests a refresh. The importer also refreshes credentials close to expiry.
 
-The connection is shared by the workspace. Tokens are stored in private SQLite records. Restrict access to the database and backups. Keep client secrets and tokens out of frontend environment variables and logs.
+The connection is shared by the workspace. Tokens are stored in private redb records. Restrict access to the database and backups. Keep client secrets and tokens out of frontend environment variables and logs.
 
 | Optional API host setting | Purpose |
 | --- | --- |
