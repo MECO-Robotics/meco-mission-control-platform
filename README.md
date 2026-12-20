@@ -20,6 +20,20 @@ The binary reads process environment variables. See [.env.example](.env.example)
 
 Production requires HTTPS web origins and Google or mail configuration. Set `AUTH_BOOTSTRAP_ADMIN_EMAIL` to a verified account in the hosted domain before first sign-in. Use that account to create the first roster administrator and remove the setting. A roster assignment takes precedence. See [deployment and recovery](deploy/README.md).
 
+## Optional local drafting on Unix
+
+The API looks for a private llama.cpp socket at `data/assist/drafts.sock` relative to its working directory. Set `MODEL` to a local GGUF instruction model supporting structured JSON. Run as the API user from the platform checkout.
+
+```sh
+umask 077
+mkdir -p data/assist
+llama-server -m "$MODEL" --alias frc-drafts --host "$PWD/data/assist/drafts.sock" --parallel 1 --device none -t 6 -c 4096 --reasoning off --no-webui --sleep-idle-seconds 300 --log-disable
+```
+
+Use a short path within the OS socket length limit. Stop the model process to release memory. Remove its socket after shutdown if the runtime leaves it behind. Manual workflows continue without the socket. No model or external API key is bundled.
+
+A linked member or mentor can check availability with GET `/api/drafts` and submit `kind` (task or recap) and `text` to POST on the same route. The server limits input to 6000 UTF-8 bytes and one concurrent request. Only the supplied text goes to inference. The model has no workspace commands. Review the returned text before use. Keep model logging disabled for team notes.
+
 ## Workspace storage
 
 The service stores workspace records in redb and keeps authentication data

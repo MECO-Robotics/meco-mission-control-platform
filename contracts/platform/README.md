@@ -41,3 +41,5 @@ cargo test --locked --manifest-path backend/Cargo.toml bootstrap_contract
 ```
 
 The workspace database also contains private workflow records. See [data and reset instructions](../../README.md#data-and-resets) before changing a local database.
+
+Tasks accept a blank summary on create or edit. The stored field remains a string. This relaxes input validation without changing the bootstrap shape or requiring a reset.

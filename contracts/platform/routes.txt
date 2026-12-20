@@ -33,6 +33,7 @@ GET /api/cad/snapshots/:snapshotId/mappings
 GET /api/cad/snapshots/:snapshotId/part-match-proposals
 GET /api/cad/snapshots/:snapshotId/tree
 GET /api/dashboard
+GET /api/drafts
 GET /api/event-retrospectives/:projectId
 GET /api/event-spares/stock
 GET /api/findings
@@ -145,6 +146,7 @@ POST /api/cad/snapshots/:snapshotId/hierarchy-review/apply
 POST /api/cad/snapshots/:snapshotId/mappings/apply
 POST /api/cad/step-imports
 POST /api/cad/step-imports/debug-parse
+POST /api/drafts
 POST /api/event-retrospectives/:projectId
 POST /api/grants/:projectId
 POST /api/manufacturing/processes
@@ -170,6 +172,7 @@ POST /api/milestones/:eventId/scouting/match-briefs
 POST /api/milestones/:eventId/scouting/pit-visits
 POST /api/milestones/:eventId/scouting/prepare
 POST /api/milestones/:eventId/scouting/reviews
+POST /api/milestones/:eventId/scouting/schedule
 POST /api/milestones/:eventId/scouting/selection
 POST /api/milestones/:milestoneId/turnaround
 POST /api/onshape/document-refs

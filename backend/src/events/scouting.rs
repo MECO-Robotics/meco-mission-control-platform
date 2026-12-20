@@ -190,7 +190,8 @@ fn prepare(d: &mut Collections, c: &Crew, id: &str, cmd: &Value) -> Result<Value
         .filter(|s| s["scoutId"] == c.actor["id"] && s["complete"] == false)
         .map(|s| json!({"match":s["match"],"station":s["station"]}))
         .collect();
-    let mut out = json!({"assignments":assignments,"scoutName":c.actor["name"]});
+    let mut out =
+        json!({"assignments":assignments,"schedule":schedule(d,id),"scoutName":c.actor["name"]});
     if !sheet["form"].is_null() {
         out["form"] = sheet["form"].clone();
     }
@@ -249,7 +250,18 @@ fn import(d: &mut Collections, c: &Crew, id: &str, cmd: &Value) -> Result<Value>
     Ok(json!({"saved":saved}))
 }
 
+pub(super) fn schedule<'a>(d: &'a Collections, id: &str) -> &'a Value {
+    find(d, "matchTurnarounds", &json!(id))
+        .map(|r| &r["schedule"])
+        .unwrap_or(&Value::Null)
+}
+
 fn coverage(d: &Collections, id: &str) -> Value {
+    let matches: HashMap<_, _> = arr(&schedule(d, id)["matches"])
+        .iter()
+        .filter_map(|row| Some((row["match"].as_u64()?, &row["teams"])))
+        .collect();
+    let stations = ["Red 1", "Red 2", "Red 3", "Blue 1", "Blue 2", "Blue 3"];
     let changes: Vec<_> = d["scoutCoverage"]
         .iter()
         .filter(|r| r["eventId"] == id)
@@ -266,7 +278,11 @@ fn coverage(d: &Collections, id: &str) -> Value {
                 slots.push(Value::Null);
                 slots.len() - 1
             });
-            slots[pos] = json!({"station":station,"match":n,"scoutId":cmd["toScout"],"scoutName":r["toName"],"reports":[],"complete":false});
+            let expected = stations
+                .iter()
+                .position(|s| *s == station)
+                .and_then(|index| matches.get(&number)?.get(index));
+            slots[pos] = json!({"expectedTeam":expected,"station":station,"match":n,"scoutId":cmd["toScout"],"scoutName":r["toName"],"reports":[],"complete":false});
             if let Some(actor) = cmd["toScout"].as_str() {
                 assigned.insert((station, number, actor));
             }
@@ -286,7 +302,9 @@ fn coverage(d: &Collections, id: &str) -> Value {
                 && let Some(index) = indexes.get(&(station, m))
             {
                 let slot = &mut slots[*index];
-                if v["status"] != "missed" {
+                if v["status"] != "missed"
+                    && (slot["expectedTeam"].is_null() || slot["expectedTeam"] == v["team"])
+                {
                     slot["complete"] = json!(true)
                 }
                 slot["reports"].as_array_mut().unwrap().push(json!({"scoutId":sheet["scoutId"],"scoutName":sheet["scoutName"],"team":v["team"],"status":v["status"]}));

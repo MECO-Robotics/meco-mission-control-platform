@@ -34,6 +34,11 @@ pub fn routes() -> Router<Arc<Store>> {
             "assistance",
             pit::run as Handler,
         ),
+        (
+            "/api/milestones/{id}/scouting/schedule",
+            "schedule",
+            pit::run,
+        ),
         ("/api/milestones/{id}/turnaround", "turnaround", pit::run),
         ("/api/battery-fleet/{id}", "battery", robots::run),
         ("/api/robot-faults/{id}", "fault", robots::run),
@@ -101,6 +106,7 @@ pub fn routes() -> Router<Arc<Store>> {
                 trim_fields(&mut v);
                 let schema = match key {
                     "assistance" => "pitAssistance",
+                    "schedule" => "schedule",
                     "turnaround" => "matchTurnaround",
                     "battery" => "batteryFleet",
                     "fault" => "robotFault",
@@ -128,7 +134,7 @@ pub fn routes() -> Router<Arc<Store>> {
             path,
             match key {
                 "sheet" => read,
-                "prepare" | "import" => write,
+                "prepare" | "import" | "schedule" => write,
                 _ => read.merge(write),
             },
         );

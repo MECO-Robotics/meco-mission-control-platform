@@ -168,3 +168,54 @@ fn battery_clear_requires_mentor_session_and_active_roster_role() {
     ));
     act("b", "mentor", cmd).unwrap();
 }
+
+#[test]
+fn published_schedule_is_shared_without_resetting_checks() {
+    let mut d = fixture();
+    rows(&mut d, "members")[0]["role"] = json!("mentor");
+    rows(&mut d, "matchTurnarounds").push(json!({"id":"e","rounds":[{"match":"Q1"}]}));
+    let actor = Identity::test("mentor", Some("a"));
+    let mut cmd = json!({"revision":null,"team":1,"matches":[{"match":1,"teams":[1,2,3,4,5,6]}]});
+    assert!(COMMANDS["schedule"].is_valid(&cmd));
+    assert!(
+        pit::run(
+            &mut d,
+            &Identity::test("student", Some("b")),
+            "e",
+            "schedule",
+            Some(cmd.clone())
+        )
+        .is_err()
+    );
+    let saved = pit::run(&mut d, &actor, "e", "schedule", Some(cmd.clone())).unwrap();
+    assert_eq!(
+        saved,
+        pit::run(&mut d, &actor, "e", "schedule", Some(cmd.clone())).unwrap()
+    );
+    cmd["team"] = json!(2);
+    assert!(pit::run(&mut d, &actor, "e", "schedule", Some(cmd.clone())).is_err());
+    let item = &pit::run(&mut d, &actor, "e", "turnaround", None).unwrap()["item"];
+    assert_eq!(item["rounds"][0]["match"], "Q1");
+    assert_eq!(item["schedule"], saved);
+    for k in ["scoutingForms", "scoutingSheets", "scoutCoverage"] {
+        d.insert(k.into(), Default::default());
+    }
+    let shift = json!({"operationId":"shift","first":1,"last":1,"station":"Blue 2","fromScout":null,"toScout":"b","previousId":null});
+    scouting::run(&mut d, &actor, "e", "coverage", Some(shift)).unwrap();
+    let scout = Identity::test("student", Some("b"));
+    let token = "c".repeat(64);
+    let prepared =
+        scouting::run(&mut d, &scout, "e", "prepare", Some(json!({"token":token}))).unwrap();
+    assert_eq!(prepared["schedule"], saved);
+    assert_eq!(prepared["assignments"][0]["station"], "Blue 2");
+    for team in [8, 5] {
+        let sheet = json!({"version":1,"eventId":"e","token":token,"observations":[{"id":team.to_string(),"team":team,"station":"Blue 2","match":"Q1","status":"observed","cycles":1,"note":""}]});
+        scouting::run(&mut d, &scout, "e", "import", Some(sheet)).unwrap();
+        let view = scouting::run(&mut d, &actor, "e", "coverage", None).unwrap();
+        assert_eq!(view["slots"][0]["expectedTeam"], 5);
+        assert_eq!(view["slots"][0]["complete"], team == 5);
+    }
+    cmd["revision"] = saved["revision"].clone();
+    cmd["matches"][0]["teams"][1] = json!(1);
+    assert!(!COMMANDS["schedule"].is_valid(&cmd));
+}

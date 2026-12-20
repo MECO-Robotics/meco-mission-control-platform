@@ -245,7 +245,7 @@ fn create_infers_part_ancestors_and_deleted_tasks_cannot_be_replayed() {
     let s = Store::tutorial().unwrap();
     let a = mentor_account();
     let part = "pi-swerve-encoder-bracket-front-left";
-    let cmd = json!({"operationId":"new-task","title":"Part inspection","summary":"Measure fit","partInstanceIds":[part,part],"workTypeId":"robot:design","ownerId":OWNER,"mentorId":MENTOR,"dueDate":"2026-10-01","priority":"medium","status":"not-started","estimatedHours":2});
+    let cmd = json!({"operationId":"new-task","title":"Part inspection","summary":"","partInstanceIds":[part,part],"workTypeId":"robot:design","ownerId":OWNER,"mentorId":MENTOR,"dueDate":"2026-10-01","priority":"medium","status":"not-started","estimatedHours":2});
     let post = |v| s.mutate(|d| create(d, &a, v));
     let task = &post(cmd.clone()).unwrap()["item"];
     let id = task["id"].as_str().unwrap();
