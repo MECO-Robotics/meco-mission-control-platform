@@ -64,6 +64,21 @@ fn linked_review_preserves_watermark_and_requires_work_evidence() {
 }
 
 #[test]
+fn short_work_logs_keep_minutes_and_reject_subminute_edits() {
+    let s = pending();
+    let a = mentor_account();
+    let mut draft = log();
+    draft["hours"] = json!(1.0 / 60.0);
+    let saved = s.mutate(|d| logs::add(d, &a, "", draft)).unwrap();
+    let id = saved["item"]["id"].as_str().unwrap();
+    let edit = |hours: f64| s.mutate(|d| logs::edit(d, &a, id, json!({"hours":hours})));
+    assert!(edit(0.01).is_err());
+    assert_eq!(edit(0.25).unwrap()["item"]["hours"], 0.25);
+    let d = &s.read().unwrap().data;
+    assert_eq!(find(d, "tasks", &json!(TASK)).unwrap()["actualHours"], 0.25);
+}
+
+#[test]
 fn replayable_work_logs_remain_scoped_to_member() {
     let s = pending();
     let student = Identity::test("student", Some(OWNER));

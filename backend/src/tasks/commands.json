@@ -132,7 +132,7 @@
         "anyOf": [
           {
             "type": "number",
-            "minimum": 0.5
+            "exclusiveMinimum": 0
           },
           {
             "type": "null"
@@ -200,7 +200,7 @@
       },
       "hours": {
         "type": "number",
-        "minimum": 0.5
+        "exclusiveMinimum": 0
       },
       "participantIds": {
         "minItems": 1,
