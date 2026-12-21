@@ -91,27 +91,51 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     send(&student, "POST", "/api/purchases", invalid, 400).await;
     let purchase = send(&student, "POST", "/api/purchases", order.clone(), 201).await;
     let path = format!("/api/purchases/{}", text(&purchase["item"]["id"]));
-    send(&student, "PATCH", &path, json!({"quantity":null}), 400).await;
-    let approval = json!({"approvalStatus":"approved"});
+    send(
+        &student,
+        "PATCH",
+        &path,
+        json!({"expected":purchase["item"],"quantity":null}),
+        400,
+    )
+    .await;
+    let approval = json!({"expected":purchase["item"],"decision":"approved"});
     let receipt = json!({"operationId":"receipt-1","quantity":1.25,"location":"Wire rack"});
     let receipts = format!("{path}/receipts");
     send(&mentor, "POST", &receipts, receipt.clone(), 409).await;
-    send(
-        &student,
-        "PUT",
-        &format!("{path}/approval"),
-        approval.clone(),
-        403,
+    send(&student, "PATCH", &path, approval.clone(), 403).await;
+    let mut invalid = approval.clone();
+    invalid["title"] = json!("Changed wire");
+    invalid["transition"] = json!({"orderStatus":"shipped"});
+    send(&mentor, "PATCH", &path, invalid, 409).await;
+    let corrected = send(
+        &mentor,
+        "PATCH",
+        &path,
+        json!({"expected":purchase["item"],"quantity":20,"transition":{"orderStatus":"not-ordered","finalCost":{"amount":10.0,"currency":"USD"}}}),
+        200,
     )
     .await;
-    send(&mentor, "PUT", &format!("{path}/approval"), approval, 200).await;
-    send(&student, "PATCH", &path, json!({"quantity":100}), 409).await;
-    send(
+    assert_eq!(corrected["item"]["approvalStatus"], "pending");
+    assert_eq!(corrected["item"]["title"], purchase["item"]["title"]);
+    send(&mentor, "PATCH", &path, approval, 409).await;
+    let mut reviewed = corrected["item"].clone();
+    reviewed["finalCost"]["amount"] = json!(10);
+    let approved = send(
         &mentor,
-        "POST",
-        &format!("{path}/transition"),
-        json!({"orderStatus":"ordered"}),
+        "PATCH",
+        &path,
+        json!({"expected":reviewed,"decision":"approved","transition":{"orderStatus":"ordered"}}),
         200,
+    )
+    .await;
+    assert_eq!(approved["item"]["quantity"], 20);
+    send(
+        &student,
+        "PATCH",
+        &path,
+        json!({"expected":approved["item"],"quantity":100}),
+        409,
     )
     .await;
     let transition = format!("{path}/transition");
@@ -158,9 +182,9 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     let path = format!("/api/purchases/{}", text(&parts["item"]["id"]));
     send(
         &mentor,
-        "PUT",
-        &format!("{path}/approval"),
-        json!({"approvalStatus":"approved"}),
+        "PATCH",
+        &path,
+        json!({"expected":parts["item"],"decision":"approved"}),
         200,
     )
     .await;

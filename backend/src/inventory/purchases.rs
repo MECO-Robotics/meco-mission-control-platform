@@ -2,11 +2,10 @@ use super::*;
 
 pub(super) fn routes() -> Routes {
     Router::new()
-        .route("/api/purchases", get(index).merge(create(add)))
-        .route("/api/purchases/{id}", patch(edit).merge(delete(drop_item)))
+        .route("/api/purchases", get(index).merge(create(submit)))
         .route(
-            "/api/purchases/{id}/approval",
-            write(MethodFilter::PUT, approval, false),
+            "/api/purchases/{id}",
+            patch(submit).merge(delete(drop_item)),
         )
         .route("/api/purchases/{id}/transition", post(transition))
         .route("/api/purchases/{id}/receipts", post(receive))
@@ -193,6 +192,75 @@ fn received(item: &Value) -> f64 {
 fn exceeds(n: f64, limit: f64) -> bool {
     n - limit > f64::EPSILON * 8.0 * n.max(limit).max(1.0)
 }
+// JSON from a browser round-trips integral quantities and prices as integers.
+fn same_terms(mut item: Value, mut expected: Value) -> bool {
+    for value in [&mut item, &mut expected] {
+        if let Some(n) = value["quantity"].as_f64() {
+            value["quantity"] = json!(n);
+        }
+        if let Some(n) = value["finalCost"]["amount"].as_f64() {
+            value["finalCost"]["amount"] = json!(n);
+        }
+        if let Some(quotes) = value["quotes"].as_array_mut() {
+            for quote in quotes {
+                if let Some(n) = quote["amount"]["amount"].as_f64() {
+                    quote["amount"]["amount"] = json!(n);
+                }
+            }
+        }
+    }
+    [
+        "id",
+        "taskId",
+        "kind",
+        "title",
+        "quantity",
+        "materialId",
+        "partDefinitionId",
+        "quotes",
+        "selectedQuoteId",
+        "approvalStatus",
+        "orderStatus",
+        "trackingNumber",
+        "trackingUrl",
+        "expectedDeliveryDate",
+        "purchaseOrderNumber",
+        "finalCost",
+    ]
+    .iter()
+    .all(|k| item[*k] == expected[*k])
+}
+
+// The store commits the request, review and order change together or discards all three.
+fn submit(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> Result<Value> {
+    let fields = body
+        .as_object_mut()
+        .ok_or(Bad("Invalid purchase request."))?;
+    let decision = fields.remove("decision");
+    let order = fields.remove("transition");
+    let mut result = if key.is_empty() {
+        add(d, user, key, body)?
+    } else {
+        let expected = fields
+            .remove("expected")
+            .ok_or(Bad("Missing original purchase."))?;
+        let i = pos(d, TABLE, key)?;
+        if !same_terms(d[TABLE][i].clone(), expected) {
+            return Err(Conflict(
+                "This purchase changed. Reopen it and review the current terms.",
+            ));
+        }
+        edit(d, user, key, body)?
+    };
+    let id = text(&result["item"]["id"]).to_owned();
+    if let Some(decision) = decision {
+        result = approval(d, user, &id, decision)?;
+    }
+    if let Some(order) = order {
+        result = transition(d, user, &id, order)?;
+    }
+    Ok(result)
+}
 fn edit(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> Result<Value> {
     normalize(&mut body)?;
     let i = pos(d, TABLE, key)?;
@@ -240,16 +308,14 @@ fn edit(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> Res
     validate(d, &next)?;
     save(d, user, TABLE, "purchase-item", Some(i), next)
 }
-fn approval(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> Result<Value> {
+fn approval(d: &mut Collections, user: &Identity, key: &str, decision: Value) -> Result<Value> {
     let reviewer = actor(d, user, REVIEWERS)?;
-    fields(&mut body, &["approvalStatus"])?;
-    let decision = &body["approvalStatus"];
-    if !matches!(text(decision), "approved" | "rejected") {
+    if !matches!(text(&decision), "approved" | "rejected") {
         return Err(Bad("Invalid decision."));
     }
     let i = pos(d, TABLE, key)?;
     let mut item = d[TABLE][i].clone();
-    if item["approvalStatus"] == *decision {
+    if item["approvalStatus"] == decision {
         return Ok(json!({"item":item}));
     }
     if item["orderStatus"] != "not-ordered"
@@ -263,7 +329,7 @@ fn approval(d: &mut Collections, user: &Identity, key: &str, mut body: Value) ->
             "Select a quote on a pending purchase before recording a decision.",
         ));
     }
-    item["approvalStatus"] = decision.clone();
+    item["approvalStatus"] = decision;
     item["approvedById"] = reviewer["id"].clone();
     item["approvedAt"] = json!(now());
     save(d, user, TABLE, "purchase-item", Some(i), item)
