@@ -37,6 +37,7 @@ fn grant_uses_the_signed_packet_even_after_source_corrections() {
         ),
         (Some(1.5), Some(3), Some(50))
     );
+    log["volunteerHours"] = json!(8);
     log["visits"] = json!(40);
     assert!(matches!(revise(log.clone()), Err(Conflict(_))));
     log["revision"] = json!(1);
@@ -59,10 +60,12 @@ fn grant_uses_the_signed_packet_even_after_source_corrections() {
     )
     .unwrap();
     let result=apply(&student(),op(2,json!({"kind":"submit","packetId":packet["id"],"reference":"Submission","submitted":"2026-05-01"}))).unwrap();
-    assert_eq!(
-        result["item"]["grants"][0]["entries"][2]["packet"]["visits"],
-        30
-    );
+    let signed = &result["item"]["grants"][0]["entries"][2]["packet"];
+    assert_eq!(signed["visits"], 30);
+    assert_eq!(signed["volunteers"], 2);
+    assert_eq!(signed["estimatedReach"], 50);
+    assert_eq!(signed["volunteerHours"], 3.0);
+    assert_eq!(signed["durationHours"], 1.5);
     assert_eq!(
         store.read().unwrap().data["outreachEvidence"][0]["visits"],
         40

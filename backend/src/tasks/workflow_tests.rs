@@ -333,7 +333,27 @@ fn completed_task_retains_evidence_across_log_moves_and_deletions() {
     extra["submissionId"] = json!("second");
     extra["hours"] = json!(2);
     s.mutate(|d| logs::add(d, &actor, "", extra)).unwrap();
-    move_log().unwrap();
+    s.mutate(|d| {
+        logs::edit(
+            d,
+            &actor,
+            id,
+            json!({"photoUrl":"https://example.org/work.jpg"}),
+        )
+    })
+    .unwrap();
+    assert!(matches!(move_log(), Err(Conflict(_))));
+    let moved = s
+        .mutate(|d| {
+            logs::edit(
+                d,
+                &actor,
+                id,
+                json!({"taskId":"manufacture-sensor-bracket","photoUrl":""}),
+            )
+        })
+        .unwrap();
+    assert_eq!(moved["item"]["photoUrl"], "");
     let ws = s.read().unwrap();
     let task = find(&ws.data, "tasks", &json!(TASK)).unwrap();
     assert_eq!(task["actualHours"], 2.0);

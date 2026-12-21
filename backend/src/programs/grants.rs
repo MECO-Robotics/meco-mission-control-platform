@@ -7,9 +7,16 @@ fn packets(d: &Collections, p: &Value) -> Vec<Value> {
         .map(|r| &r["id"])
         .collect();
     d["awardPackets"].iter().filter(|r|ids.contains(&r["projectId"])).map(|r|{
-        let entries=arr(&r["evidence"]);
-        json!({"id":r["id"],"title":r["title"],"from":r["from"],"through":r["through"],"activities":entries.len(),
-            "visits":entries.iter().filter_map(|e|e["visits"].as_u64()).sum::<u64>()})
+        let entries = arr(&r["evidence"]);
+        // Missing observations must never count as zero in a signed application.
+        let count = |key: &str| entries.iter().map(|e| e[key].as_u64()).sum::<Option<u64>>();
+        let hours = |key: &str| entries.iter().map(|e| e[key].as_f64()).sum::<Option<f64>>();
+        json!({
+            "id":r["id"], "title":r["title"], "from":r["from"], "through":r["through"],
+            "activities":entries.len(), "visits":count("visits"), "volunteers":count("volunteers"),
+            "estimatedReach":count("estimatedReach"), "durationHours":hours("durationHours"),
+            "volunteerHours":hours("volunteerHours")
+        })
     }).collect()
 }
 pub(super) fn view(d: &Collections, user: &Identity, key: &Value) -> Result<Value> {

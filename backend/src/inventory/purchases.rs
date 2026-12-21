@@ -79,12 +79,13 @@ fn validate(d: &Collections, v: &Value) -> Result<()> {
         if task.is_some_and(|t| !t["manufacturingDetails"].is_null()) {
             return Err(Bad("COTS purchases cannot target manufacturing tasks."));
         }
-        if !v["partDefinitionId"].is_null()
+        if (!v["partDefinitionId"].is_null()
+            || find(d, "materials", &v["materialId"]).is_some_and(materials::whole_units))
             && !v["quantity"]
                 .as_f64()
                 .is_some_and(|n| n > 0.0 && n.fract() == 0.0 && n <= 9007199254740991.0)
         {
-            return Err(Bad("Discrete part purchases require whole quantities."));
+            return Err(Bad("Countable purchases require whole quantities."));
         }
     }
     for (key, collection) in [
@@ -364,6 +365,9 @@ fn receive(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> 
                 rows(d, "partInstances").push(part);
             }
         } else if let Some(material) = item["materialId"].as_str() {
+            if raw.fract() != 0.0 && materials::whole_units(record(d, "materials", material)?) {
+                return Err(Bad("Enter a whole number of stock units."));
+            }
             let mut tx = json!({"id":uid(),"materialId":material,"operationId":op,"movementType":"receipt",
                 "quantityDelta":qty,"reason":format!("Purchase receipt {key}"),"purchaseItemId":key,"purchaseReceiptId":receipt_id,
                 "projectId":project,"recordedAt":stamp,"occurredAt":&stamp[..10],"actorMemberId":user.member_id,
