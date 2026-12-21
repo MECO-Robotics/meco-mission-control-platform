@@ -52,7 +52,15 @@ const PROTECTED: &[&str] = &[
     "orderedAt",
     "deliveredAt",
 ];
+fn validate_destination(item: &Value) -> Result<()> {
+    if !item["partDefinitionId"].is_null() && !item["materialId"].is_null() {
+        return Err(Bad("Choose either a part or a material for receiving."));
+    }
+    Ok(())
+}
+
 fn validate(d: &Collections, v: &Value) -> Result<()> {
+    validate_destination(v)?;
     let task = find(d, "tasks", &v["taskId"]);
     if task.is_none() && v["sourceReference"].is_null() {
         return Err(Bad("The procurement task does not exist."));
@@ -308,6 +316,7 @@ fn receive(d: &mut Collections, user: &Identity, key: &str, mut body: Value) -> 
         }
         return Ok(json!({"item":item,"receipt":r}));
     }
+    validate_destination(&item)?;
     let total = item["quantity"]
         .as_f64()
         .ok_or(Conflict("Unknown purchase quantity."))?;

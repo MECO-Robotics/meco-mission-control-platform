@@ -130,6 +130,13 @@ pub(super) fn edit(
         json!({"description":"","projectIds":[],"startAt":null,"endAt":null,"date":null}),
         create,
     )?;
+    if kind == Meeting
+        && !create
+        && input.get("date").is_none()
+        && r["startAt"] != find(d, "meetings", &r["id"])?["startAt"]
+    {
+        r["date"] = Value::Null;
+    }
     if field(r, "title").chars().count() < 2 {
         return Err(Bad("Calendar title too short."));
     }

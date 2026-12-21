@@ -2,9 +2,11 @@ use super::*;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Batch {
     date: String,
+    start_offset_minutes: i32,
+    current_offset_minutes: i32,
     entries: Vec<Entry>,
 }
 
@@ -36,16 +38,36 @@ fn apply(d: &mut Collections, actor: &Identity, key: &str, batch: Batch) -> Resu
         .as_str()
         .unwrap_or_else(|| field(&meeting, "date"));
     let season = find(d, "seasons", &meeting["seasonId"])?;
-    if start.get(..10) != Some(date)
+    let offset = |minutes: i32| {
+        if !(-720..=840).contains(&minutes) {
+            return Err(Bad("Invalid calendar offset."));
+        }
+        chrono::FixedOffset::east_opt(minutes * 60).ok_or(Bad("Invalid calendar offset."))
+    };
+    let zone = offset(batch.start_offset_minutes)?;
+    let today = chrono::Utc::now()
+        .with_timezone(&offset(batch.current_offset_minutes)?)
+        .date_naive();
+    // Floating wall times already describe the day shown in Schedule.
+    let day = match chrono::DateTime::parse_from_rfc3339(start) {
+        Ok(instant) => instant.with_timezone(&zone).date_naive().to_string(),
+        Err(_) => start.get(..10).unwrap_or_default().to_owned(),
+    };
+    if day != date
         || date < field(season, "startDate")
         || date > field(season, "endDate")
         || date
             .parse::<chrono::NaiveDate>()
             .map_err(|_| Bad("Invalid attendance date."))?
-            > chrono::Utc::now().date_naive()
+            > today
     {
         return Err(Bad(
             "Attendance requires a current or past meeting date in its season.",
+        ));
+    }
+    if meeting["date"].as_str().is_some_and(|day| day != date) {
+        return Err(Conflict(
+            "This meeting has a different calendar day. Check the meeting time zone.",
         ));
     }
     if batch.entries.is_empty() || batch.entries.len() > 500 {
@@ -101,6 +123,11 @@ fn apply(d: &mut Collections, actor: &Identity, key: &str, batch: Batch) -> Resu
         changed.push(e.member_id);
     }
     if !changed.is_empty() {
+        // The first confirmation establishes the calendar date for reviewers in other zones.
+        if meeting["date"].is_null() {
+            let index = d["meetings"].position(key).ok_or(Missing)?;
+            rows(d, "meetings")[index]["date"] = json!(date);
+        }
         meeting["memberIds"] = json!(changed);
         audit(d, actor, "update", "meeting", &meeting);
     }
@@ -120,9 +147,13 @@ fn daily_totals_are_reviewed_atomic_and_replayable() {
         rows(&mut data, "members").push(json!({"id":key,"seasonId":"s"}));
     }
     let record = |data: &mut Collections, role: &str, entries: Value| {
-        let batch = serde_json::from_value(json!({"date":"2020-02-02","entries":entries})).unwrap();
+        let batch = serde_json::from_value(json!({"date":"2020-02-02","startOffsetMinutes":-300,"currentOffsetMinutes":-240,"entries":entries})).unwrap();
         apply(data, &Identity::test(role, None), "m", batch)
     };
+    rows(&mut data, "meetings").last_mut().unwrap()["startAt"] = json!("2020-02-03T05:00:00Z");
+    let entry = json!([{"memberId":"a","totalHours":2}]);
+    assert!(matches!(record(&mut data, "mentor", entry), Err(Bad(_))));
+    rows(&mut data, "meetings").last_mut().unwrap()["startAt"] = json!("2020-02-03T00:30:00Z");
     let both = json!([{"memberId":"a","totalHours":2},{"memberId":"b","totalHours":1}]);
     assert!(matches!(
         record(&mut data, "student", both.clone()),
@@ -133,6 +164,11 @@ fn daily_totals_are_reviewed_atomic_and_replayable() {
         2
     );
     assert_eq!(record(&mut data, "mentor", both).unwrap()["updated"], 0);
+    let other_zone = serde_json::from_value(json!({"date":"2020-02-03","startOffsetMinutes":0,"currentOffsetMinutes":0,"entries":[{"memberId":"a","totalHours":2}]})).unwrap();
+    assert!(matches!(
+        apply(&mut data, &Identity::test("mentor", None), "m", other_zone),
+        Err(Conflict(_))
+    ));
     let edit = json!([{"memberId":"a","previousHours":2,"totalHours":1.5}]);
     assert!(matches!(
         record(

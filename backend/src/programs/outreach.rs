@@ -77,12 +77,33 @@ pub(super) async fn freeze(
 pub(super) fn revise(d: &mut Collections, key: &Value, id: &Value, mut v: Value) -> Result<()> {
     fields(
         &mut v,
-        &["revision", "date", "visits", "volunteers", "sourceId"],
+        &[
+            "revision",
+            "date",
+            "visits",
+            "volunteers",
+            "sourceId",
+            "durationHours",
+            "volunteerHours",
+            "estimatedReach",
+        ],
     )?;
     let revision = count(&v, "revision", 0, 9_007_199_254_740_990)?;
     date(&v, "date")?;
     count(&v, "visits", 0, 1_000_000)?;
     count(&v, "volunteers", 0, 1_000_000)?;
+    for key in ["durationHours", "volunteerHours"] {
+        if v.get(key).is_some()
+            && !v[key]
+                .as_f64()
+                .is_some_and(|n| (0.0..=1_000_000.0).contains(&n))
+        {
+            return Err(Bad("Enter valid activity and volunteer hours."));
+        }
+    }
+    if v.get("estimatedReach").is_some() {
+        count(&v, "estimatedReach", 0, 1_000_000)?;
+    }
     text(&v, "sourceId")?;
     project(d, key)?;
     let invalid = || Bad("Choose an activity and source in this outreach project.");
