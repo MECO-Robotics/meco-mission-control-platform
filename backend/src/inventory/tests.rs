@@ -121,8 +121,9 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     )
     .await;
     send(&mentor, "DELETE", &path, Value::Null, 409).await;
-    // A part can also reference its raw material. Only discrete stock should increase.
     order["partDefinitionId"] = json!("pd-tablet-mount-bracket");
+    send(&student, "POST", "/api/purchases", order.clone(), 400).await;
+    order["materialId"] = Value::Null;
     let parts = send(&student, "POST", "/api/purchases", order, 201).await;
     let path = format!("/api/purchases/{}", text(&parts["item"]["id"]));
     send(

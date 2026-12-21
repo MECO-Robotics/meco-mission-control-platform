@@ -20,12 +20,23 @@ fn grant_uses_the_signed_packet_even_after_source_corrections() {
     }).unwrap();
     let revise = |v| store.mutate(|d| outreach::revise(d, &p, &event, v).map(|_| Value::Null));
     let freeze = |v| store.mutate(|d| outreach::packet(d, &p, v).map(|_| Value::Null));
-    let mut log =
-        json!({"revision":0,"visits":30,"volunteers":2,"sourceId":"src","date":"2026-04-03"});
+    let mut log = json!({"revision":0,"visits":30,"volunteers":2,"durationHours":1.5,"volunteerHours":3,"estimatedReach":50,"sourceId":"src","date":"2026-04-03"});
+    let mut invalid = log.clone();
+    invalid["durationHours"] = json!(-1);
+    assert!(matches!(revise(invalid), Err(Bad(_))));
     revise(log.clone()).unwrap();
     revise(log.clone()).unwrap();
     let packet = json!({"id":"local-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","revisions":{"stem-night":1},"from":"2026-04-01","through":"2026-04-30","title":"April"});
     freeze(packet.clone()).unwrap();
+    let frozen = store.read().unwrap().data["awardPackets"][0]["evidence"][0].clone();
+    assert_eq!(
+        (
+            frozen["durationHours"].as_f64(),
+            frozen["volunteerHours"].as_u64(),
+            frozen["estimatedReach"].as_u64()
+        ),
+        (Some(1.5), Some(3), Some(50))
+    );
     log["visits"] = json!(40);
     assert!(matches!(revise(log.clone()), Err(Conflict(_))));
     log["revision"] = json!(1);
