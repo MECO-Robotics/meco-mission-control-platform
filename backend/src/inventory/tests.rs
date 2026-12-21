@@ -27,6 +27,7 @@ async fn ledger_replays_without_double_credit_and_persists_after_restart() {
     }
     send(&api, "POST", &url, v.clone(), 201).await;
     send(&api, "POST", &url, v.clone(), 200).await;
+    send(&api, "PATCH", &material_url, json!({"unit":"each"}), 409).await;
     v["quantity"] = json!(8);
     send(&api, "POST", &url, v, 409).await;
     drop(api);
@@ -113,6 +114,23 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
         200,
     )
     .await;
+    let transition = format!("{path}/transition");
+    let shipping = json!({"trackingNumber":"BOX-901","trackingUrl":"https://example.org/901","expectedDeliveryDate":"2026-04-12"});
+    send(&student, "POST", &transition, shipping.clone(), 403).await;
+    for bad in [
+        json!({"expectedDeliveryDate":"2026-02-31"}),
+        json!({"trackingUrl":"file:///bad"}),
+        json!({"trackingNumber":"x","quantity":25}),
+    ] {
+        send(&mentor, "POST", &transition, bad, 400).await;
+    }
+    let updated = send(&mentor, "POST", &transition, shipping.clone(), 200).await;
+    assert_eq!(updated["item"]["trackingNumber"], "BOX-901");
+    assert_eq!(updated["item"]["orderStatus"], "ordered");
+    assert_eq!(
+        updated,
+        send(&mentor, "POST", &transition, shipping, 200).await
+    );
     send(&student, "POST", &receipts, receipt.clone(), 403).await;
     let result = send(&mentor, "POST", &receipts, receipt.clone(), 200).await;
     assert_eq!(result, send(&mentor, "POST", &receipts, receipt, 200).await);
@@ -416,4 +434,26 @@ async fn deleting_inventory_preserves_evidence_subjects_and_detaches_optional_li
         store.read().unwrap().data["artifacts"][0]["targetRefs"],
         json!([])
     );
+}
+
+#[tokio::test]
+async fn event_holds_use_stock_units_for_every_change() {
+    let store = Arc::new(Store::tutorial().unwrap());
+    let api = client(&store, "mentor", "demo-member-5");
+    let path = "/api/materials/mat-socket-1032/event-spares";
+    let mut reserve = json!({"kind":"reserve","eventId":"tallahassee-competition","operationId":"hold","expiresOn":"2099-01-01","quantity":0.5});
+    send(&api, "POST", path, reserve.clone(), 400).await;
+    let wire = "/api/materials/mat-12awg-wire/event-spares";
+    reserve["operationId"] = json!("wire");
+    send(&api, "POST", wire, reserve.clone(), 200).await;
+    reserve["operationId"] = json!("hold");
+    reserve["quantity"] = json!(2);
+    let sheet = send(&api, "POST", path, reserve, 200).await;
+    assert_eq!(sheet["held"], 2.0);
+    for kind in ["consume", "release"] {
+        let change = json!({"kind":kind,"reservationId":"hold","previousId":"hold","operationId":kind,"quantity":0.5});
+        send(&api, "POST", path, change, 400).await;
+    }
+    let release = json!({"kind":"release","reservationId":"hold","previousId":"hold","operationId":"release","quantity":2});
+    assert_eq!(send(&api, "POST", path, release, 200).await["held"], 0.0);
 }
