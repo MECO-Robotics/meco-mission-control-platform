@@ -221,4 +221,3 @@ POST /api/work-logs/reconstruct-coverage
 POST /api/workstreams
 PUT /api/milestones/:milestoneId/packing
 PUT /api/outreach/:projectId/activities/:milestoneId
-PUT /api/purchases/:itemId/approval
