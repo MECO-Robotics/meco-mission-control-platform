@@ -125,6 +125,30 @@ fn prior<'a>(d: &'a Collections, key: &str, op: &str) -> Option<&'a Value> {
         .iter()
         .find(|r| r["materialId"] == key && r["operationId"] == op)
 }
+pub(super) fn whole_units(material: &Value) -> bool {
+    matches!(
+        text(&material["unit"]).trim().to_ascii_lowercase().as_str(),
+        "each"
+            | "ea"
+            | "pc"
+            | "pcs"
+            | "piece"
+            | "pieces"
+            | "unit"
+            | "units"
+            | "kit"
+            | "kits"
+            | "pack"
+            | "packs"
+            | "set"
+            | "sets"
+            | "box"
+            | "boxes"
+            | "case"
+            | "cases"
+    )
+}
+
 pub(super) fn deposit(d: &mut Collections, key: &str, location: &str, tx: Value) -> Result<()> {
     if prior(d, key, text(&tx["operationId"])).is_some() {
         return Err(Conflict("Duplicate inventory operation."));
@@ -188,6 +212,9 @@ pub(super) fn movement(
             return Ok(json!({"item":item,"transaction":prev,"replayed":true}));
         }
         return Err(Conflict("Inventory operation ID already used."));
+    }
+    if whole_units(item) && qty.fract() != 0.0 {
+        return Err(Bad("Enter a whole number of stock units."));
     }
     if kind == "consumption" && item["category"] == "tool" {
         return Err(Bad("Tools cannot be consumed."));
@@ -292,6 +319,9 @@ fn observe(d: &mut Collections, user: &Identity, key: &str, mut obs: Value) -> R
         return Err(Bad("Invalid count."));
     }
     let sheet = counts(d, user, key)?;
+    if whole_units(&sheet["material"]) && n.fract() != 0.0 {
+        return Err(Bad("Enter a whole number of stock units."));
+    }
     if let Some(prev) = records(d, COUNTS).iter().find(|v| v["id"] == op) {
         if prev["materialId"] == key
             && prev["counterId"] == counter["id"]

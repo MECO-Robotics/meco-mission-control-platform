@@ -144,6 +144,14 @@ pub(super) fn edit(d: &mut Collections, a: &Identity, id: &str, mut v: Value) ->
             "photoUrl",
         ],
     )?;
+    if v.get("taskId").is_some_and(|target| *target != previous)
+        && log["photoUrl"].as_str().is_some_and(|url| !url.is_empty())
+        && v["photoUrl"] != ""
+    {
+        return Err(Conflict(
+            "Unlink the work photo before moving this log to another task.",
+        ));
+    }
     merge(&mut log, v)?;
     validate(d, &mut log)?;
     replace(d, "workLogs", &log)?;

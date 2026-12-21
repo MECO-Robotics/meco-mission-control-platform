@@ -73,6 +73,18 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     let mentor = client(&store, "mentor", "demo-member-5");
     let mut order = json!({"taskId":"wire-swerve-module","kind":"cots-goods","title":"Ferrules","partDefinitionId":null,"materialId":"mat-ferrules","quantity":2,
     "quotes":[{"id":"q","vendorId":"vendor-mcmaster-carr","reference":null,"amount":null,"quotedAt":null}],"selectedQuoteId":"q","approvalStatus":"pending","approvedById":null,"approvedAt":null,"purchaseOrderNumber":null,"orderStatus":"not-ordered","finalCost":null,"expectedDeliveryDate":null,"trackingNumber":null,"trackingUrl":null,"orderedAt":null,"deliveredAt":null});
+    let mut fractional = order.clone();
+    fractional["quantity"] = json!(1.25);
+    send(&student, "POST", "/api/purchases", fractional, 400).await;
+    send(
+        &mentor,
+        "POST",
+        "/api/purchases/purchase-long-screws/receipts",
+        json!({"operationId":"half","quantity":0.5,"location":"Fastener drawers"}),
+        400,
+    )
+    .await;
+    order["materialId"] = json!("mat-12awg-wire");
     let mut invalid = order.clone();
     invalid["quotes"][0]["amount"] = json!(-5);
     send(&student, "POST", "/api/purchases", invalid, 400).await;
@@ -80,7 +92,7 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     let path = format!("/api/purchases/{}", text(&purchase["item"]["id"]));
     send(&student, "PATCH", &path, json!({"quantity":null}), 400).await;
     let approval = json!({"approvalStatus":"approved"});
-    let receipt = json!({"operationId":"receipt-1","quantity":1.25,"location":"Shelf"});
+    let receipt = json!({"operationId":"receipt-1","quantity":1.25,"location":"Wire rack"});
     let receipts = format!("{path}/receipts");
     send(&mentor, "POST", &receipts, receipt.clone(), 409).await;
     send(
@@ -170,9 +182,9 @@ async fn receipts_require_approval_and_atomically_credit_stock() {
     )
     .await;
     let ws = store.read().unwrap();
-    let material = record(&ws.data, "materials", "mat-ferrules").unwrap();
-    assert_eq!(material["location"], "Shelf");
-    assert_eq!(material["onHandQuantity"], 1.25);
+    let material = record(&ws.data, "materials", "mat-12awg-wire").unwrap();
+    assert_eq!(material["location"], "Wire rack");
+    assert_eq!(material["onHandQuantity"], 79.25);
     let tx = ws.data["materialTransactions"]
         .iter()
         .filter(|t| t["purchaseReceiptId"] == result["receipt"]["id"])
