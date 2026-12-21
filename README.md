@@ -77,6 +77,8 @@ Mentors and administrators can POST to `/api/meetings/{meetingId}/attendance` wi
 
 A work log with a photo can move to another task only after explicit unlinking. Set photoUrl to the empty string on the move or in a prior edit. Unlinking keeps the file in storage.
 
-Countable materials use whole quantities for orders, receiving, stock movements and physical counts. The unit labels each, ea, pc, pcs, piece, unit, kit, pack, set, box and case are countable, including the regular plurals of the last seven. Other units permit fractions.
+Mentors and admins can send only changed shipping fields (`trackingNumber`, `trackingUrl`, `expectedDeliveryDate`) to the purchase transition endpoint after approval. Omit `orderStatus` to keep the current status.
+
+Countable materials use whole quantities for orders, receiving, stock movements, physical counts and event spare reservations, releases and usage. Change units only at a known zero balance with no linked purchases. The unit labels each, ea, pc, pcs, piece, unit, kit, pack, set, box and case are countable, including the regular plurals of the last seven. Other units permit fractions.
 
 Outreach activities accept optional numeric durationHours, volunteerHours and whole estimatedReach alongside participant visits and volunteer shifts. Award snapshots freeze these values with the source. Omitted values remain unknown. A signed grant packet includes an optional metric total only if every included activity supplied that metric.

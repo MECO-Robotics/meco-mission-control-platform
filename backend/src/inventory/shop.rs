@@ -110,6 +110,9 @@ fn change(d: &mut Collections, user: &Identity, key: &str, mut v: Value) -> Resu
             return Err(Conflict("Reservation operation ID was already used."));
         }
     }
+    if materials::whole_units(material) && qty.fract() != 0.0 {
+        return Err(Bad("Enter a whole number of stock units."));
+    }
     let at = now();
     let entry =
         json!({"actorId":signer["id"],"actorName":signer["name"],"recordedAt":at,"command":v});

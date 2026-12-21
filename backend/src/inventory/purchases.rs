@@ -59,7 +59,22 @@ fn validate_destination(item: &Value) -> Result<()> {
     Ok(())
 }
 
+fn validate_shipping(v: &Value) -> Result<()> {
+    crate::records::check_date(&v["expectedDeliveryDate"])?;
+    if !v["trackingNumber"].is_null() {
+        check(text(&v["trackingNumber"]), 1, 200)?;
+    }
+    if !v["trackingUrl"].is_null()
+        && !url::Url::parse(text(&v["trackingUrl"]))
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+    {
+        return Err(Bad("Enter an HTTP or HTTPS tracking URL."));
+    }
+    Ok(())
+}
+
 fn validate(d: &Collections, v: &Value) -> Result<()> {
+    validate_shipping(v)?;
     validate_destination(v)?;
     let task = find(d, "tasks", &v["taskId"]);
     if task.is_none() && v["sourceReference"].is_null() {
@@ -257,14 +272,35 @@ fn transition(d: &mut Collections, user: &Identity, key: &str, mut body: Value) 
     actor(d, user, REVIEWERS)?;
     fields(
         &mut body,
-        &["orderStatus", "purchaseOrderNumber", "finalCost"],
+        &[
+            "orderStatus",
+            "purchaseOrderNumber",
+            "finalCost",
+            "trackingNumber",
+            "trackingUrl",
+            "expectedDeliveryDate",
+        ],
     )?;
     if body["purchaseOrderNumber"] == "" {
         return Err(Bad("Enter a purchase order number."));
     }
     let i = pos(d, TABLE, key)?;
     let mut item = d[TABLE][i].clone();
-    let (current, next) = (text(&item["orderStatus"]), text(&body["orderStatus"]));
+    let current = text(&item["orderStatus"]);
+    let next = body.get("orderStatus").map_or(current, text);
+    let shipping = ["trackingNumber", "trackingUrl", "expectedDeliveryDate"]
+        .iter()
+        .any(|k| body.get(*k).is_some());
+    if shipping {
+        if item["approvalStatus"] != "approved" || current == "cancelled" {
+            return Err(Conflict(
+                "Shipping updates require an approved, active purchase.",
+            ));
+        }
+        validate_shipping(&body)?;
+    } else if body.get("orderStatus").is_none() {
+        return Err(Bad("Missing purchase order status."));
+    }
     if !matches!(
         next,
         "not-ordered" | "ordered" | "shipped" | "delivered" | "cancelled"
@@ -284,6 +320,9 @@ fn transition(d: &mut Collections, user: &Identity, key: &str, mut body: Value) 
         }
     }
     apply(&mut item, body)?;
+    if item == d[TABLE][i] {
+        return Ok(json!({"item":item}));
+    }
     save(d, user, TABLE, "purchase-item", Some(i), item)
 }
 fn drop_item(d: &mut Collections, user: &Identity, key: &str, _: Value) -> Result<Value> {

@@ -65,6 +65,16 @@ fn edit(d: &mut Collections, user: &Identity, key: &str, mut input: Value) -> Re
     if let Some(i) = at {
         let prev = &d[TABLE][i];
         let changed = prev["unit"] != item["unit"];
+        if changed
+            && (prev["onHandQuantity"].as_f64() != Some(0.0)
+                || records(d, "purchaseItems")
+                    .iter()
+                    .any(|order| order["materialId"] == key))
+        {
+            return Err(Conflict(
+                "Cannot change units on stocked or ordered materials.",
+            ));
+        }
         if changed || (item["category"] == "tool" && prev["category"] != "tool") {
             if !cuts::pieces(d, key).is_empty() || shop::held(d, key) > 0.0 {
                 return Err(Conflict("Remove piece marks and reservations first."));
