@@ -223,7 +223,47 @@ async fn tutorial_sessions_and_public_demo_never_share_writes() {
             .iter()
             .all(|m| m.get("email").is_none())
     );
-    assert!(demo["tasks"].as_array().unwrap().len() > 10);
+    let instances = demo["partInstances"].as_array().unwrap();
+    let definitions = demo["partDefinitions"].as_array().unwrap();
+    let cad: std::collections::HashMap<_, _> = instances
+        .iter()
+        .filter(|p| p["cadSource"] == "step")
+        .map(|p| (p["id"].as_str().unwrap(), p))
+        .collect();
+    assert_eq!(cad.len(), 655);
+    for (id, part) in &cad {
+        assert!(id.starts_with("step-occurrence-"));
+        assert!(
+            definitions
+                .iter()
+                .any(|def| def["id"] == part["partDefinitionId"] && def["cadSource"] == "step")
+        );
+        assert!(
+            demo["mechanisms"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == part["location"]["mechanismId"]
+                    && m["subsystemId"] == part["location"]["subsystemId"])
+        );
+    }
+    for task in demo["tasks"].as_array().unwrap() {
+        for id in task["partInstanceIds"].as_array().unwrap() {
+            let part = instances.iter().find(|p| p["id"] == *id).unwrap();
+            assert!(
+                task["mechanismIds"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&part["intendedMechanismId"])
+            );
+            assert!(
+                task["subsystemIds"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&part["intendedSubsystemId"])
+            );
+        }
+    }
     let start = request_json(
         &api,
         "POST",
