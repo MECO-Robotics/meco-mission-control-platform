@@ -9,6 +9,10 @@ proxy (`https://meco-pm.duckdns.org`). Set the GitHub Actions variable
 `VPS_WEB_ORIGINS` to override it with a comma-separated list of trusted HTTPS
 origins. Other Compose installations use their own `.env.production`.
 
+After rotating `AUTH_EMAIL_SMTP_USER` or `AUTH_EMAIL_SMTP_PASS` in GitHub,
+deploy the backend to apply the new credentials. Run **Check Brevo SMTP on VPS**
+on `main` afterward to verify the running app's settings without sending mail.
+
 If startup stops before authentication initializes, the next rollout archives
 the stopped volume as `pm-server-recovery-*.tgz` for inspection. These
 archives can lack the authentication database and are separate from complete
