@@ -1,0 +1,72 @@
+name: Check Brevo SMTP on VPS
+
+on: workflow_dispatch
+
+permissions: {}
+
+concurrency: production-brevo-check
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check deployed SMTP settings without sending mail
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$ssh_dir/hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/hosts" \
+            "$VPS_USER@$VPS_HOST" 'cd /opt/pm-server && python3 -' <<'PY'
+          import smtplib
+          import ssl
+          import subprocess
+          from email.utils import parseaddr
+
+          stage = "app configuration"
+          try:
+              result = subprocess.run(
+                  ["docker", "compose", "--env-file", ".env.production", "-f", "docker-compose.prod.yml",
+                   "exec", "-T", "app", "printenv", "-0", "AUTH_EMAIL_SMTP_HOST", "AUTH_EMAIL_SMTP_PORT",
+                   "AUTH_EMAIL_SMTP_USER", "AUTH_EMAIL_SMTP_PASS", "AUTH_EMAIL_FROM"],
+                  capture_output=True, check=True, timeout=15,
+              )
+              host, port, user, password, sender, _ = result.stdout.decode().split("\0")
+              if host != "smtp-relay.brevo.com" or not user or not password:
+                  raise SystemExit("Expected Brevo SMTP host and credentials in the running app.")
+              port = int(port)
+              tls = ssl.create_default_context()
+              stage = "TLS connection" if port == 465 else "SMTP connection"
+              if port == 465:
+                  smtp = smtplib.SMTP_SSL(host, port, timeout=12, context=tls)
+              else:
+                  smtp = smtplib.SMTP(host, port, timeout=12)
+                  stage = "STARTTLS"
+                  smtp.starttls(context=tls)
+              with smtp:
+                  stage = "authentication"
+                  smtp.login(user, password)
+                  stage = "sender"
+                  code, _ = smtp.mail(parseaddr(sender)[1])
+                  if code != 250:
+                      raise SystemExit(f"Sender rejected with SMTP {code}")
+                  stage = "reset"
+                  smtp.rset()
+          except smtplib.SMTPResponseException as error:
+              raise SystemExit(f"Failed at {stage} with SMTP {error.smtp_code}") from None
+          except Exception as error:
+              raise SystemExit(f"Failed at {stage} ({type(error).__name__})") from None
+          print("Brevo accepted TLS, authentication and the sender. No recipient or message submitted.")
+          PY
